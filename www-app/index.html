@@ -547,7 +547,7 @@ var helpContent={
   "analytics":'<h4>Analytics</h4><p>Views, clicks, shares and exits for every card in this workspace, plus the visitors counted once per session. The table ranks your cards by views, so you can see which one earns the traffic. A card with no traffic yet does not appear until it is viewed. <strong>Analytics is part of the paid plans</strong> — on the free plan this screen shows the plans instead.'
   +'<p><strong>One card at a time.</strong> Every card has an <strong>Analytics</strong> button. It opens that card\'s own numbers: views, clicks, shares, unique visitors, views today and this week, a day-by-day table, where the views came from, and what visitors did. The same panel holds the <strong>campaign labels</strong> (source, medium, campaign, content, term) that are saved on the card, and the <strong>tracking link</strong> to share \u2014 the labels ride in that link\'s query string, so each visit it brings is filed under them and shows up in the labelled-visits list. Saving re-reads the link from the server, so the link shown is the one stored.</p>',
   "insights":'<h4>Insights</h4><p>Which traffic source actually converts, measured from your own leads. Pick 7, 30 or 90 days; every lead counts under the <strong>source</strong> recorded when it was captured &mdash; give each channel its own link slug and the comparison is per channel. A lead with no source is counted as <code>(direct)</code>, so the rows always add up to the window total.</p><ul><li><strong>Converted</strong> counts leads whose status is <code>converted</code>. <code>qualified</code> is interest, not a customer, so it is not counted here.</li><li><strong>Day by day</strong> is every day in the window that captured at least one lead; <strong>Where they stand</strong> is the status mix of the same leads.</li></ul>',
-  "dashboard":'<h4>Dashboard</h4><p>Your command center. Total leads, new today, conversion rates, and active cards at a glance. Click any stat to drill in.</p>',
+  "dashboard":'<h4>Dashboard</h4><p>Your command center. Total leads, new today, conversion rates, and active cards at a glance. Click any stat to drill in.</p><p>A webhook that has stopped reaching its endpoint paints a red card at the top of this screen, naming it and the HTTP answer it got: your leads are still saved here, but the other system is not being told about them until the address is fixed (open <strong>Webhooks</strong> and press <strong>Test</strong>).</p>',
   "leads":'<h4>Leads</h4><p>All captured leads in one place. <strong>Check the box</strong> next to leads and use the <strong>Bulk Actions</strong> bar to delete, tag, or export multiple leads at once.</p><ul><li>Click a lead to view/edit details</li><li>Use <strong>Tags</strong> to organize — admin-managed system tags are shared with every account</li><li><strong>Status</strong> tracks progress (the leads list badge and the Edit modal both edit it): new → contacted → qualified → converted → lost. The tenant pipeline on the <strong>Lead Stages</strong> screen is a separate field (Stage).</li><li><strong>Import CSV / Export CSV</strong> &mdash; both buttons use the same columns (Name, Email, Phone, Company, Source, Stage, Status, Score, Notes), so a file you exported can be imported back. Import is part of the plan&rsquo;s import/export entitlement (Agency): it refuses before writing a single row when the plan does not carry it or the file would not fit, and it reports how many rows were new, already present, or unreadable.</li></ul>',
   "cards":'<h4>Kinetic Cards</h4><p>Your digital business cards, bio links, landing pages, and mini funnels. Every card has a public URL, and they all live on the card host — <b>www.kntcrd.com</b> — not on the address you are signed in to:</p><ul><li><code>www.kntcrd.com/slug</code> — Kinetic Card (original)</li><li><code>www.kntcrd.com/b/slug</code> — Bio Link</li><li><code>www.kntcrd.com/c/slug</code> — Digital Business Card</li><li><code>www.kntcrd.com/m/slug</code> — Micro Page</li><li><code>www.kntcrd.com/f/slug</code> — Mini Funnel</li><li><code>www.kntcrd.com/h/slug</code> — Hero Page</li></ul><p><strong>+ New Card</strong> opens the template gallery — choose from 54 templates. Click a card to preview, edit, or copy its URL. The branding badge at the bottom auto-adjusts: a <code>/c/</code> card says "Claim your free Digital Business Card →" while a <code>/b/</code> card says "Claim your free Bio Link →". <strong>Free plans:</strong> 1 card, 8 templates. <strong>Paid:</strong> 500+ cards, all 54 templates.</p>',
   "tags":'<h4>My Tags</h4><p>Create and manage tags to organize your leads. Tags can be regular labels or <strong>System Tags</strong> created by an admin and shared with every account.</p><ul><li><strong>+ New Tag</strong> — create a tag with a color</li><li><strong>System Tags</strong> are admin-managed and shared across all tenants — they do not provision anything in other apps</li></ul>',
@@ -1557,7 +1557,7 @@ var paintStart=function(){
   gs.innerHTML=h;
 };
 function D(){
-  $("ct").innerHTML='<div id="pl"></div><div id="gs"></div><div id="prq"></div><div id="ph"></div><div id="inv"></div><div id="sr"></div><div id="da"></div>';
+  $("ct").innerHTML='<div id="pl"></div><div id="whh"></div><div id="gs"></div><div id="prq"></div><div id="ph"></div><div id="inv"></div><div id="sr"></div><div id="da"></div>';
   /* kanban cron-1015 — this console's own help text promises "Your current plan is shown on the
      dashboard", and the dashboard showed only lead/card counts (the "Plans" tile is the tenant's
      own funnel-plan count, `d.plans_total`). The subscription plan is already in this page: the
@@ -1881,6 +1881,46 @@ function D(){
     if(!da||!da.parentNode) return;
     da.innerHTML=h;
   });
+  /* A WEBHOOK THAT IS NOT REACHING ITS ENDPOINT IS INVISIBLE FROM THIS SCREEN (2026-11-28). The
+     Webhooks screen prints each row's newest delivery state, but the dashboard — the screen a customer
+     actually opens — said nothing, so leads that were saved here and NOT handed to the customer's own
+     CRM looked exactly like leads that arrived. Measured on this install the same day: one webhook
+     recorded 24 failed attempts in 24 hours, every one a 404 from the receiving endpoint, while the
+     Status column read "Active".
+     Painted ONLY from a read that SUCCEEDED and found a FAILED newest attempt inside the last day: a
+     failed read, an empty list, a healthy webhook or an INACTIVE one paints nothing (an error is never
+     dressed up as "no webhooks", and switching an endpoint off is the customer's own choice). The
+     timestamp is treated as UTC unless it carries a zone, because the server stores UTC. */
+  var whh=$("whh");
+  if(whh){
+    api("/api/v1/webhooks").then(function(d){
+      if(!whh||!whh.parentNode) return;
+      var a=Array.isArray(d)?d:(d&&d.data?d.data:[]);
+      if(!Array.isArray(a)) return;
+      var now=Date.now(), bad=[];
+      a.forEach(function(w){
+        if(!w||w.is_active===false) return;
+        var l=w.last_delivery||null;
+        if(!l||String(l.status||"")!=="failed") return;
+        var iso=String(l.delivered_at||"");
+        if(iso&&!/[Zz]|[+-][0-9][0-9]:?[0-9][0-9]$/.test(iso)) iso+="Z";
+        var at=iso?Date.parse(iso):NaN;
+        if(!isNaN(at)&&(now-at)>86400000) return;
+        bad.push({name:w.name||w.url||"a webhook",code:l.status_code,at:iso});
+      });
+      if(!bad.length) return;
+      var f=bad[0];
+      var code=(f.code!==null&&f.code!==undefined)?(' with HTTP '+X(String(f.code))):' with an error';
+      var when=f.at?(' on '+TSFMT(f.at,0)):'';
+      whh.innerHTML='<div class="card" data-webhook-failing="'+bad.length+'" style="margin-bottom:16px;border-left:4px solid #dc2626">'
+        +'<h3 style="margin:0 0 4px">'+(bad.length===1?'A webhook is not receiving your leads':'More than one webhook is not receiving your leads')+'</h3>'
+        +'<p style="margin:0;color:#334155;font-size:13px;max-width:80ch">'
+        +X(bad.length===1?('"'+f.name+'"'):(bad.length+' of your webhooks'))
+        +' could not deliver the newest event — the endpoint answered'+code+when+'. '
+        +'Your leads are still saved here; the other system is not being told about them. '
+        +'<a href="#" onclick="S(\'webhooks\');return false" style="font-weight:700">Open Webhooks</a> to check the address, or press Test there.</p></div>';
+    }).catch(function(){ /* a failed read paints nothing — never an invented failure */ });
+  }
 }
 
 /* === LEADS (DOM-based) === */
