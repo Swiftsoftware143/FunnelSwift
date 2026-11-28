@@ -1860,12 +1860,21 @@ function D(){
       if(!cn){ crmEl.innerHTML=""; }
       else{
         var why=String((d&&d.crm_sync_failed_reason)||"").slice(0,180);
+        /* The recorded detail is the HUB'S OWN sentence — sometimes a raw provider reply
+           (`{"code":401,...}`). A customer card must not read like a stack trace, so the three
+           causes a person can act on are said in plain words and the raw text is kept in the
+           tooltip (hover) and in the Leads CRM column, where support can quote it. */
+        var plain=why;
+        if(/401|unauthor|authentication required/i.test(why))
+          plain="CoreSwift did not accept the connection \u2014 open the Integration Center and check your CoreSwift key.";
+        else if(/timeout|timed out|503|502|timed out|unreachable/i.test(why))
+          plain="CoreSwift could not be reached when this lead was captured; the sync retries on its own.";
         crmEl.innerHTML='<div class="card" data-crm-failing="'+cn+'" style="margin-bottom:16px;border-left:4px solid #dc2626">'
           +'<h3 style="margin:0 0 4px">'+(cn===1?'A lead did not reach CoreSwift':'Leads did not reach CoreSwift')+'</h3>'
           +'<p style="margin:0;color:#334155;font-size:13px;max-width:80ch">'
           +'<strong>'+cn+'</strong> lead'+(cn===1?' was':'s were')+' saved here and NOT handed to your CoreSwift CRM.'
-          +(why?' CoreSwift\'s own answer to the latest one: <strong>'+X(why)+'</strong>':'')
-          +' <a href="#" onclick="S(\'leads\');return false" style="font-weight:700">Open Leads</a> — the CRM column says which ones, and why.</p></div>';
+          +(plain?' <span title="'+X(why)+'">'+X(plain)+'</span>':'')
+          +' <a href="#" onclick="S(\'leads\');return false" style="font-weight:700">Open Leads</a> \u2014 the CRM column says which ones, and why.</p></div>';
       }
     }
   });
