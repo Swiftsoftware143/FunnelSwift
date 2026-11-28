@@ -2123,7 +2123,14 @@ function LD(){
       +'</div>';return;}
     
     var tbl=El("table");
-    tbl.innerHTML='<tr><th style="width:30px"><input type="checkbox" id="ld-all" title="Select every lead shown"></th><th>Name</th><th>Email</th><th>Phone</th><th>Source</th><th>Owner</th><th>Status</th><th></th></tr>';
+    /* THE CRM OUTCOME IS ON THE ROW (2026-11-28). `coreswift::record_sync` has written
+       `leads.coreswift_sync_status` / `_detail` / `_synced_at` since migration 152 with the note
+       "the customer opens the lead, not the app log", and nothing in this console read them: a lead
+       the hub refused looked exactly like one it accepted. The column is painted ONLY when some row
+       on this page actually carries an outcome, so a workspace that never switched the sync on sees
+       the table it has always seen. */
+    var anySync=a.some(function(l){return !!(l&&l.coreswift_sync_status);});
+    tbl.innerHTML='<tr><th style="width:30px"><input type="checkbox" id="ld-all" title="Select every lead shown"></th><th>Name</th><th>Email</th><th>Phone</th><th>Source</th><th>Owner</th><th>Status</th>'+(anySync?'<th title="Whether this lead reached your CoreSwift CRM">CRM</th>':'')+'<th></th></tr>';
     a.forEach(function(l){
       var tr=El("tr",{"class":"ld-row"});
       var name=(l.first_name||"")+" "+(l.last_name||"");
@@ -2143,10 +2150,19 @@ function LD(){
       if(status==="qualified"||status==="converted"){sc="#dcfce7";sc2="#166534";}
       else if(status==="lost"){sc="#fee2e2";sc2="#991b1b";}
       
+      var crm="";
+      if(anySync){
+        var cs=String(l.coreswift_sync_status||"");
+        var why=String(l.coreswift_sync_detail||"");
+        if(cs==="pushed") crm='<span class="badge" style="background:#dcfce7;color:#166534" title="Sent to CoreSwift'+(l.coreswift_synced_at?' on '+X(TSFMT(l.coreswift_synced_at,1)):'')+'">sent</span>';
+        else if(cs==="failed") crm='<span class="badge" style="background:#fee2e2;color:#991b1b;cursor:help" title="'+X(why||"CoreSwift refused this lead")+'">not sent</span>';
+        else if(cs==="skipped") crm='<span class="badge" style="background:#f1f5f9;color:#475569;cursor:help" title="'+X(why||"nothing to identify this lead")+'">skipped</span>';
+        else crm='<span style="color:#94a3b8;font-size:11px">\u2014</span>';
+      }
       tr.setAttribute("data-search",(name+" "+l.email+" "+l.phone+" "+status+" "+l.source).toLowerCase());
       tr.setAttribute("data-status",status);
       tr.innerHTML='<td><input type="checkbox" class="ld-sel" value="'+X(l.id)+'"></td>'
-        +'<td><strong>'+X(name)+'</strong>'+ (l.company?'<br><span style="font-size:10px;color:#94a3b8">'+X(l.company)+'</span>':'')+(liUrl?' <a href="'+X(liUrl)+'" target="_blank" rel="noopener noreferrer" title="LinkedIn profile" style="font-size:10px;color:#0a66c2;font-weight:700;text-decoration:none">in</a>':'') +'</td><td>'+X(l.email||"-")+'</td><td>'+X(l.phone||"-")+'</td><td><span class="ld-src" data-slug="'+X(((l.custom_fields&&typeof l.custom_fields==="object"&&l.custom_fields.funnel_slug)||""))+'">'+X(srcLabel(l.source))+'</span></td><td><span class="ld-own" data-uid="'+X(l.assigned_to?String(l.assigned_to):"")+'" title="'+X(l.assigned_to?"Lead owner":"No owner yet — open Edit to hand this lead to a teammate")+'">'+(l.assigned_to?"…":"—")+'</span></td><td><span class="badge" style="background:'+sc+';color:'+sc2+';cursor:pointer" onclick="LDC(\''+l.id+'\',\''+X(status)+'\')">'+X(status)+'</span></td><td><button class="btn btn-sm" onclick="LDV(\''+l.id+'\')">View</button> <button class="btn btn-sm" onclick="MFL(\''+l.id+'\')">Edit</button></td>';
+        +'<td><strong>'+X(name)+'</strong>'+ (l.company?'<br><span style="font-size:10px;color:#94a3b8">'+X(l.company)+'</span>':'')+(liUrl?' <a href="'+X(liUrl)+'" target="_blank" rel="noopener noreferrer" title="LinkedIn profile" style="font-size:10px;color:#0a66c2;font-weight:700;text-decoration:none">in</a>':'') +'</td><td>'+X(l.email||"-")+'</td><td>'+X(l.phone||"-")+'</td><td><span class="ld-src" data-slug="'+X(((l.custom_fields&&typeof l.custom_fields==="object"&&l.custom_fields.funnel_slug)||""))+'">'+X(srcLabel(l.source))+'</span></td><td><span class="ld-own" data-uid="'+X(l.assigned_to?String(l.assigned_to):"")+'" title="'+X(l.assigned_to?"Lead owner":"No owner yet — open Edit to hand this lead to a teammate")+'">'+(l.assigned_to?"…":"—")+'</span></td><td><span class="badge" style="background:'+sc+';color:'+sc2+';cursor:pointer" onclick="LDC(\''+l.id+'\',\''+X(status)+'\')">'+X(status)+'</span></td>'+(anySync?'<td>'+crm+'</td>':'')+'<td><button class="btn btn-sm" onclick="LDV(\''+l.id+'\')">View</button> <button class="btn btn-sm" onclick="MFL(\''+l.id+'\')">Edit</button></td>';
       tbl.appendChild(tr);
     });
     list.appendChild(tbl);
@@ -2376,6 +2392,21 @@ function LDV(id){
         var fnVal=El("span",{style:"font-size:13px;font-weight:500"},String(cf.funnel_slug).replace(/-/g," "));
         info.appendChild(El("div",{},[El("span",{style:"font-size:10px;color:#64748b;display:block"},"Funnel"),fnVal]));
         fnName(String(cf.funnel_slug),function(nm){fnVal.textContent=nm;});
+      }
+      /* Same fields as the list's CRM badge, spelled out: the outcome, the hub's own words when it
+         refused, and when it last succeeded. Absent (sync never switched on) paints nothing. */
+      if(l.coreswift_sync_status){
+        var cs2=String(l.coreswift_sync_status);
+        var why2=String(l.coreswift_sync_detail||"");
+        var crmTxt=cs2==="pushed"
+          ? ("Sent to CoreSwift"+(l.coreswift_synced_at?" on "+TSFMT(l.coreswift_synced_at,1):""))
+          : cs2==="skipped"
+            ? ("Not sent \u2014 "+(why2||"nothing to identify this lead"))
+            : ("Not sent \u2014 "+(why2||"CoreSwift refused it"));
+        info.appendChild(El("div",{style:"grid-column:1/-1;margin-top:4px"},[
+          El("span",{style:"font-size:10px;color:#64748b;display:block"},"CoreSwift CRM"),
+          El("span",{style:"font-size:13px;font-weight:600;color:"+(cs2==="pushed"?"#166534":"#991b1b")},crmTxt)
+        ]));
       }
       $("mb").appendChild(info);
       $("mf").appendChild(El("button",{"class":"btn",onclick:C},"Close"));

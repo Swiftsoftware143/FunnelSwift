@@ -30,6 +30,16 @@ pub struct Lead {
     pub assigned_to: Option<Uuid>,
     pub score: Option<i32>,
     pub custom_fields: Option<serde_json::Value>,
+    /// What happened when this lead was handed to the workspace's CoreSwift CRM
+    /// (`coreswift::record_sync`, migration 152): `pushed`, `failed` or `skipped`, the sentence that
+    /// explains a refusal, and when it last succeeded. The writer has recorded these on the ROW since
+    /// migration 152 with the note "the customer opens the lead, not the app log", and until now
+    /// NOTHING read them: the list, the detail route and the CSV all went through this struct, so a
+    /// lead the hub refused looked exactly like one it accepted. Optional because every existing row
+    /// predates the columns and a workspace with the sync switched off never writes them.
+    pub coreswift_sync_status: Option<String>,
+    pub coreswift_sync_detail: Option<String>,
+    pub coreswift_synced_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
