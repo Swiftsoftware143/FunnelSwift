@@ -1557,7 +1557,7 @@ var paintStart=function(){
   gs.innerHTML=h;
 };
 function D(){
-  $("ct").innerHTML='<div id="pl"></div><div id="whh"></div><div id="gs"></div><div id="prq"></div><div id="ph"></div><div id="inv"></div><div id="sr"></div><div id="da"></div>';
+  $("ct").innerHTML='<div id="pl"></div><div id="crm"></div><div id="whh"></div><div id="gs"></div><div id="prq"></div><div id="ph"></div><div id="inv"></div><div id="sr"></div><div id="da"></div>';
   /* kanban cron-1015 — this console's own help text promises "Your current plan is shown on the
      dashboard", and the dashboard showed only lead/card counts (the "Plans" tile is the tenant's
      own funnel-plan count, `d.plans_total`). The subscription plan is already in this page: the
@@ -1848,6 +1848,26 @@ function D(){
     if(!sr||!sr.parentNode) return;
     sr.innerHTML=h;
     ST=d; paintStart();
+    /* LEADS THE CRM REFUSED, ON THE SCREEN THE CUSTOMER OPENS (2026-11-28). The Leads table now
+       carries the outcome of every push (coreswift_sync_status), but a customer who never opens that
+       table would still not know their captures are not reaching CoreSwift. This paints ONLY from the
+       count the server derived from recorded outcomes, so a workspace with the sync switched off —
+       where no outcome is ever written — reads 0 and sees nothing. A failed stats read paints
+       nothing either: the card can never invent a failure. */
+    var crmEl=$("crm");
+    if(crmEl&&crmEl.parentNode){
+      var cn=Number((d&&d.crm_sync_failed)||0);
+      if(!cn){ crmEl.innerHTML=""; }
+      else{
+        var why=String((d&&d.crm_sync_failed_reason)||"").slice(0,180);
+        crmEl.innerHTML='<div class="card" data-crm-failing="'+cn+'" style="margin-bottom:16px;border-left:4px solid #dc2626">'
+          +'<h3 style="margin:0 0 4px">'+(cn===1?'A lead did not reach CoreSwift':'Leads did not reach CoreSwift')+'</h3>'
+          +'<p style="margin:0;color:#334155;font-size:13px;max-width:80ch">'
+          +'<strong>'+cn+'</strong> lead'+(cn===1?' was':'s were')+' saved here and NOT handed to your CoreSwift CRM.'
+          +(why?' CoreSwift\'s own answer to the latest one: <strong>'+X(why)+'</strong>':'')
+          +' <a href="#" onclick="S(\'leads\');return false" style="font-weight:700">Open Leads</a> — the CRM column says which ones, and why.</p></div>';
+      }
+    }
   });
   /* RECENT ACTIVITY: the label and the sentence (2026-11-16). This table used to print
      `r.description`, a field GET /api/v1/dashboard/activity has NEVER returned — the route answers

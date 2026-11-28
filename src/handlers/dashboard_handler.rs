@@ -143,6 +143,28 @@ pub async fn get_dashboard_stats(
             .fetch_one(&state.pool)
             .await?;
 
+    // LEADS THE WORKSPACE'S CRM REFUSED (2026-11-28). Migration 152 created
+    // `idx_leads_coreswift_sync_failed` for exactly this read — "the console's 'which captures did
+    // not reach my CRM' read" — and nothing ever ran the query. Counted on the outcome the push path
+    // recorded on each row, so a workspace with the sync switched OFF (no outcome is ever written)
+    // reads 0 and the dashboard paints nothing: this is never a guess about an unconfigured
+    // workspace. The reason is the newest refusal's own sentence, so the card can name the cause
+    // instead of only the number.
+    let crm_sync_failed: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM leads WHERE tenant_id = $1 AND coreswift_sync_status = 'failed'",
+    )
+    .bind(tenant_id)
+    .fetch_one(&state.pool)
+    .await?;
+    let crm_sync_failed_reason: Option<String> = sqlx::query_scalar(
+        "SELECT coreswift_sync_detail FROM leads \
+          WHERE tenant_id = $1 AND coreswift_sync_status = 'failed' \
+          ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await?;
+
     let stats = serde_json::json!({
         "total_leads": total_leads,
         "leads_by_stage": leads_by_stage,
@@ -157,6 +179,8 @@ pub async fn get_dashboard_stats(
         "total_affiliates": total_affiliates,
         "total_tags": total_tags,
         "tags_own": tags_own,
+        "crm_sync_failed": crm_sync_failed,
+        "crm_sync_failed_reason": crm_sync_failed_reason,
     });
 
     Ok(Json(stats))
