@@ -472,6 +472,38 @@ fn push_backoff_secs(attempt: i32) -> i64 {
     (PUSH_BACKOFF_BASE_SECS * factor).min(PUSH_BACKOFF_MAX_SECS)
 }
 
+/// A credential the hub REFUSED is not a hub outage: no number of retries turns a revoked key into
+/// an accepted one, and the raw refusal body is not a sentence a workspace owner can act on.
+/// Measured 2026-11-28: a workspace whose CoreSwift key went away had its leads retried on the
+/// 60s ladder while the lead row and the log carried `returned 401 Unauthorized: {"code":401,...}`.
+/// The lead still retries — a reconnected key has to heal it — but at the ceiling delay, without
+/// spending the attempt budget, and with a sentence that says what to do.
+const REJECTED_PLAIN: &str = "CoreSwift refused this workspace's key - reconnect CoreSwift in Settings > Integrations; this lead stays queued and syncs once the new key is accepted";
+
+/// True when the hub answered "your credential is not acceptable" (401/403) rather than failing.
+fn credential_rejection(err: &str) -> bool {
+    err.contains("returned 401") || err.contains("returned 403")
+}
+
+/// The reason a person reads: the plain sentence for a rejected credential, the hub's own text
+/// otherwise (a 5xx or a timeout is genuinely a hub problem, and its wording is useful).
+fn push_reason(err: &str) -> String {
+    if credential_rejection(err) {
+        REJECTED_PLAIN.to_string()
+    } else {
+        err.to_string()
+    }
+}
+
+/// Backoff for one failed attempt. A rejected credential waits the ceiling instead of the ladder.
+fn push_delay_secs(attempt: i32, reason: &str) -> i64 {
+    if reason == REJECTED_PLAIN {
+        PUSH_BACKOFF_MAX_SECS
+    } else {
+        push_backoff_secs(attempt)
+    }
+}
+
 /// Record a push the hub refused, so it is retried instead of dropped. `lead_id` rides along so a
 /// successful retry can clear the "failed" mark on the lead it belongs to.
 async fn enqueue_push(
@@ -480,6 +512,7 @@ async fn enqueue_push(
     lead_id: Option<Uuid>,
     body: &Value,
     error: &str,
+    delay_secs: i64,
 ) {
     let reason: String = error.chars().take(500).collect();
     let inserted = sqlx::query(
@@ -489,7 +522,7 @@ async fn enqueue_push(
     .bind(tenant_id)
     .bind(body)
     .bind(&reason)
-    .bind(PUSH_BACKOFF_BASE_SECS as f64)
+    .bind(delay_secs as f64)
     .bind(lead_id)
     .execute(db)
     .await;
@@ -566,8 +599,23 @@ pub fn spawn_lead_push(db: PgPool, tenant_id: Uuid, lead_id: Option<Uuid>, lead:
                 .await
             }
             Err(e) => {
-                enqueue_push(&db, tenant_id, lead_id, &body, &e).await;
-                record_sync(&db, lead_id, "failed", Some(&e)).await;
+                let reason = push_reason(&e);
+                if reason == REJECTED_PLAIN {
+                    tracing::warn!(
+                        %tenant_id,
+                        "coreswift refused this workspace's key (401/403) - retrying hourly until it is reconnected"
+                    );
+                }
+                enqueue_push(
+                    &db,
+                    tenant_id,
+                    lead_id,
+                    &body,
+                    &reason,
+                    push_delay_secs(1, &reason),
+                )
+                .await;
+                record_sync(&db, lead_id, "failed", Some(&reason)).await;
             }
         }
     });
@@ -609,6 +657,7 @@ pub fn spawn_leads_push(db: PgPool, tenant_id: Uuid, leads: Vec<(Uuid, LeadPaylo
                     Some(lead_id),
                     &body,
                     "hub treated as down during an import; queued for retry",
+                    PUSH_BACKOFF_BASE_SECS,
                 )
                 .await;
                 record_sync(
@@ -636,8 +685,17 @@ pub fn spawn_leads_push(db: PgPool, tenant_id: Uuid, leads: Vec<(Uuid, LeadPaylo
                 }
                 Err(e) => {
                     consecutive_failures += 1;
-                    enqueue_push(&db, tenant_id, Some(lead_id), &body, &e).await;
-                    record_sync(&db, Some(lead_id), "failed", Some(&e)).await;
+                    let reason = push_reason(&e);
+                    enqueue_push(
+                        &db,
+                        tenant_id,
+                        Some(lead_id),
+                        &body,
+                        &reason,
+                        push_delay_secs(1, &reason),
+                    )
+                    .await;
+                    record_sync(&db, Some(lead_id), "failed", Some(&reason)).await;
                 }
             }
         }
@@ -698,8 +756,18 @@ async fn sweep_pushes_once(pool: &PgPool) -> Result<usize, sqlx::Error> {
         let reason: Option<String> = match push_body_to_coreswift(pool, tenant_id, &payload).await {
             Ok(true) => None,
             Ok(false) => Some("CoreSwift is not connected for this tenant".to_string()),
-            Err(e) => Some(e),
+            Err(e) => Some(push_reason(&e)),
         };
+        // A rejected credential is not an attempt against the hub's health: it must keep retrying
+        // (hourly) after the customer reconnects, however long that takes. Resetting the counter is
+        // what stops a revoked key from exhausting max_attempts and parking live contacts for good.
+        let rejected = reason.as_deref() == Some(REJECTED_PLAIN);
+        if rejected {
+            let _ = sqlx::query("UPDATE coreswift_push_queue SET attempt = 0 WHERE id = $1")
+                .bind(id)
+                .execute(pool)
+                .await;
+        }
 
         match reason {
             None => {
@@ -714,8 +782,8 @@ async fn sweep_pushes_once(pool: &PgPool) -> Result<usize, sqlx::Error> {
                 record_sync(pool, lead_id, "pushed", None).await;
             }
             Some(reason) => {
-                let exhausted = attempted >= max_attempts;
-                let delay = push_backoff_secs(attempted);
+                let exhausted = attempted >= max_attempts && !rejected;
+                let delay = push_delay_secs(attempted, &reason);
                 sqlx::query(
                     "UPDATE coreswift_push_queue \
                      SET status = CASE WHEN $2 THEN 'failed' ELSE 'pending' END, \
