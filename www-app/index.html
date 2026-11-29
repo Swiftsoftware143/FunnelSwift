@@ -4398,7 +4398,8 @@ function csSyncCard(root){
    +'<div id="cs-state" style="opacity:.75;font-size:13px;margin-bottom:8px">Loading…</div>'
    +'<label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="cs-en"> Send new leads to CoreSwift</label>'
    +'<div style="margin:8px 0"><label style="font-size:13px">Send them to this CoreSwift list</label>'
-   +'<select id="cs-list" style="width:100%;margin-top:4px"><option value="">— no list —</option></select></div>'
+   +'<select id="cs-list" style="width:100%;margin-top:4px"><option value="">— no list —</option></select>'
+   +'<div id="cs-lists-note" style="font-size:12px;margin-top:4px"></div></div>'
    +'<div style="margin:8px 0"><label style="font-size:13px">Extra tags (optional, comma separated)</label>'
    +'<input id="cs-tags" placeholder="leave empty — each lead keeps its own tags" style="width:100%;margin-top:4px"></div>'
    +'<div style="font-size:12px;opacity:.7;margin:6px 0">A lead\'s own tags travel automatically: a lead tagged '
@@ -4415,7 +4416,9 @@ function csSyncCard(root){
     $("cs-state").textContent=(st&&st.connected)
       ? "Connected to CoreSwift"+(st.key_preview?" ("+st.key_preview+")":"")
       : "Not connected — connect CoreSwift in the Integration Center above before switching this on.";
-    $("cs-save").disabled=!(st&&st.connected);
+    // Save stays available: turning the switch OFF must never depend on a key, and switching it ON
+    // without one is refused by the API in words ("Connect CoreSwift first…") rather than by a dead
+    // button that explains nothing.
     return api("/api/v1/integrations/coreswift/lists");
   }).then(function(ls){
     var arr=Array.isArray(ls)?ls:(ls&&ls.data?ls.data:[]);
@@ -4429,8 +4432,14 @@ function csSyncCard(root){
       if(!known){var o2=document.createElement("option");o2.value=storedList;o2.textContent=storedList;o2.selected=true;$("cs-list").appendChild(o2);}
       $("cs-list").value=storedList;
     }
-  }).catch(function(){
-    $("cs-state").textContent="Could not read the CoreSwift connection right now.";
+  }).catch(function(e){
+    // The status read and the list read share one chain, so a refused LIST lookup (no key yet, or
+    // CoreSwift unreachable) used to overwrite the connection sentence with "Could not read the
+    // CoreSwift connection" — although the connection HAD been read. Speak only about the list.
+    var why=(e&&(e.error||e.message))||"no answer";
+    if($("cs-state").textContent==="Loading…")
+      $("cs-state").textContent="Could not read the CoreSwift connection right now.";
+    if($("cs-lists-note")) $("cs-lists-note").textContent="The list picker could not be loaded: "+why;
   });
   $("cs-save").onclick=function(){
     var tags=$("cs-tags").value.split(",").map(function(x){return x.trim();}).filter(Boolean);
