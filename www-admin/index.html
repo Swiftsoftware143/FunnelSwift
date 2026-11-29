@@ -2601,6 +2601,21 @@ async function renderLeads() {
       (funnelFilter ? '&funnel_id=' + encodeURIComponent(funnelFilter) : ''));
   } catch (e) { payload = { data: [], total: 0 }; }
   let leads = Array.isArray(payload) ? payload : (payload.data || payload.leads || []);
+  // THE CRM OUTCOME IS ON THE ROW (2026-11-28). `coreswift::record_sync` has written
+  // `leads.coreswift_sync_status` / `_detail` / `_synced_at` since migration 152 with the note "the
+  // customer opens the lead, not the app log", and this console read none of them — so the dashboard
+  // card's "See the leads" door landed on a table that could not say WHICH lead the CRM refused.
+  // The column appears only when some row on this page actually carries an outcome, so a workspace
+  // that never switched the sync on keeps the table it has always seen.
+  const anySync = leads.some(l => !!(l && l.coreswift_sync_status));
+  const crmCell = (l) => {
+    const cs = String((l && l.coreswift_sync_status) || '');
+    const why = String((l && l.coreswift_sync_detail) || '');
+    if (cs === 'pushed') return `<span class="badge badge-green" title="Sent to CoreSwift${l.coreswift_synced_at ? ' on ' + x(formatDate(l.coreswift_synced_at)) : ''}">sent</span>`;
+    if (cs === 'failed') return `<span class="badge badge-red" title="${x(why || 'CoreSwift refused this lead')}">not sent</span>`;
+    if (cs === 'skipped') return `<span class="badge" title="${x(why || 'nothing to identify this lead')}">skipped</span>`;
+    return '<span style="color:var(--muted);font-size:11px">—</span>';
+  };
   const total = Array.isArray(payload) ? leads.length : (payload.total || leads.length);
   const from = total === 0 ? 0 : (page - 1) * per + 1;
   const to = Math.min(page * per, total);
@@ -2621,7 +2636,7 @@ async function renderLeads() {
     </div>
     <div class="card">
       <div class="table-wrap"><table class="table">
-        <thead><tr><th>Name</th><th>Email</th><th>Source</th><th>Stage</th><th>Owner</th><th>Tags</th><th>Created</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Name</th><th>Email</th><th>Source</th><th>Stage</th><th>Owner</th><th>Tags</th>${anySync ? '<th title="Whether this lead reached CoreSwift CRM">CRM</th>' : ''}<th>Created</th><th>Actions</th></tr></thead>
         <tbody id="leads-tbody">${leads.map(l=>`<tr>
           <td><strong>${x(l.name||l.full_name||'-')}</strong></td>
           <td>${x(l.email||'-')}</td>
@@ -2629,9 +2644,10 @@ async function renderLeads() {
           <td>${leadStageCell(l)}</td>
           <td>${leadOwnerCell(l)}</td>
           <td>${(l.tags||[]).map(t=>`<span class="badge badge-green">${x(t.name||t)}</span>`).join(' ')}</td>
+          ${anySync ? `<td>${crmCell(l)}</td>` : ''}
           <td>${formatDate(l.created_at)}</td>
           <td><button class="btn btn-secondary btn-xs" onclick="window._editLead('${l.id}')">Edit</button></td>
-        </tr>`).join('') || `<tr><td colspan="8" style="text-align:center;color:var(--muted)">${term ? 'No lead matches that search.' : 'No leads yet — add one, or import a CSV.'}</td></tr>`}</tbody>
+        </tr>`).join('') || `<tr><td colspan="${anySync ? 9 : 8}" style="text-align:center;color:var(--muted)">${term ? 'No lead matches that search.' : 'No leads yet — add one, or import a CSV.'}</td></tr>`}</tbody>
       </table></div>
       <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 4px">
         <span style="font-size:13px;color:var(--muted)">Showing ${from}–${to} of ${total}${term ? ' matching "' + x(term) + '"' : ''}${funnelFilter ? ' in “' + x(funnelName[funnelFilter] || 'this funnel') + '” — the picker above clears it' : ''}</span>
