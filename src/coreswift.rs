@@ -162,6 +162,19 @@ pub const SYNC_SETTINGS_KEY: &str = "coreswift_sync";
 /// A workspace may map a handful of tags, not a taxonomy: the hub's tag name is varchar(100).
 pub const SYNC_MAX_TAGS: usize = 25;
 pub const SYNC_MAX_TAG_CHARS: usize = 100;
+/// A workspace maps a handful of fields, not a schema.
+pub const SYNC_MAX_MAPPINGS: usize = 30;
+pub const SYNC_MAX_FIELD_CHARS: usize = 80;
+
+/// One Zapier-shaped rule: take this value from the FunnelSwift lead, land it on that CoreSwift field.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FieldMapping {
+    /// Where the value comes from: `name`, `email`, `phone`, `company`, or `field:<form answer key>`.
+    pub from: String,
+    /// Where it lands: `first_name`/`last_name`/`email`/`phone`/`company` (contact columns) or any
+    /// other name (a CoreSwift custom field, which the hub auto-creates).
+    pub to: String,
+}
 
 /// A workspace's automatic lead-sync configuration.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -171,6 +184,8 @@ pub struct SyncSettings {
     pub list_id: Option<String>,
     /// Extra tags applied to every synced lead, on top of the capture's own tags.
     pub tags: Vec<String>,
+    /// Field-by-field mapping applied on every push, in order. Empty = the built-in mapping.
+    pub mapping: Vec<FieldMapping>,
 }
 
 /// Read a stored `coreswift_sync` document. `enabled` accepts either the object form above or a
@@ -205,10 +220,49 @@ pub fn sync_settings_from_value(v: &Value) -> SyncSettings {
             }
         }
     }
+    // Zapier-shaped field mapping (kanban: "they should have zapier like mapping"). Accepts
+    // [{"from":"field:company_size","to":"Company Size"}, ...]. A rule missing either side, or one
+    // naming a source we cannot read, is dropped here rather than shipped — a half-rule would push
+    // a CoreSwift field with no value and read to the operator as "the mapping does nothing".
+    let mut mappings: Vec<FieldMapping> = Vec::new();
+    if let Some(arr) = v.get("mapping").and_then(|m| m.as_array()) {
+        for rule in arr {
+            let from = rule
+                .get("from")
+                .and_then(|s| s.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.chars().take(SYNC_MAX_FIELD_CHARS).collect::<String>());
+            let to = rule
+                .get("to")
+                .and_then(|s| s.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.chars().take(SYNC_MAX_FIELD_CHARS).collect::<String>());
+            let (Some(from), Some(to)) = (from, to) else {
+                continue;
+            };
+            let known = matches!(
+                from.as_str(),
+                "name" | "full_name" | "email" | "phone" | "company"
+            ) || from.starts_with("field:");
+            if !known {
+                continue;
+            }
+            if mappings.iter().any(|m| m.from == from && m.to == to) {
+                continue;
+            }
+            mappings.push(FieldMapping { from, to });
+            if mappings.len() >= SYNC_MAX_MAPPINGS {
+                break;
+            }
+        }
+    }
     SyncSettings {
         enabled,
         list_id,
         tags,
+        mapping: mappings,
     }
 }
 
@@ -242,20 +296,97 @@ fn apply_sync_settings(body: &mut Value, settings: &SyncSettings) {
             obj.insert("list_id".to_string(), json!(list_id));
         }
     }
-    if settings.tags.is_empty() {
+    if !settings.tags.is_empty() {
+        let mut merged: Vec<Value> = obj
+            .get("tags")
+            .and_then(|t| t.as_array())
+            .cloned()
+            .unwrap_or_default();
+        for tag in &settings.tags {
+            if !merged.iter().any(|t| t.as_str() == Some(tag.as_str())) {
+                merged.push(json!(tag));
+            }
+        }
+        obj.insert("tags".to_string(), Value::Array(merged));
+    }
+    apply_mapping(obj, settings);
+}
+
+/// Fold the workspace's Zapier-shaped field mapping into the body.
+///
+/// Destinations that are contact columns are written top-level; anything else becomes a CoreSwift
+/// custom field, which the hub provisions on first sight (that is what makes a form answer become a
+/// column instead of dying in a notes blob). A rule never overwrites a value the capture itself
+/// supplied — it fills gaps, so a mapping cannot silently replace a customer's email.
+fn apply_mapping(obj: &mut serde_json::Map<String, Value>, settings: &SyncSettings) {
+    if settings.mapping.is_empty() {
         return;
     }
-    let mut merged: Vec<Value> = obj
-        .get("tags")
-        .and_then(|t| t.as_array())
+    let mut fields = obj
+        .get("fields")
+        .and_then(|f| f.as_object())
         .cloned()
         .unwrap_or_default();
-    for tag in &settings.tags {
-        if !merged.iter().any(|t| t.as_str() == Some(tag.as_str())) {
-            merged.push(json!(tag));
+    for rule in &settings.mapping {
+        let value: Option<String> = match rule.from.as_str() {
+            "name" | "full_name" => {
+                let first = obj.get("first_name").and_then(|v| v.as_str()).unwrap_or("");
+                let last = obj.get("last_name").and_then(|v| v.as_str()).unwrap_or("");
+                let joined = format!("{} {}", first, last).trim().to_string();
+                if joined.is_empty() {
+                    fields
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                } else {
+                    Some(joined)
+                }
+            }
+            "email" => obj
+                .get("email")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            "phone" => obj
+                .get("phone")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            "company" => obj
+                .get("company")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            src if src.starts_with("field:") => {
+                let key = &src["field:".len()..];
+                fields.get(key).and_then(|v| match v {
+                    Value::String(s) => Some(s.clone()),
+                    Value::Null => None,
+                    other => Some(other.to_string().trim_matches('"').to_string()),
+                })
+            }
+            _ => None,
+        };
+        let Some(value) = value.filter(|v| !v.trim().is_empty()) else {
+            continue;
+        };
+        match rule.to.as_str() {
+            "first_name" | "last_name" | "email" | "phone" | "company" => {
+                let occupied = obj
+                    .get(rule.to.as_str())
+                    .map(|v| {
+                        !v.is_null() && v.as_str().map(|s| !s.trim().is_empty()).unwrap_or(true)
+                    })
+                    .unwrap_or(false);
+                if !occupied {
+                    obj.insert(rule.to.clone(), Value::String(value));
+                }
+            }
+            _ => {
+                fields.insert(rule.to.clone(), Value::String(value));
+            }
         }
     }
-    obj.insert("tags".to_string(), Value::Array(merged));
+    if !fields.is_empty() {
+        obj.insert("fields".to_string(), Value::Object(fields));
+    }
 }
 
 /// A captured lead, in hub terms.

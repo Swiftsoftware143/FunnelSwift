@@ -58,6 +58,7 @@ pub async fn coreswift_status(
             "enabled": sync.enabled,
             "list_id": sync.list_id,
             "tags": sync.tags,
+            "mapping": sync.mapping.iter().map(|m| serde_json::json!({"from": m.from, "to": m.to})).collect::<Vec<_>>(),
         },
     })))
 }
@@ -133,11 +134,17 @@ pub async fn coreswift_sync_put(
         "enabled": enabled,
         "list_id": list_id,
         "tags": obj.get("tags").cloned().unwrap_or_else(|| json!([])),
+        "mapping": obj.get("mapping").cloned().unwrap_or_else(|| json!([])),
     }));
     let stored = json!({
         "enabled": normalised.enabled,
         "list_id": normalised.list_id,
         "tags": normalised.tags,
+        "mapping": normalised
+            .mapping
+            .iter()
+            .map(|m| json!({"from": m.from, "to": m.to}))
+            .collect::<Vec<_>>(),
     });
     sqlx::query(
         // `id` has no default on this table (measured live 2026-11-28: the first save answered a
