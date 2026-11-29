@@ -611,6 +611,10 @@ pub async fn create_tenant(
     }
     tx.commit().await?;
 
+    // A workspace the operator just created connects itself to CoreSwift when its address owns the
+    // matching company (kanban t_b7ec3e0d) — no key to paste, no switch to flip. Best effort.
+    crate::coreswift::spawn_auto_connect(state.pool.clone(), id, state.internal_sync_key.clone());
+
     // Seat the free tier of the main product, exactly as a homepage signup is seated — otherwise the
     // panel reads "no plan" for a workspace the operator just created.
     let plan = crate::plan_resolver::assign_free_plan(

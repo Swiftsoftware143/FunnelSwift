@@ -232,6 +232,14 @@ pub async fn portfolio_sync(
     // database did not keep.
     tx.commit().await?;
 
+    // An operator-created workspace connects itself to CoreSwift when its address owns the matching
+    // company (kanban t_b7ec3e0d) — the customer never pastes a key. Best effort.
+    crate::coreswift::spawn_auto_connect(
+        state.pool.clone(),
+        tenant_id,
+        state.internal_sync_key.clone(),
+    );
+
     // ── David: *"if the admin creates a user the same thing happens."* ───────────────────────────
     // This function already generated `generated_password` from the OS RNG and hashed it — and then
     // sent it NOWHERE. The account existed with a password nobody knew, so the user could never sign

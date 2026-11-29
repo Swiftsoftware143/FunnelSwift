@@ -245,6 +245,15 @@ pub async fn register(
 
     tx.commit().await?;
 
+    // A workspace created here connects itself to CoreSwift when its address already owns the
+    // matching company (kanban t_b7ec3e0d): the same hook every other creation door carries, so a
+    // customer never has to paste a key to make lead sync work. Best effort by construction.
+    crate::coreswift::spawn_auto_connect(
+        state.pool.clone(),
+        tenant_id,
+        state.internal_sync_key.clone(),
+    );
+
     // Auto-assign the free tier of THIS product (kanban t_3641f326).
     //
     // This used to be `let plan_slug = "capture-free"` + `SELECT id FROM plans WHERE slug = $1`
