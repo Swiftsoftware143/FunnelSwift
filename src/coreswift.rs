@@ -1090,17 +1090,29 @@ pub struct HubAccount {
 /// Resolve the workspace's CoreSwift account: the company row that points at this workspace, else a
 /// company row carrying the workspace's own email (the same-email-owns-both case David named).
 pub async fn hub_account(db: &PgPool, tenant_id: Uuid) -> Result<Option<HubAccount>, String> {
+    // The CALLER's address, read first: matching a company on its own tenant's email would match
+    // every portfolio row at once (measured 2026-11-28: it made a single-app customer answer
+    // "waiting for a sync" instead of "you have no CoreSwift account").
+    let tenant_email: String =
+        sqlx::query_scalar("SELECT COALESCE(email, '') FROM tenants WHERE id = $1")
+            .bind(tenant_id)
+            .fetch_optional(db)
+            .await
+            .map_err(|e| format!("reading the workspace failed: {e}"))?
+            .unwrap_or_default();
+
     let row = sqlx::query_as::<_, (String, String, String, String, bool)>(
         "SELECT pc.id::text, COALESCE(pc.settings->>'hub_portfolio_id', ''), pc.name, \
-                COALESCE(NULLIF(pc.email, ''), t.email, ''), \
+                COALESCE(pc.email, ''), \
                 COALESCE(pc.settings ? 'hub_portfolio_id', false) \
-           FROM portfolio_companies pc JOIN tenants t ON t.id = pc.tenant_id \
+           FROM portfolio_companies pc \
           WHERE pc.tenant_id = $1 \
-             OR (COALESCE(t.email, '') <> '' AND lower(COALESCE(pc.email, '')) = lower(t.email)) \
+             OR ($2 <> '' AND lower(COALESCE(pc.email, '')) = lower($2)) \
           ORDER BY (pc.tenant_id = $1) DESC, pc.created_at \
           LIMIT 1",
     )
     .bind(tenant_id)
+    .bind(tenant_email.trim())
     .fetch_optional(db)
     .await
     .map_err(|e| format!("reading the portfolio link failed: {e}"))?;
