@@ -753,6 +753,35 @@ async fn sweep_pushes_once(pool: &PgPool) -> Result<usize, sqlx::Error> {
         }
 
         let attempted = attempt + 1;
+
+        // A QUEUED CAPTURE FOR A WORKSPACE THAT NO LONGER EXISTS HAS NOWHERE TO GO (2026-11-28).
+        // Measured live: two rows pointed at tenants that had been deleted and walked the whole
+        // retry ladder one attempt at a time, for a lead nobody can open; the ladder's own message
+        // ("not connected") named the wrong cause. Retire the row ONCE, with the true reason, and
+        // write nothing back to the lead — whose row is gone with its workspace.
+        let tenant_alive: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tenants WHERE id = $1)")
+                .bind(tenant_id)
+                .fetch_one(pool)
+                .await?;
+        if !tenant_alive {
+            sqlx::query(
+                "UPDATE coreswift_push_queue SET status = 'cancelled', last_error = $2 \
+                 WHERE id = $1",
+            )
+            .bind(id)
+            .bind("the workspace was deleted, so this capture has nowhere to go")
+            .execute(pool)
+            .await?;
+            tracing::info!(
+                %tenant_id,
+                queue_row = %id,
+                "coreswift push cancelled: the workspace no longer exists"
+            );
+            handled += 1;
+            continue;
+        }
+
         let reason: Option<String> = match push_body_to_coreswift(pool, tenant_id, &payload).await {
             Ok(true) => None,
             Ok(false) => Some("CoreSwift is not connected for this tenant".to_string()),
