@@ -140,7 +140,10 @@ pub async fn coreswift_sync_put(
         "tags": normalised.tags,
     });
     sqlx::query(
-        "INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, $2, $3) \
+        // `id` has no default on this table (measured live 2026-11-28: the first save answered a
+        // 500 "null value in column id"), so it is minted exactly as settings_handler does.
+        "INSERT INTO tenant_settings (id, tenant_id, key, value) \
+         VALUES (gen_random_uuid(), $1, $2, $3) \
          ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
     )
     .bind(tenant_id)
