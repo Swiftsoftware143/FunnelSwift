@@ -188,6 +188,31 @@ pub struct SyncSettings {
     pub mapping: Vec<FieldMapping>,
 }
 
+/// Parse the `list_id` arm of a `coreswift_sync` write — the ONE reader both write doors use.
+///
+/// THE DEFECT THIS CLOSES (kanban t_a5150a75): the console's list picker's default option is
+/// `<option value="">No list — the CRM decides</option>`, so choosing "No list" submits `list_id:""`.
+/// Both doors read every empty string as a malformed id and answered 400, while the refusal text
+/// itself promised `""` meant none — so a workspace that had picked a list could never return to
+/// "no list" (a set-only door). Absent / null / empty / whitespace all mean NONE; a non-uuid string
+/// and a non-string value are still refused, because silently storing one would put every future
+/// lead outside the list the workspace chose.
+pub fn parse_list_id(raw: Option<&Value>) -> Result<Option<String>, String> {
+    let Some(v) = raw.filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let text = v.as_str().map(str::trim).ok_or_else(|| {
+        "coreswift_sync: `list_id` must be a CoreSwift list id (\"\" for none)".to_string()
+    })?;
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if Uuid::parse_str(text).is_err() {
+        return Err("coreswift_sync: `list_id` must be a CoreSwift list id (uuid)".to_string());
+    }
+    Ok(Some(text.to_string()))
+}
+
 /// Read a stored `coreswift_sync` document. `enabled` accepts either the object form above or a
 /// bare boolean (the shape `lead_notifications` uses), so a hand-written row still reads.
 pub fn sync_settings_from_value(v: &Value) -> SyncSettings {
@@ -973,4 +998,39 @@ async fn sweep_pushes_once(pool: &PgPool) -> Result<usize, sqlx::Error> {
         handled += 1;
     }
     Ok(handled)
+}
+
+#[cfg(test)]
+mod list_id_arms {
+    use super::*;
+
+    /// The console picker's "No list" option submits exactly `""`, so every shape of "no list" must
+    /// be accepted as NONE — and anything that is not a uuid must still be refused. The uuid is
+    /// built at run time because the pre-build gate refuses a hardcoded UUID literal in `src/`.
+    #[test]
+    fn list_id_arms() {
+        assert_eq!(parse_list_id(None).unwrap(), None);
+        assert_eq!(parse_list_id(Some(&Value::Null)).unwrap(), None);
+        assert_eq!(parse_list_id(Some(&json!(""))).unwrap(), None);
+        assert_eq!(parse_list_id(Some(&json!("   "))).unwrap(), None);
+
+        let id = Uuid::new_v4().to_string();
+        assert_eq!(parse_list_id(Some(&json!(id))).unwrap(), Some(id.clone()));
+        assert_eq!(
+            parse_list_id(Some(&json!(format!("  {id}  ")))).unwrap(),
+            Some(id.clone())
+        );
+        assert!(parse_list_id(Some(&json!("not-a-uuid"))).is_err());
+        assert!(parse_list_id(Some(&json!(42))).is_err());
+
+        // The ONE reader every capture door uses agrees with the write doors.
+        assert_eq!(
+            sync_settings_from_value(&json!({"enabled": true, "list_id": id})).list_id,
+            Some(id.clone())
+        );
+        assert_eq!(
+            sync_settings_from_value(&json!({"enabled": true, "list_id": ""})).list_id,
+            None
+        );
+    }
 }

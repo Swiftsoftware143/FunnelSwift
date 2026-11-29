@@ -92,29 +92,10 @@ pub async fn coreswift_sync_put(
     };
     // A list id the hub cannot parse is refused rather than dropped: silently storing a bad id would
     // put every future lead OUTSIDE the list the workspace chose. An EMPTY string is not a bad id —
-    // the console's "No list — the CRM decides" option submits exactly "", and the refusal text has
-    // always documented it that way. Measured live 2026-11-28: reading "" as invalid made Save refuse
-    // every workspace that had chosen no list, so the control could only be saved by picking a list.
-    let list_id = match obj.get("list_id") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(raw)) => {
-            let text = raw.trim();
-            if text.is_empty() {
-                None
-            } else if Uuid::parse_str(text).is_err() {
-                return Err(AppError::BadRequest(
-                    "coreswift_sync: `list_id` must be a CoreSwift list id (uuid)".into(),
-                ));
-            } else {
-                Some(text.to_string())
-            }
-        }
-        Some(_) => {
-            return Err(AppError::BadRequest(
-                "coreswift_sync: `list_id` must be a CoreSwift list id (\"\" for none)".into(),
-            ))
-        }
-    };
+    // the console's "No list — the CRM decides" option submits exactly "", so `""` means NONE. This
+    // arm lives in `coreswift::parse_list_id` because the generic `PUT /api/v1/settings` validator
+    // enforces the same document: one reader, so the two doors cannot drift apart again.
+    let list_id = coreswift::parse_list_id(obj.get("list_id")).map_err(AppError::BadRequest)?;
     if enabled {
         let conn = coreswift::resolve_conn(&state.pool, tenant_id)
             .await

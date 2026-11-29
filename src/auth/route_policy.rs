@@ -615,7 +615,13 @@ mod tests {
             // (the source row is scoped by `tenant_id`, a foreign row answers 404), so it belongs in
             // `private`: 260 mounts, 260 unique, 228 on the API surface, 26 public, 3 internal,
             // 199 private, 32 served.
-            (260, 260, 228, 26, 3, 199, 32),
+            // 2026-11-28 (kanban t_a5150a75, found while pinning the "no list" arm): +1 mounted API
+            // route, PRIVATE — `PUT /api/v1/integrations/coreswift/sync` (commit 5051a05, "the
+            // CoreSwift lead-sync switch saves through its own door"). It takes the tenant from the
+            // session like every other console write, and it was committed without moving this pin,
+            // so the suite was red at HEAD. 261 mounts, 261 unique, 229 on the API surface, 26
+            // public, 3 internal, 200 private, 32 served.
+            (261, 261, 229, 26, 3, 200, 32),
             "the census in the module docs no longer matches the router"
         );
     }

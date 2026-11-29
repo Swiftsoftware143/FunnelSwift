@@ -177,22 +177,11 @@ pub async fn update_settings(
                 "coreswift_sync: `enabled` must be true or false".into(),
             ));
         }
-        if let Some(list) = obj.get("list_id") {
-            if !list.is_null() {
-                let text = list.as_str().map(str::trim).ok_or_else(|| {
-                    AppError::BadRequest(
-                        "coreswift_sync: `list_id` must be a CoreSwift list id (\"\" for none)"
-                            .into(),
-                    )
-                })?;
-                if !text.is_empty() && Uuid::parse_str(text).is_err() {
-                    return Err(AppError::BadRequest(
-                        "coreswift_sync: `list_id` is not a CoreSwift list id — pick one from \
-                         GET /api/v1/integrations/coreswift/lists"
-                            .into(),
-                    ));
-                }
-            }
+        // Same arm as `PUT /api/v1/integrations/coreswift/sync`: "" (the picker's "No list") means
+        // none, a non-uuid string is refused. One reader (`coreswift::parse_list_id`) so the two
+        // write doors cannot disagree about what a valid document is.
+        if let Err(reason) = crate::coreswift::parse_list_id(obj.get("list_id")) {
+            return Err(AppError::BadRequest(reason));
         }
         if let Some(tags) = obj.get("tags") {
             if !tags.is_null() && !tags.is_array() {
