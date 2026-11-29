@@ -690,16 +690,28 @@ window.FunnelSwiftConfig = {
       workspace decides what goes across.</p>
 
       <h3>Turning it on</h3>
+      <p>Usually there is nothing to turn on. When this workspace belongs to one of your own companies
+      &mdash; a company that already has its account in CoreSwift &mdash; FunnelSwift connects it for
+      you as the workspace is created: it mints the CoreSwift key, stores it, tests it against CoreSwift,
+      and switches lead sync on. Press <strong>Connect for me</strong> on the CoreSwift card if a
+      workspace you expected to be connected is not.</p>
       <ol class="step-list">
         <li>Open <strong>Integrations</strong> and find the <strong>CoreSwift CRM</strong> card.</li>
-        <li>Paste your CoreSwift API key (minted inside CoreSwift under API keys) and press <strong>Connect</strong>.</li>
-        <li>Tick <strong>Sync captured leads into CoreSwift automatically</strong>.</li>
+        <li>If this workspace brings its OWN CoreSwift account, paste that account's API key
+        (CoreSwift &rarr; Settings &rarr; API keys) and press <strong>Connect</strong>. The key is how
+        FunnelSwift proves the account is yours, and it is tested before it is saved.</li>
+        <li>Tick <strong>Sync captured leads into CoreSwift automatically</strong> if it is not already
+        ticked &mdash; a fresh connection starts with it on.</li>
         <li>Choose the <strong>list</strong> the leads should join (or leave it on "No list"), add any
         <strong>extra tags</strong> you want on every synced contact, then press
-        <strong>Save sync settings</strong>.</li>
+        <strong>Save sync settings</strong>. When the account has just one list, or a list called
+        "Master list", it is picked for you.</li>
       </ol>
-      <p><strong>Sync stays off until you switch it on.</strong> Connecting a key on its own does not start
-      a sync, so no workspace ships its leads anywhere by surprise.</p>
+      <p><strong>Switching it OFF always works</strong> &mdash; captures then stay in FunnelSwift, and
+      nothing turns the switch back on behind your back.</p>
+      <p><strong>No CoreSwift account yet?</strong> Lead sync needs one, because the CRM is where the
+      leads land: create it at coreswiftcrm.com first. Without an account there is nothing to connect,
+      and the card says so in words instead of offering a key box that leads nowhere.</p>
 
       <h3>Which doors feed it</h3>
       <p>Every lead-creating surface in FunnelSwift: a funnel page submission, a Kinetic card's lead form,
