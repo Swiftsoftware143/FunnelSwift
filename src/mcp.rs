@@ -26,6 +26,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use mcp_door::transport::DoorError;
@@ -2031,10 +2032,11 @@ pub fn registry(state: AppState) -> Registry {
                 key_id,
                 tenant,
             } = actor;
-            let out = lead_handler::create_lead(auth, State(st.clone()), Json(req))
-                .await
-                .map(|(_status, Json(v))| v)
-                .map_err(tool_err);
+            let out =
+                lead_handler::create_lead(auth, HeaderMap::new(), State(st.clone()), Json(req))
+                    .await
+                    .map(|(_status, Json(v))| v)
+                    .map_err(tool_err);
             audit_write(
                 &st,
                 tenant,
@@ -2062,10 +2064,16 @@ pub fn registry(state: AppState) -> Registry {
                 key_id,
                 tenant,
             } = actor;
-            let out = lead_handler::update_lead(auth, State(st.clone()), Path(target), Json(req))
-                .await
-                .map(|Json(v)| v)
-                .map_err(tool_err);
+            let out = lead_handler::update_lead(
+                auth,
+                State(st.clone()),
+                Path(target),
+                HeaderMap::new(),
+                Json(req),
+            )
+            .await
+            .map(|Json(v)| v)
+            .map_err(tool_err);
             audit_write(
                 &st,
                 tenant,

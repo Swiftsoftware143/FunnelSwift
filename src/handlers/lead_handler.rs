@@ -1,6 +1,6 @@
 use axum::{
     extract::{Path, Query, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -167,10 +167,12 @@ pub async fn list_leads(
 
 pub async fn create_lead(
     auth: AuthUser,
-
+    // `HeaderMap` is a `FromRequestParts`, so it MUST come before the body extractor.
+    headers: HeaderMap,
     State(state): State<AppState>,
     Json(req): Json<CreateLeadRequest>,
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
+    let probe_harness = crate::probe_harness::from_headers(&headers);
     let tenant_id: Uuid = auth
         .tenant_id
         .parse()
@@ -299,6 +301,7 @@ pub async fn create_lead(
             &created_tag_names,
             &[],
             "lead_create",
+            probe_harness.as_deref(),
         )
         .await?;
     }
@@ -604,8 +607,11 @@ pub async fn update_lead(
     auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    // `HeaderMap` is a `FromRequestParts`, so it MUST come before the body extractor.
+    headers: HeaderMap,
     Json(req): Json<UpdateLeadRequest>,
 ) -> AppResult<Json<serde_json::Value>> {
+    let probe_harness = crate::probe_harness::from_headers(&headers);
     let tenant_id: Uuid = auth
         .tenant_id
         .parse()
@@ -733,6 +739,7 @@ pub async fn update_lead(
             &updated_tag_names,
             &[],
             "lead_update",
+            probe_harness.as_deref(),
         )
         .await?;
     }
@@ -1139,6 +1146,8 @@ async fn apply_lead_tags(
     req_tags: &[String],
     req_remove: &[String],
     triggered_by: &str,
+    // The caller's `X-Swift-Harness` marker, carried through to the cross-app sync below.
+    probe_harness: Option<&str>,
 ) -> AppResult<(Vec<String>, usize)> {
     // Get current lead tags.
     // `leads.tags` is NULLABLE and 42 of the 53 live rows carry NULL (measured 2026-09-25,
@@ -1327,7 +1336,13 @@ async fn apply_lead_tags(
             .await?;
     }
 
-    // Fire cross-app sync to CoreSwift CRM
+    // The hub AUTO-CREATES a tenant when the `tenant_id` below is unknown to it, and it stamps
+    // `tenants.probe_harness` ONLY from the `X-Swift-Harness` header (CoreSwift-CRM
+    // src/webhooks/cross_app_tag_sync.rs). This client used to send just `x-internal-key`, so a
+    // harness-driven tag change minted an unmarked CoreSwift tenant named `FS-<company>` — which
+    // the nightly key-gap watchdog then reported as "a customer with no API key" (kanban
+    // t_e45d4d2d, 2026-11-29). Carry the caller's marker through, exactly as the caller sent it.
+    let sync_harness = probe_harness.map(str::to_string);
     if !state.coreswift_url.is_empty() {
         // leads.company is NULLABLE and holds NULL for 43 of the 53 live rows;
         // leads.email likewise for 2. The hub's TagSyncLead wants a required String
@@ -1377,13 +1392,15 @@ async fn apply_lead_tags(
                 );
             } else {
                 tokio::spawn(async move {
-                    let _ = client
+                    let mut push = client
                         .post(&url)
                         .header("x-internal-key", &internal_sync_key)
                         .json(&sync_payload)
-                        .timeout(std::time::Duration::from_secs(5))
-                        .send()
-                        .await;
+                        .timeout(std::time::Duration::from_secs(5));
+                    if let Some(marker) = sync_harness {
+                        push = push.header("x-swift-harness", marker);
+                    }
+                    let _ = push.send().await;
                 });
             }
         }
@@ -1437,8 +1454,11 @@ pub async fn assign_lead_tags(
     auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    // `HeaderMap` is a `FromRequestParts`, so it MUST come before the body extractor.
+    headers: HeaderMap,
     Json(req): Json<LeadTagsRequest>,
 ) -> AppResult<Json<serde_json::Value>> {
+    let probe_harness = crate::probe_harness::from_headers(&headers);
     let tenant_id: Uuid = auth
         .tenant_id
         .parse()
@@ -1462,8 +1482,16 @@ pub async fn assign_lead_tags(
         .triggered_by
         .clone()
         .unwrap_or_else(|| "manual".to_string());
-    let (current_tags, rules_applied) =
-        apply_lead_tags(&state, tenant_id, id, &req.tags, &req.remove, &triggered_by).await?;
+    let (current_tags, rules_applied) = apply_lead_tags(
+        &state,
+        tenant_id,
+        id,
+        &req.tags,
+        &req.remove,
+        &triggered_by,
+        probe_harness.as_deref(),
+    )
+    .await?;
 
     // THE TAG→FREE-ACCOUNT OUTCOME BELONGS IN THIS ANSWER (2026-11-25). `apply_lead_tags` runs the
     // provisioner before it returns, and the lead create/update doors already answer with one
