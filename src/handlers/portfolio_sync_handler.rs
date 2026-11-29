@@ -10,12 +10,8 @@ use argon2::{
     Argon2,
 };
 use axum::{extract::State, http::HeaderMap, response::IntoResponse, Json};
-use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
-use sha2::Sha256;
 use uuid::Uuid;
-
-type HmacSha256 = Hmac<Sha256>;
 
 /// Constant-time string comparison — avoids leaking the internal key via early exit.
 fn ct_eq(a: &str, b: &str) -> bool {
@@ -28,32 +24,7 @@ fn ct_eq(a: &str, b: &str) -> bool {
     diff == 0
 }
 
-/// RFC 4648 Base32, UPPERCASE, padding stripped — the exact encoding the fleet's derived-password
-/// rule specifies. `base64` (already a dependency) is Base64 only, so this is the one codec that
-/// must be written by hand; the unit tests below pin it against known vectors.
-fn base32_encode_upper_no_pad(data: &[u8]) -> String {
-    const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    let mut out = String::with_capacity((data.len() * 8).div_ceil(5));
-    let mut buffer: u32 = 0;
-    let mut bits: usize = 0;
-    for &byte in data {
-        buffer = (buffer << 8) | u32::from(byte);
-        bits += 8;
-        while bits >= 5 {
-            bits -= 5;
-            let idx = ((buffer >> bits) & 0x1F) as usize;
-            out.push(ALPHABET[idx] as char);
-        }
-    }
-    if bits > 0 {
-        let idx = ((buffer << (5 - bits)) & 0x1F) as usize;
-        out.push(ALPHABET[idx] as char);
-    }
-    out
-}
-
-/// The fleet's derived portfolio password — deterministic, never transmitted in the payload, never
-/// logged, and identical across every app that holds the same `INTERNAL_SYNC_KEY`.
+/// The fleet's derived portfolio password — ONE implementation, in `crate::coreswift`.
 ///
 /// ```text
 /// raw      = HMAC-SHA256(key = INTERNAL_SYNC_KEY, message = "portfolio:" + portfolio_uuid_string)
@@ -63,14 +34,12 @@ fn base32_encode_upper_no_pad(data: &[u8]) -> String {
 /// Because it is a pure function of the sync key and the portfolio id, a re-sync reproduces the
 /// same value — so it can never invalidate a credential the user has since changed (the derivation
 /// is only applied at creation/backfill, and an existing user's `password_hash` is never touched).
+///
+/// It moved to `coreswift` in kanban t_b7ec3e0d because the automatic connection pass has to sign
+/// in with the SAME value this door stores at creation; two copies of a password derivation is one
+/// copy too many.
 fn derive_password(sync_key: &str, portfolio_id: Uuid) -> String {
-    let message = format!("portfolio:{portfolio_id}");
-    let mut mac =
-        HmacSha256::new_from_slice(sync_key.as_bytes()).expect("HMAC accepts a key of any length");
-    mac.update(message.as_bytes());
-    let raw = mac.finalize().into_bytes();
-    let b32 = base32_encode_upper_no_pad(&raw);
-    b32.chars().take(20).collect()
+    crate::coreswift::derive_portfolio_password(sync_key, portfolio_id)
 }
 
 /// The slug a mirrored `tenants` row must carry: the caller's own slug (the hub's contract is that
@@ -182,6 +151,28 @@ const SQL_COMPANY_UPSERT: &str =
      email = EXCLUDED.email, \
      account_tenant_id = COALESCE(portfolio_companies.account_tenant_id, EXCLUDED.account_tenant_id), \
      updated_at = NOW()";
+
+/// Record the hub's OWN company id on this app's row.
+///
+/// It is the identity the automatic CoreSwift connection needs (the fleet's derived password is
+/// keyed by it), and this app's row id is NOT it for rows that predate the mirror path — measured
+/// 2026-11-28: four of five portfolio rows carry a different id from CoreSwift's. Only a sync
+/// payload names the real one, so it is stored the moment one arrives (kanban t_b7ec3e0d).
+const SQL_SAVE_HUB_ID: &str = "UPDATE portfolio_companies \
+        SET settings = COALESCE(settings, '{}'::jsonb) \
+                       || jsonb_build_object('hub_portfolio_id', $2::text) \
+      WHERE id = $1";
+
+/// After a sync has committed, let the workspace connect itself to CoreSwift — no key, no switch,
+/// no human step. Best effort by construction: the sync's own result never depends on the hub being
+/// reachable (`coreswift::spawn_auto_connect` runs in the background and records its verdict).
+fn spawn_core_connect(state: &AppState, tenant_id: Uuid) {
+    crate::coreswift::spawn_auto_connect(
+        state.db.clone(),
+        tenant_id,
+        state.internal_sync_key.clone(),
+    );
+}
 
 /// What the provisioning half of a sync did, so the caller can see which rows changed and the
 /// welcome-mail arm can send exactly once (only when the owner user was actually created).
@@ -597,6 +588,16 @@ async fn adopt_existing_company(
         (None, None) => {}
     }
 
+    // 3b. Remember the hub's own company id — the identity the automatic CoreSwift connection is
+    //     keyed by (kanban t_b7ec3e0d). The local row keeps its own id; the hub id lives in settings.
+    if let (Some(cid), Some(pid)) = (found.company_id, payload_pid) {
+        sqlx::query(SQL_SAVE_HUB_ID)
+            .bind(cid)
+            .bind(pid)
+            .execute(&mut *tx)
+            .await?;
+    }
+
     // 4. Provision — owner user if missing, one live key if missing, welcome mail only if the user
     //    was actually created (the fleet standard, same as the create arm).
     let prov = if can_provision {
@@ -645,6 +646,9 @@ async fn adopt_existing_company(
     } else {
         false
     };
+
+    // 5. The connection nobody has to make (kanban t_b7ec3e0d).
+    spawn_core_connect(state, found.tenant_id);
 
     Ok(Json(json!({
         "status": if prov.user_created || prov.key_minted { "synced" } else { "already_provisioned" },
@@ -749,6 +753,11 @@ pub async fn portfolio_sync_internal(
                     .bind(&email)
                     .execute(&mut *tx)
                     .await?;
+                sqlx::query(SQL_SAVE_HUB_ID)
+                    .bind(pid)
+                    .bind(pid)
+                    .execute(&mut *tx)
+                    .await?;
                 let prov = if can_provision {
                     provision_workspace(&mut tx, &state.internal_sync_key, tid, pid, &name, &email)
                         .await?
@@ -775,6 +784,9 @@ pub async fn portfolio_sync_internal(
                 } else {
                     false
                 };
+                // The connection nobody has to make (kanban t_b7ec3e0d): the workspace exists and
+                // CoreSwift owns the company, so the hub key is minted, sealed and verified for it.
+                spawn_core_connect(&state, tid);
                 return Ok(Json(json!({
                     "status": if prov.user_created || prov.key_minted { "synced" } else { "already_provisioned" },
                     "user_created": prov.user_created,
@@ -817,6 +829,11 @@ pub async fn portfolio_sync_internal(
                         .bind(&email)
                         .execute(&mut *tx)
                         .await?;
+                    sqlx::query(SQL_SAVE_HUB_ID)
+                        .bind(pid)
+                        .bind(pid)
+                        .execute(&mut *tx)
+                        .await?;
                     let prov = if can_provision {
                         provision_workspace(
                             &mut tx,
@@ -850,6 +867,7 @@ pub async fn portfolio_sync_internal(
                     } else {
                         false
                     };
+                    spawn_core_connect(&state, tid);
                     return Ok(Json(json!({
                         "status": if prov.user_created || prov.key_minted { "synced" } else { "already_provisioned" },
                         "user_created": prov.user_created,
@@ -870,6 +888,11 @@ pub async fn portfolio_sync_internal(
                     // Unreachable in practice (the UPDATE above matched a row), but never a 500.
                     return Ok(Json(json!({"status": "synced"})));
                 };
+                sqlx::query(SQL_SAVE_HUB_ID)
+                    .bind(pid)
+                    .bind(pid)
+                    .execute(&state.db)
+                    .await?;
                 let mut tx = state.db.begin().await?;
                 let prov = if can_provision {
                     provision_workspace(&mut tx, &state.internal_sync_key, tid, pid, &name, &email)
@@ -897,6 +920,7 @@ pub async fn portfolio_sync_internal(
                 } else {
                     false
                 };
+                spawn_core_connect(&state, tid);
                 return Ok(Json(json!({
                     "status": if prov.user_created || prov.key_minted { "synced" } else { "already_provisioned" },
                     "user_created": prov.user_created,
@@ -922,7 +946,8 @@ pub async fn portfolio_sync_internal(
 
 #[cfg(test)]
 mod tests {
-    use super::{base32_encode_upper_no_pad, derive_password};
+    use super::derive_password;
+    use crate::coreswift::base32_upper_no_pad;
 
     /// The derivation is a pure function of the sync key and the portfolio id: deterministic,
     /// 20 chars, and Base32-uppercase. The fleet's own verification token — BV Premiere's derived
@@ -951,10 +976,10 @@ mod tests {
     /// (`foobar` → `MZXW6YTBOI`, `foo` → `MZXW6===` padded).
     #[test]
     fn base32_is_rfc_4648_uppercase_no_pad() {
-        assert_eq!(base32_encode_upper_no_pad(b"f"), "MY");
-        assert_eq!(base32_encode_upper_no_pad(b"fo"), "MZXQ");
-        assert_eq!(base32_encode_upper_no_pad(b"foo"), "MZXW6");
-        assert_eq!(base32_encode_upper_no_pad(b"foob"), "MZXW6YQ");
-        assert_eq!(base32_encode_upper_no_pad(b"foobar"), "MZXW6YTBOI");
+        assert_eq!(base32_upper_no_pad(b"f"), "MY");
+        assert_eq!(base32_upper_no_pad(b"fo"), "MZXQ");
+        assert_eq!(base32_upper_no_pad(b"foo"), "MZXW6");
+        assert_eq!(base32_upper_no_pad(b"foob"), "MZXW6YQ");
+        assert_eq!(base32_upper_no_pad(b"foobar"), "MZXW6YTBOI");
     }
 }

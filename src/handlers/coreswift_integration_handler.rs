@@ -45,6 +45,24 @@ pub async fn coreswift_status(
     // The workspace's OWN switch, so the Integration Center can render the real state instead of
     // guessing (kanban t_934b3a07). `enabled` is what every capture door honours.
     let sync = coreswift::load_sync_settings(&state.pool, tenant_id).await;
+    // Can this workspace connect itself? TRUE when this app and CoreSwift hold the same company (a
+    // portfolio company, or a workspace whose address already owns a hub account). The console uses
+    // it to offer "connect for me" instead of a key box — and, when it is FALSE, to say in plain
+    // words that a CoreSwift account is the prerequisite (kanban t_b7ec3e0d).
+    let can_auto_connect = coreswift::hub_account(&state.pool, tenant_id)
+        .await
+        .ok()
+        .flatten()
+        .is_some();
+    // The last automatic attempt, if any, so the screen can explain a state it did not just create.
+    let auto_detail: Option<Value> =
+        sqlx::query_scalar("SELECT value FROM tenant_settings WHERE tenant_id = $1 AND key = $2")
+            .bind(tenant_id)
+            .bind(coreswift::AUTOCONNECT_LEDGER_KEY)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
 
     Ok(Json(json!({
         "provider": "coreswift",
@@ -54,12 +72,43 @@ pub async fn coreswift_status(
         "key_preview": key_preview,
         "direction": "inbound",
         "description": "Push leads into CoreSwift CRM",
+        "can_auto_connect": can_auto_connect,
+        "auto_connect_last": auto_detail,
         "sync": {
             "enabled": sync.enabled,
             "list_id": sync.list_id,
             "tags": sync.tags,
             "mapping": sync.mapping.iter().map(|m| serde_json::json!({"from": m.from, "to": m.to})).collect::<Vec<_>>(),
         },
+    })))
+}
+
+/// POST /api/v1/integrations/coreswift/connect — connect this workspace to CoreSwift without a key.
+///
+/// WHY (kanban t_b7ec3e0d): for a company we own BOTH SIDES of, asking the customer to hunt for an
+/// API key defeats the point of the integration. This pass signs in as the company (the fleet's
+/// derived portfolio credential), mints ONE named hub key through CoreSwift's own console door,
+/// stores it sealed with this app's at-rest key, and VERIFIES it by reading the hub's lists before
+/// reporting success. It is idempotent (a workspace that already holds a key answers
+/// `already_connected`) and it never creates a hub workspace: the account is the prerequisite, not
+/// something this door invents.
+pub async fn coreswift_connect(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Value>> {
+    let tenant_id = tenant_of(&auth)?;
+    let outcome =
+        coreswift::auto_connect(&state.pool, tenant_id, &state.internal_sync_key, true).await;
+    let connected = matches!(
+        outcome.status,
+        coreswift::AutoStatus::Connected | coreswift::AutoStatus::AlreadyConnected
+    );
+    Ok(Json(json!({
+        "provider": "coreswift",
+        "status": outcome.status.as_str(),
+        "detail": outcome.detail,
+        "key_preview": outcome.key_prefix,
+        "connected": connected,
     })))
 }
 

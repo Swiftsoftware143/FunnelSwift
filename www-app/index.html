@@ -4171,6 +4171,13 @@ function ICC(p){ /* Connect = store the tenant BYOK key */
     }).catch(function(e){ICMSG(p+" key saved, but the live test could not be run: "+e.message,false)});
   }).catch(function(e){ICMSG("Could not connect "+p+": "+e.message,false)});
 }
+function ICA(){ /* Connect for me — no key: a company we own both sides of connects itself (kanban t_b7ec3e0d) */
+  ICMSG("Connecting to CoreSwift…",true);
+  api("/api/v1/integrations/coreswift/connect",{method:"POST",body:"{}"}).then(function(r){
+    ICMSG((r&&r.detail)||(r&&r.status)||"No answer from the connect door",!!(r&&r.connected));
+    LI();
+  }).catch(function(e){ICMSG("Could not connect automatically: "+e.message+" — paste your CoreSwift API key below instead.",false)});
+}
 function ICT(p){ /* Test connection — live provider probe */
   api("/api/v1/provider-keys/"+encodeURIComponent(p)+"/test",{method:"POST",body:"{}"}).then(function(r){
     var msg=(r.valid?"PASS — ":"FAIL — ")+(r.detail||"")+(ICAddr(r.base_url)?"  ("+r.base_url+")":"");
@@ -4227,12 +4234,22 @@ function ICSFILL(s){ /* render the switch from the live status + the hub's list 
     // why it is unavailable and disable it, rather than saving a value that can only be "skipped".
     on.disabled=true;
     var sel0=$("li-cs-sync-list"); if(sel0) sel0.disabled=true;
-    if(note) note.textContent="No CoreSwift key is stored for this workspace yet, so there is nowhere to sync to. Paste your CoreSwift key below and press Connect first.";
+    // THREE STATES, because a key box is not an answer for two of them (David, 2026-11-28):
+    //   ours      -> connect it, no key to paste;
+    //   customer  -> the key IS the proof of account ownership; paste it once;
+    //   no account-> lead sync needs a CoreSwift account, said in plain words.
+    if(note) note.innerHTML=(s&&s.can_auto_connect)
+      ? "This workspace belongs to one of your own companies and CoreSwift already holds its account, so there is nothing to paste — press <strong>Connect for me</strong> below and FunnelSwift mints, stores and tests the key itself."
+      : "Lead sync needs a CoreSwift account. Paste your CoreSwift API key below and press Connect — FunnelSwift tests it before saving. No CoreSwift account yet? Create one at coreswiftcrm.com first; without it there is nothing to connect.";
     return;
   }
   on.disabled=false;
   if(note) note.innerHTML=(sy.enabled?"Sync is <strong>ON</strong> for this workspace.":"Sync is <strong>OFF</strong> — captures stay in FunnelSwift.")
     +" Every capture (funnel page, card form, web-to-lead, a lead you create, a CSV import) lands in CoreSwift with the tags below, in the list you pick. If CoreSwift is unreachable the lead stays here and is retried; the lead row records what happened.";
+  // The one human decision left (David, 2026-11-28): WHICH list — and only when the default could
+  // not be chosen for them. Say it on the card instead of leaving an empty picker to be noticed.
+  if(note && sy.enabled && !sy.list_id)
+    note.innerHTML+=" <strong>No list is picked yet</strong>, so leads arrive without one. Pick a list above to group them — the default was left empty because more than one list is visible and guessing would file your leads somewhere you did not choose.";
   api("/api/v1/integrations/coreswift/lists").then(function(r){
     var sel=$("li-cs-sync-list"); if(!sel)return;
     var l=(r.lists&&r.lists.lists)?r.lists.lists:(Array.isArray(r.lists)?r.lists:[]);
@@ -4303,6 +4320,9 @@ function LIC(){
       // decision IncentiveSwift's Integration Center already carries for this exact cross-sell
       // (`www-app/incentiveswift/integrations.html`, CROSS_SELL_URL = 'https://coreswiftcrm.com').
       // The label says what the destination is — a product page, not a checkout.
+      // The connection rule, in the customer's words: the account is the prerequisite, the key is
+      // the proof, and where WE hold both sides there is nothing to prove (kanban t_b7ec3e0d).
+      it.innerHTML+='<p style="font-size:12px;color:#4338ca;margin:6px 0">Lead sync needs a CoreSwift account. If you already have one, paste its API key below (CoreSwift → Settings → API keys) and press Connect — FunnelSwift tests it before saving. If this workspace is one of your own companies, press <strong>Connect for me</strong> and there is no key to paste. No CoreSwift account yet? Create one at coreswiftcrm.com first; there is nothing to connect without it.</p>';
       it.innerHTML+='<p style="font-size:12px;color:#4338ca;margin:6px 0">One CRM for every tool you just connected — every funnel opt-in lands in CoreSwift. '
         +'<a href="https://coreswiftcrm.com" target="_blank" style="color:#4338ca;font-weight:700;text-decoration:underline">See CoreSwift CRM →</a></p>';
       // kanban t_934b3a07 — the Zapier property the owner asked for: the workspace says FOR ITSELF
@@ -4330,6 +4350,7 @@ function LIC(){
     btns.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:function(){ICT(p.key)}},"Test connection"));
     if(connected) btns.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:function(){ICD(p.key)}},"Disconnect"));
     if(p.key==="coreswift"){
+      btns.appendChild(El("button",{"class":"btn btn-sm","title":"Mint and store a CoreSwift key for this workspace's own company — no key to paste",onclick:ICA},"Connect for me"));
       btns.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:ICLS},"Lists"));
       btns.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:ICPUSH},"Push a lead now"));
     }
@@ -4405,17 +4426,40 @@ function csSyncCard(root){
    +'<div style="font-size:12px;opacity:.7;margin:6px 0">A lead\'s own tags travel automatically: a lead tagged '
    +'“ADA Prospect” arrives tagged ADA Prospect. Anything here is applied to every lead as well — leave it empty '
    +'unless you want one tag on all of them.</div>'
+   +'<div style="margin:10px 0 4px"><label style="font-size:13px;font-weight:600">Field mapping</label>'
+   +'<div style="font-size:12px;opacity:.7;margin:2px 0 6px">Send a value from your lead to a CoreSwift field. '
+   +'Use <code>field:&lt;answer key&gt;</code> for a form answer — e.g. <code>field:company_size</code> → '
+   +'<code>Company Size</code>. The CoreSwift field is created the first time a value lands in it.</div>'
+   +'<datalist id="cs-src"><option value="name"><option value="email"><option value="phone"><option value="company">'
+   +'<option value="field:"></datalist>'
+   +'<div id="cs-map"></div>'
+   +'<button id="cs-map-add" class="btn" style="margin-top:6px">+ Add mapping</button></div>'
    +'<button id="cs-save" class="btn">Save</button> <span id="cs-msg" style="font-size:13px;margin-left:8px"></span>';
   root.appendChild(wrap);
   var storedList="";
+  function mapRow(from,to){
+    var row=document.createElement("div");
+    row.className="cs-map-row";
+    row.style.cssText="display:flex;gap:6px;margin:4px 0;align-items:center";
+    row.innerHTML='<input class="cs-from" list="cs-src" placeholder="field:answer_key" style="flex:1" value="'+String(from||"").replace(/"/g,"&quot;")+'">'
+      +'<span style="opacity:.6">→</span>'
+      +'<input class="cs-to" placeholder="CoreSwift field" style="flex:1" value="'+String(to||"").replace(/"/g,"&quot;")+'">'
+      +'<button class="btn cs-map-del" title="Remove">✕</button>';
+    row.querySelector(".cs-map-del").onclick=function(){row.remove();};
+    $("cs-map").appendChild(row);
+  }
+  $("cs-map-add").onclick=function(){mapRow("","");};
   api("/api/v1/integrations/coreswift/status").then(function(st){
     var sy=(st&&st.sync)||{};
     $("cs-en").checked=!!sy.enabled;
     storedList=sy.list_id||"";
     $("cs-tags").value=(sy.tags||[]).join(", ");
+    (sy.mapping||[]).forEach(function(m){mapRow(m.from,m.to);});
     $("cs-state").textContent=(st&&st.connected)
       ? "Connected to CoreSwift"+(st.key_preview?" ("+st.key_preview+")":"")
-      : "Not connected — connect CoreSwift in the Integration Center above before switching this on.";
+      : (st&&st.can_auto_connect)
+        ? "CoreSwift is not connected yet — but this company already has a CoreSwift account, so there is nothing to paste: press Connect for me in the Integration Center above."
+        : "Not connected — lead sync needs a CoreSwift account. If you have one, paste its API key in the Integration Center above (CoreSwift \u2192 Settings \u2192 API keys). If you do not, create one at coreswiftcrm.com first; without it there is nothing to connect.";
     // Save stays available: turning the switch OFF must never depend on a key, and switching it ON
     // without one is refused by the API in words ("Connect CoreSwift first…") rather than by a dead
     // button that explains nothing.
@@ -4443,7 +4487,12 @@ function csSyncCard(root){
   });
   $("cs-save").onclick=function(){
     var tags=$("cs-tags").value.split(",").map(function(x){return x.trim();}).filter(Boolean);
-    var body={enabled:$("cs-en").checked,list_id:$("cs-list").value||"",tags:tags};
+    var mapping=[];
+    Array.prototype.forEach.call(document.querySelectorAll("#cs-map .cs-map-row"),function(row){
+      var from=row.querySelector(".cs-from").value.trim(), to=row.querySelector(".cs-to").value.trim();
+      if(from&&to) mapping.push({from:from,to:to});
+    });
+    var body={enabled:$("cs-en").checked,list_id:$("cs-list").value||"",tags:tags,mapping:mapping};
     $("cs-msg").textContent="Saving…";
     api("/api/v1/integrations/coreswift/sync",{method:"PUT",body:JSON.stringify(body)}).then(function(r){
       var sy=(r&&r.sync)||body;

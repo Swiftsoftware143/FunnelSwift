@@ -106,6 +106,17 @@ async fn main() -> Result<()> {
     // Load environment variables
     dotenvy::dotenv().ok();
 
+    // ── one-shot operator modes (kanban t_b7ec3e0d) ──────────────────────────────────────────────
+    // `funnelswift auto-connect-coreswift [--tenant <uuid>] [--interactive]`
+    //
+    // The BACKFILL arm of the automatic connection: it walks the workspaces and runs the SAME
+    // `coreswift::auto_connect` the sync/signup doors run, so an operator can see the verdict for
+    // every workspace (and retry a legacy one deliberately) without touching the database by hand.
+    // It never prints a key — only the prefix of the one it minted.
+    if std::env::args().nth(1).as_deref() == Some("auto-connect-coreswift") {
+        return auto_connect_coreswift_cli().await;
+    }
+
     // Initialize database
     let database = Database::new().await?;
 
@@ -296,4 +307,71 @@ fn create_router(
         .layer(cors)
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
+}
+
+/// The backfill arm of the automatic CoreSwift connection (kanban t_b7ec3e0d).
+///
+/// `funnelswift auto-connect-coreswift [--tenant <uuid>] [--interactive]`
+///
+/// It runs the SAME pass the portfolio-sync and signup doors spawn, per workspace, and prints one
+/// line each — `already_connected`, `connected`, `no_account`, `skipped` or `failed`, with the
+/// sentence that explains it. `--interactive` behaves like a person pressing Connect in the console
+/// (it may use this app's own company row id when no sync payload has named the hub id yet, and it
+/// ignores the daily retry window). A key is never printed: only its prefix, if one was minted.
+async fn auto_connect_coreswift_cli() -> Result<()> {
+    let database_url = std::env::var("DATABASE_URL")
+        .map_err(|_| crate::error::AppError::Internal("DATABASE_URL is not set".into()))?;
+    let sync_key = std::env::var("INTERNAL_SYNC_KEY").unwrap_or_default();
+    if sync_key.trim().is_empty() {
+        return Err(crate::error::AppError::Internal(
+            "INTERNAL_SYNC_KEY is not set — the fleet's derived portfolio credential cannot be computed".into(),
+        ));
+    }
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(std::time::Duration::from_secs(10))
+        .connect(&database_url)
+        .await?;
+
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let interactive = args.iter().any(|a| a == "--interactive");
+    let only: Option<uuid::Uuid> = args
+        .iter()
+        .position(|a| a == "--tenant")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| uuid::Uuid::parse_str(v).ok());
+
+    let tenants: Vec<(uuid::Uuid, String)> = match only {
+        Some(id) => {
+            sqlx::query_as::<_, (uuid::Uuid, String)>("SELECT id, name FROM tenants WHERE id = $1")
+                .bind(id)
+                .fetch_all(&pool)
+                .await?
+        }
+        None => {
+            sqlx::query_as::<_, (uuid::Uuid, String)>(
+                "SELECT id, name FROM tenants ORDER BY created_at",
+            )
+            .fetch_all(&pool)
+            .await?
+        }
+    };
+
+    println!("{:<34} {:<19} detail", "workspace", "result");
+    for (id, name) in tenants {
+        let outcome = coreswift::auto_connect(&pool, id, &sync_key, interactive).await;
+        let minted = outcome
+            .key_prefix
+            .as_deref()
+            .map(|p| format!("  [key {p}]"))
+            .unwrap_or_default();
+        println!(
+            "{:<34.34} {:<19} {}{}",
+            name,
+            outcome.status.as_str(),
+            outcome.detail,
+            minted
+        );
+    }
+    Ok(())
 }

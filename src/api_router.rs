@@ -1051,6 +1051,12 @@ pub fn create_router(
             "/api/v1/integrations/coreswift/sync",
             put(coreswift_integration_handler::coreswift_sync_put),
         )
+        // The connection nobody has to make (kanban t_b7ec3e0d): a company we own both sides of
+        // connects itself — the hub key is minted, sealed and verified — with no key pasted.
+        .route(
+            "/api/v1/integrations/coreswift/connect",
+            post(coreswift_integration_handler::coreswift_connect),
+        )
         // Payment provider & checkout management
         .route(
             "/api/v1/payment-providers",

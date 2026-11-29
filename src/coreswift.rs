@@ -1000,6 +1000,569 @@ async fn sweep_pushes_once(pool: &PgPool) -> Result<usize, sqlx::Error> {
     Ok(handled)
 }
 
+// ───────────────── automatic connection provisioning (kanban t_b7ec3e0d) ─────────────────
+//
+// David (2026-11-28): "FunnelSwift push to CoreSwift automatically wants users to connect the API?
+// That's the whole automation point." And after the scope correction, the rule is:
+//
+//   * a workspace we own BOTH SIDES of (a portfolio company — CoreSwift holds the account, this app
+//     holds the workspace) is CONNECTED FOR THE CUSTOMER. Nobody pastes a key.
+//   * a customer who brings their OWN CoreSwift account proves it with a key (the Integration
+//     Center's Connect box) — that door stays, it is just never the ONLY door.
+//   * a workspace with no CoreSwift account is told so in plain words; there is no key box that can
+//     lead anywhere, because there is nothing on the far side to connect to.
+//
+// HOW the portolio half works, without a CoreSwift change (the hub is parked with its own lane):
+// the fleet's own provisioning standard already gives every portfolio company ONE reproducible
+// login — `password = Base32(HMAC-SHA256(INTERNAL_SYNC_KEY, "portfolio:" + company_id))[..20]`
+// (CoreSwift `src/portfolio/provision.rs`, mirrored by this app's portfolio-sync receiver). Both
+// apps hold the same `INTERNAL_SYNC_KEY`, so this app can sign in as the company it already owns,
+// mint ONE named API key through CoreSwift's own console door (`POST /api/personal-api-keys`),
+// store it sealed with this app's At-rest key, and prove it by reading
+// `GET {hub}/api/external/lists` before it is ever used. Nothing secret travels, nothing is logged,
+// and no second credential writer is introduced: CoreSwift mints, this app stores.
+
+/// The name every automatically minted hub key carries, so a person looking at CoreSwift's API Keys
+/// screen can tell where it came from and which app to revoke it from.
+pub const AUTO_CONNECT_KEY_LABEL: &str = "FunnelSwift — lead sync";
+
+/// `tenant_settings` key recording the last automatic attempt. It exists so an unreachable or
+/// refusing hub is never hammered, and so a workspace that cannot be auto-connected is not retried
+/// on every capture. A wrong password is not a transient failure: repeated attempts against a real
+/// customer's account would walk that account into CoreSwift's own sign-in throttle.
+pub const AUTOCONNECT_LEDGER_KEY: &str = "coreswift_autoconnect";
+
+/// Unattended attempts are at most one per workspace per day. A user-pressed "Connect" ignores it.
+const AUTOCONNECT_RETRY_SECS: i64 = 24 * 60 * 60;
+
+/// RFC 4648 Base32, uppercase, padding stripped — the encoding the fleet's derived-password rule
+/// specifies. Written out rather than adding a dependency for one function (same choice CoreSwift's
+/// provisioning module documents), and unit-tested against the RFC's own vectors below.
+pub(crate) fn base32_upper_no_pad(data: &[u8]) -> String {
+    const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut out = String::with_capacity((data.len() * 8).div_ceil(5));
+    let mut buffer: u32 = 0;
+    let mut bits: u32 = 0;
+    for &byte in data {
+        buffer = (buffer << 8) | u32::from(byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            out.push(ALPHABET[((buffer >> bits) & 0x1F) as usize] as char);
+        }
+    }
+    if bits > 0 {
+        out.push(ALPHABET[((buffer << (5 - bits)) & 0x1F) as usize] as char);
+    }
+    out
+}
+
+/// The fleet's one portfolio password: `Base32(HMAC-SHA256(sync_key, "portfolio:" + id))[..20]`.
+///
+/// This is the SAME derivation CoreSwift's `portfolio/provision.rs` and this app's portfolio-sync
+/// receiver use; it lives here now so there is ONE implementation in this repo (the receiver
+/// delegates to it). `Hmac::new_from_slice` accepts a key of any length, so this cannot fail.
+pub fn derive_portfolio_password(sync_key: &str, portfolio_id: Uuid) -> String {
+    use hmac::{Hmac, Mac};
+    type HmacSha256 = Hmac<sha2::Sha256>;
+    let mut mac =
+        HmacSha256::new_from_slice(sync_key.as_bytes()).expect("HMAC accepts a key of any length");
+    mac.update(format!("portfolio:{portfolio_id}").as_bytes());
+    base32_upper_no_pad(&mac.finalize().into_bytes())
+        .chars()
+        .take(20)
+        .collect()
+}
+
+/// The CoreSwift account a workspace corresponds to, when this app and the hub hold the same
+/// company. `hub_id_known` is TRUE only when the id came from a portfolio-sync payload — the id
+/// stored on this app's own row is NOT the hub's company id for rows that predate the mirror path
+/// (measured 2026-11-28: four of five portfolio rows differ), and a guessed id would only ever
+/// produce a wrong-password attempt against a real account.
+#[derive(Clone, Debug)]
+pub struct HubAccount {
+    pub portfolio_id: Uuid,
+    pub email: String,
+    pub name: String,
+    pub hub_id_known: bool,
+}
+
+/// Resolve the workspace's CoreSwift account: the company row that points at this workspace, else a
+/// company row carrying the workspace's own email (the same-email-owns-both case David named).
+pub async fn hub_account(db: &PgPool, tenant_id: Uuid) -> Result<Option<HubAccount>, String> {
+    let row = sqlx::query_as::<_, (String, String, String, String, bool)>(
+        "SELECT pc.id::text, COALESCE(pc.settings->>'hub_portfolio_id', ''), pc.name, \
+                COALESCE(NULLIF(pc.email, ''), t.email, ''), \
+                COALESCE(pc.settings ? 'hub_portfolio_id', false) \
+           FROM portfolio_companies pc JOIN tenants t ON t.id = pc.tenant_id \
+          WHERE pc.tenant_id = $1 \
+             OR (COALESCE(t.email, '') <> '' AND lower(COALESCE(pc.email, '')) = lower(t.email)) \
+          ORDER BY (pc.tenant_id = $1) DESC, pc.created_at \
+          LIMIT 1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(db)
+    .await
+    .map_err(|e| format!("reading the portfolio link failed: {e}"))?;
+
+    let Some((id, hub_id, name, email, known)) = row else {
+        return Ok(None);
+    };
+    if email.trim().is_empty() {
+        return Ok(None);
+    }
+    let (portfolio_id, hub_id_known) = if known {
+        match Uuid::parse_str(hub_id.trim()) {
+            Ok(id) => (id, true),
+            Err(_) => return Ok(None),
+        }
+    } else {
+        match Uuid::parse_str(id.trim()) {
+            Ok(id) => (id, false),
+            Err(_) => return Ok(None),
+        }
+    };
+    Ok(Some(HubAccount {
+        portfolio_id,
+        email,
+        name,
+        hub_id_known,
+    }))
+}
+
+/// What an automatic connection attempt did, in words a console can print.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoStatus {
+    /// A working key was minted, stored and verified.
+    Connected,
+    /// The workspace already held a CoreSwift key.
+    AlreadyConnected,
+    /// There is no CoreSwift account to connect (the single-app customer David described).
+    NoAccount,
+    /// A real failure (hub down, refused, storage refused).
+    Failed,
+    /// Nothing attempted (a recent attempt, or no authoritative company id yet).
+    Skipped,
+}
+
+impl AutoStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AutoStatus::Connected => "connected",
+            AutoStatus::AlreadyConnected => "already_connected",
+            AutoStatus::NoAccount => "no_account",
+            AutoStatus::Failed => "failed",
+            AutoStatus::Skipped => "skipped",
+        }
+    }
+}
+
+/// The verdict of one provisioning pass, with a sentence that can go straight to a person.
+#[derive(Clone, Debug)]
+pub struct AutoConnect {
+    pub status: AutoStatus,
+    pub detail: String,
+    pub key_prefix: Option<String>,
+}
+
+impl AutoConnect {
+    fn new(status: AutoStatus, detail: impl Into<String>) -> Self {
+        Self {
+            status,
+            detail: detail.into(),
+            key_prefix: None,
+        }
+    }
+}
+
+/// How the hub answered a sign-in attempt.
+enum LoginOutcome {
+    Token(String),
+    /// The hub answered 401/403 — the account's password is not the derived one.
+    Rejected,
+    Failed(String),
+}
+
+/// Sign in to the hub as a portfolio company. The password is derived, never stored, never logged.
+async fn hub_login(base_url: &str, email: &str, password: &str) -> LoginOutcome {
+    let resp = match reqwest::Client::new()
+        .post(format!("{base_url}/api/auth/login"))
+        .json(&json!({ "email": email, "password": password }))
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return LoginOutcome::Failed(format!("CoreSwift could not be reached: {e}")),
+    };
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if matches!(status.as_u16(), 401 | 403) {
+        return LoginOutcome::Rejected;
+    }
+    if !status.is_success() {
+        return LoginOutcome::Failed(format!("CoreSwift sign-in returned {status}"));
+    }
+    match serde_json::from_str::<Value>(&text) {
+        Ok(v) => match v.get("access_token").and_then(|t| t.as_str()) {
+            Some(t) if !t.is_empty() => LoginOutcome::Token(t.to_string()),
+            _ => LoginOutcome::Failed("CoreSwift sign-in answered no access token".into()),
+        },
+        Err(e) => LoginOutcome::Failed(format!("CoreSwift sign-in: bad JSON: {e}")),
+    }
+}
+
+/// Mint ONE named API key through CoreSwift's own console door. Returns `(id, key)` — the plaintext
+/// exists only in this process's memory for the seconds it takes to seal it.
+async fn hub_mint_key(
+    base_url: &str,
+    token: &str,
+    label: &str,
+) -> Result<(String, String), String> {
+    let resp = reqwest::Client::new()
+        .post(format!("{base_url}/api/personal-api-keys"))
+        .header("Authorization", auth_header_value(token))
+        .json(&json!({ "name": label, "role": "workspace" }))
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| format!("CoreSwift key mint request failed: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("CoreSwift key mint returned {status}: {text}"));
+    }
+    let v: Value =
+        serde_json::from_str(&text).map_err(|e| format!("CoreSwift key mint: bad JSON: {e}"))?;
+    let key = v
+        .get("key")
+        .and_then(|k| k.as_str())
+        .filter(|k| !k.trim().is_empty())
+        .ok_or_else(|| "CoreSwift key mint answered no key".to_string())?;
+    let id = v
+        .get("id")
+        .and_then(|k| k.as_str())
+        .unwrap_or_default()
+        .to_string();
+    Ok((id, key.to_string()))
+}
+
+/// The lists the freshly minted key can see, as `(id, name)` pairs.
+fn hub_list_pairs(lists: &Value) -> Vec<(String, String)> {
+    let arr = lists
+        .get("lists")
+        .and_then(|l| l.as_array())
+        .or_else(|| lists.as_array());
+    arr.map(|rows| {
+        rows.iter()
+            .filter_map(|row| {
+                let id = row.get("id").and_then(|v| v.as_str())?.trim().to_string();
+                if id.is_empty() {
+                    return None;
+                }
+                let name = row
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                Some((id, name))
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// The list a newly connected workspace should start with. The owner's choice when one exists, then
+/// the single list its key can see, then the fleet's generic `Master list`. Anything else stays
+/// NONE and the console asks — silently picking one of several would file the customer's leads in
+/// the wrong place, which is worse than an unset default.
+fn default_list_for(lists: &[(String, String)]) -> Option<String> {
+    if lists.len() == 1 {
+        return Some(lists[0].0.clone());
+    }
+    lists
+        .iter()
+        .find(|(_, name)| name.trim().eq_ignore_ascii_case("master list"))
+        .map(|(id, _)| id.clone())
+}
+
+/// Write the workspace's lead-sync document after a connection exists: ON unless the workspace has
+/// already said otherwise, and pointed at a default list only when the workspace has never picked
+/// one. An explicit OFF is never reversed (the same rule the Connect box carries).
+async fn apply_sync_default(
+    db: &PgPool,
+    tenant_id: Uuid,
+    lists: &[(String, String)],
+) -> Result<Option<String>, String> {
+    let existing: Option<Value> =
+        sqlx::query_scalar("SELECT value FROM tenant_settings WHERE tenant_id = $1 AND key = $2")
+            .bind(tenant_id)
+            .bind(SYNC_SETTINGS_KEY)
+            .fetch_optional(db)
+            .await
+            .map_err(|e| format!("reading the sync settings failed: {e}"))?;
+    let mut doc = existing.unwrap_or_else(|| json!({}));
+    if !doc.is_object() {
+        doc = json!({});
+    }
+    let picked = doc
+        .get("list_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let chosen = if picked.is_some() {
+        picked
+    } else {
+        default_list_for(lists)
+    };
+    if let Some(obj) = doc.as_object_mut() {
+        if obj.get("enabled").and_then(|e| e.as_bool()).is_none() {
+            obj.insert("enabled".into(), json!(true));
+        }
+        obj.insert(
+            "list_id".into(),
+            chosen.clone().map(Value::String).unwrap_or(Value::Null),
+        );
+        obj.entry("tags").or_insert_with(|| json!([]));
+        obj.entry("mapping").or_insert_with(|| json!([]));
+    }
+    sqlx::query(
+        "INSERT INTO tenant_settings (id, tenant_id, key, value) VALUES (gen_random_uuid(), $1, $2, $3) \
+         ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+    )
+    .bind(tenant_id)
+    .bind(SYNC_SETTINGS_KEY)
+    .bind(&doc)
+    .execute(db)
+    .await
+    .map_err(|e| format!("writing the sync settings failed: {e}"))?;
+    Ok(chosen)
+}
+
+/// Record what an attempt did, so the next unattended pass knows not to repeat it immediately.
+async fn record_attempt(db: &PgPool, tenant_id: Uuid, status: AutoStatus, detail: &str) {
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let doc = json!({
+        "attempted_epoch": epoch,
+        "result": status.as_str(),
+        "detail": detail.chars().take(300).collect::<String>(),
+    });
+    let written = sqlx::query(
+        "INSERT INTO tenant_settings (id, tenant_id, key, value) VALUES (gen_random_uuid(), $1, $2, $3) \
+         ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+    )
+    .bind(tenant_id)
+    .bind(AUTOCONNECT_LEDGER_KEY)
+    .bind(&doc)
+    .execute(db)
+    .await;
+    if let Err(e) = written {
+        tracing::warn!(%tenant_id, "coreswift auto-connect ledger not written: {e}");
+    }
+}
+
+/// Seconds since the last unattended attempt, when one was recorded.
+async fn last_attempt_age(db: &PgPool, tenant_id: Uuid) -> Option<i64> {
+    let value = sqlx::query_scalar::<_, Value>(
+        "SELECT value FROM tenant_settings WHERE tenant_id = $1 AND key = $2",
+    )
+    .bind(tenant_id)
+    .bind(AUTOCONNECT_LEDGER_KEY)
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten()?;
+    let at = value.get("attempted_epoch")?.as_i64()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    Some(now.saturating_sub(at))
+}
+
+/// Connect a workspace we own both sides of — mint, seal, store, verify, default the switch.
+///
+/// `interactive` is TRUE only when a person pressed the console's Connect control: that pass is
+/// allowed to use this app's own row id as the company id when no sync payload has named it yet
+/// (the mirror path stores them equal), and it ignores the 24h retry window. Every unattended pass
+/// (portfolio sync, signup) is conservative: it acts only on an authoritative company id.
+pub async fn auto_connect(
+    db: &PgPool,
+    tenant_id: Uuid,
+    sync_key: &str,
+    interactive: bool,
+) -> AutoConnect {
+    match resolve_conn(db, tenant_id).await {
+        Ok(Some(_)) => {
+            return AutoConnect::new(
+                AutoStatus::AlreadyConnected,
+                "This workspace already holds a CoreSwift key — nothing to connect.",
+            )
+        }
+        Ok(None) => {}
+        Err(e) => return AutoConnect::new(AutoStatus::Failed, e),
+    }
+
+    let account = match hub_account(db, tenant_id).await {
+        Ok(Some(a)) => a,
+        Ok(None) => {
+            return AutoConnect::new(
+                AutoStatus::NoAccount,
+                "This workspace has no CoreSwift account yet, so there is nothing to connect. \
+                 Lead sync needs a CoreSwift account — create one at coreswiftcrm.com, then paste \
+                 its API key here to prove the account is yours.",
+            )
+        }
+        Err(e) => return AutoConnect::new(AutoStatus::Failed, e),
+    };
+
+    if !account.hub_id_known && !interactive {
+        return AutoConnect::new(
+            AutoStatus::Skipped,
+            "Waiting for a portfolio sync that names this company's CoreSwift account before \
+             connecting it automatically.",
+        );
+    }
+    if !interactive {
+        if let Some(age) = last_attempt_age(db, tenant_id).await {
+            if age < AUTOCONNECT_RETRY_SECS {
+                return AutoConnect::new(
+                    AutoStatus::Skipped,
+                    "A recent automatic attempt was recorded for this workspace; not retrying yet.",
+                );
+            }
+        }
+    }
+
+    let base_url = resolved_base_url(db, None).await;
+    let password = derive_portfolio_password(sync_key, account.portfolio_id);
+    let token = match hub_login(&base_url, &account.email, &password).await {
+        LoginOutcome::Token(t) => t,
+        LoginOutcome::Rejected => {
+            let detail = format!(
+                "CoreSwift did not accept a sign-in for {} (its password is not the fleet's derived \
+                 one). Paste this workspace's CoreSwift API key instead — CoreSwift → Settings → \
+                 API keys. Nothing was changed.",
+                account.email
+            );
+            record_attempt(db, tenant_id, AutoStatus::NoAccount, &detail).await;
+            return AutoConnect::new(AutoStatus::NoAccount, detail);
+        }
+        LoginOutcome::Failed(e) => {
+            record_attempt(db, tenant_id, AutoStatus::Failed, &e).await;
+            return AutoConnect::new(AutoStatus::Failed, e);
+        }
+    };
+
+    let (_key_id, plaintext) = match hub_mint_key(&base_url, &token, AUTO_CONNECT_KEY_LABEL).await {
+        Ok(k) => k,
+        Err(e) => {
+            record_attempt(db, tenant_id, AutoStatus::Failed, &e).await;
+            return AutoConnect::new(AutoStatus::Failed, e);
+        }
+    };
+
+    let sealed =
+        match crate::security::provider_key_crypto::encrypt_for_storage(db, &plaintext).await {
+            Ok(s) => s,
+            Err(e) => {
+                let detail = format!("the minted key could not be stored sealed: {e:?}");
+                record_attempt(db, tenant_id, AutoStatus::Failed, &detail).await;
+                return AutoConnect::new(AutoStatus::Failed, detail);
+            }
+        };
+    let metadata = json!({
+        "auto": true,
+        "hub_portfolio_id": account.portfolio_id.to_string(),
+        "company": account.name,
+    });
+    let stored = sqlx::query(
+        "INSERT INTO provider_keys (tenant_id, provider, api_key, base_url, metadata, is_active, scope) \
+         VALUES ($1, 'coreswift', $2, NULL, $3, true, 'tenant') \
+         ON CONFLICT (tenant_id, provider) DO UPDATE SET api_key = EXCLUDED.api_key, \
+             base_url = EXCLUDED.base_url, metadata = EXCLUDED.metadata, is_active = true, \
+             updated_at = now()",
+    )
+    .bind(tenant_id)
+    .bind(&sealed)
+    .bind(&metadata)
+    .execute(db)
+    .await;
+    if let Err(e) = stored {
+        let detail = format!("the minted key could not be stored: {e}");
+        record_attempt(db, tenant_id, AutoStatus::Failed, &detail).await;
+        return AutoConnect::new(AutoStatus::Failed, detail);
+    }
+
+    // A STORED key is not a WORKING key: read the hub with it before anything is marked connected.
+    let conn = CoreSwiftConn {
+        base_url: base_url.clone(),
+        api_key: plaintext.clone(),
+    };
+    let lists = match hub_lists(&conn).await {
+        Ok(v) => hub_list_pairs(&v),
+        Err(e) => {
+            // Fail closed: a key the hub refuses would turn every capture into a silent skip, so the
+            // row this pass wrote is removed again rather than left looking connected.
+            let _ = sqlx::query(
+                "DELETE FROM provider_keys WHERE tenant_id = $1 AND provider = 'coreswift' \
+                 AND metadata->>'auto' = 'true'",
+            )
+            .bind(tenant_id)
+            .execute(db)
+            .await;
+            let detail = format!("the minted key did not read CoreSwift's lists: {e}");
+            record_attempt(db, tenant_id, AutoStatus::Failed, &detail).await;
+            return AutoConnect::new(AutoStatus::Failed, detail);
+        }
+    };
+
+    let chosen = match apply_sync_default(db, tenant_id, &lists).await {
+        Ok(c) => c,
+        Err(e) => {
+            record_attempt(db, tenant_id, AutoStatus::Failed, &e).await;
+            return AutoConnect::new(AutoStatus::Failed, e);
+        }
+    };
+
+    let mut prefix = String::from("****");
+    if plaintext.len() > 8 {
+        prefix = format!("{}…{}", &plaintext[..8], &plaintext[plaintext.len() - 4..]);
+    }
+    let detail = format!(
+        "Connected CoreSwift for {}: minted a key named \"{}\" and verified it ({} list(s) visible{}).",
+        account.email,
+        AUTO_CONNECT_KEY_LABEL,
+        lists.len(),
+        match chosen.as_deref() {
+            Some(_) => ", default list set",
+            None => ", no list picked — choose one in CoreSwift lead sync",
+        }
+    );
+    record_attempt(db, tenant_id, AutoStatus::Connected, &detail).await;
+    tracing::info!(%tenant_id, "coreswift auto-connected for a portfolio company (key {prefix})");
+    AutoConnect {
+        status: AutoStatus::Connected,
+        detail,
+        key_prefix: Some(prefix),
+    }
+}
+
+/// Fire-and-forget wrapper for the workspace-creation doors: a portfolio sync or a signup must never
+/// fail or slow down because the hub is unreachable.
+pub fn spawn_auto_connect(db: PgPool, tenant_id: Uuid, sync_key: String) {
+    tokio::spawn(async move {
+        let outcome = auto_connect(&db, tenant_id, &sync_key, false).await;
+        if outcome.status == AutoStatus::Failed {
+            tracing::warn!(%tenant_id, "coreswift auto-connect failed: {}", outcome.detail);
+        }
+    });
+}
+
 #[cfg(test)]
 mod list_id_arms {
     use super::*;
@@ -1032,5 +1595,91 @@ mod list_id_arms {
             sync_settings_from_value(&json!({"enabled": true, "list_id": ""})).list_id,
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod autoconnect_arms {
+    use super::*;
+
+    /// The encoding the fleet's derived-password rule specifies: RFC 4648 Base32, uppercase, no
+    /// padding. Pinned against the standard's own vectors so a later "tidy-up" cannot quietly change
+    /// the password every portfolio company logs in with.
+    #[test]
+    fn base32_matches_rfc_4648_vectors() {
+        assert_eq!(base32_upper_no_pad(b""), "");
+        assert_eq!(base32_upper_no_pad(b"f"), "MY");
+        assert_eq!(base32_upper_no_pad(b"fo"), "MZXQ");
+        assert_eq!(base32_upper_no_pad(b"foo"), "MZXW6");
+        assert_eq!(base32_upper_no_pad(b"foobar"), "MZXW6YTBOI");
+    }
+
+    /// The derived credential is deterministic, exactly 20 Base32-uppercase characters, and changes
+    /// with the company id — the three properties CoreSwift's provisioning depends on. The live
+    /// acceptance proof (a real sign-in with this value) runs against the hub, never here: the sync
+    /// key is a secret and must not appear in a test.
+    #[test]
+    fn derived_password_is_stable_uppercase_and_20_chars() {
+        let sync_key = "0123456789abcdef0123456789abcdef0123456789abcdef";
+        let company = Uuid::nil();
+        let password = derive_portfolio_password(sync_key, company);
+        assert_eq!(password.len(), 20);
+        assert!(password
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || ('2'..='7').contains(&c)));
+        assert_eq!(password, derive_portfolio_password(sync_key, company));
+        assert_ne!(
+            password,
+            derive_portfolio_password(sync_key, Uuid::new_v4())
+        );
+        assert_ne!(
+            password,
+            derive_portfolio_password("another-sync-key-another-sync-key!!", company)
+        );
+    }
+
+    /// The default list is only chosen when it is unambiguous: one visible list, or the fleet's
+    /// generic `Master list`. Several unrelated lists stay UNPICKED so the console asks the person
+    /// rather than filing their leads somewhere they did not choose.
+    #[test]
+    fn default_list_is_chosen_only_when_unambiguous() {
+        assert_eq!(default_list_for(&[]), None);
+        assert_eq!(
+            default_list_for(&[("a".into(), "Newsletter".into())]),
+            Some("a".to_string())
+        );
+        assert_eq!(
+            default_list_for(&[
+                ("a".into(), "Newsletter".into()),
+                ("b".into(), "Master List".into())
+            ]),
+            Some("b".to_string())
+        );
+        assert_eq!(
+            default_list_for(&[
+                ("a".into(), "Newsletter".into()),
+                ("b".into(), "Buyers".into())
+            ]),
+            None
+        );
+    }
+
+    /// The hub's list payload is read through its documented shape (`{"lists":[{id,name}]}`) and
+    /// tolerates a bare array; anything without an id is dropped rather than stored as an empty
+    /// picker option.
+    #[test]
+    fn hub_list_pairs_reads_both_shapes() {
+        let wrapped = json!({"lists":[{"id":"a","name":"Master list"},{"name":"no id"}]});
+        assert_eq!(
+            hub_list_pairs(&wrapped),
+            vec![("a".to_string(), "Master list".to_string())]
+        );
+        let bare = json!([{"id":"b","name":"Buyers"}]);
+        assert_eq!(
+            hub_list_pairs(&bare),
+            vec![("b".to_string(), "Buyers".to_string())]
+        );
+        assert!(hub_list_pairs(&json!({"lists":[]})).is_empty());
+        assert!(hub_list_pairs(&json!({"nope":true})).is_empty());
     }
 }

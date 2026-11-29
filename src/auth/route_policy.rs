@@ -621,7 +621,12 @@ mod tests {
             // session like every other console write, and it was committed without moving this pin,
             // so the suite was red at HEAD. 261 mounts, 261 unique, 229 on the API surface, 26
             // public, 3 internal, 200 private, 32 served.
-            (261, 261, 229, 26, 3, 200, 32),
+            // 2026-11-28 (kanban t_b7ec3e0d, automatic connection): +1 mounted API route, PRIVATE —
+            // `POST /api/v1/integrations/coreswift/connect`. Session-scoped like its siblings: it
+            // connects only the caller's own workspace and takes no tenant id from the body.
+            // 262 mounts, 262 unique, 230 on the API surface, 26 public, 3 internal, 201 private,
+            // 32 served.
+            (262, 262, 230, 26, 3, 201, 32),
             "the census in the module docs no longer matches the router"
         );
     }

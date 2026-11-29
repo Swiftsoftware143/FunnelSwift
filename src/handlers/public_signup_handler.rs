@@ -581,6 +581,17 @@ pub async fn public_signup(
 
     tx.commit().await?;
 
+    // A NEW workspace whose address already owns a CoreSwift account connects itself, with no key
+    // to paste (kanban t_b7ec3e0d): the same-email-owns-both case the owner named. Best effort — the
+    // account is already committed, and a hub that is down changes nothing about the signup. A
+    // single-app customer has no company row, so this is a no-op for them (and the console tells
+    // them a CoreSwift account is the prerequisite, instead of showing a key box that leads nowhere).
+    crate::coreswift::spawn_auto_connect(
+        state.pool.clone(),
+        tenant_id,
+        state.internal_sync_key.clone(),
+    );
+
     // Assign the free tier of THIS product (kanban t_3641f326).
     //
     // This used to be `let plan_slug = "kinetic-free"` + `SELECT id FROM plans WHERE slug = $1`
