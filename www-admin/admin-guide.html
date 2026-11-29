@@ -587,6 +587,26 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
         </ul>
       </div>
 
+      <!-- ============ INTEGRATIONS ============ -->
+      <h2 id="integrations">🔌 Integrations &mdash; the CoreSwift connection</h2>
+      <div class="card">
+        <h3>One screen for what used to be a dead end</h3>
+        <p>This console used to tell operators to &ldquo;reconnect CoreSwift in Settings &gt; Integrations&rdquo;
+        and to &ldquo;store your CoreSwift key on the Integration Center&rdquo; &mdash; and no such screen
+        existed, so a workspace whose CRM key was refused had nowhere to go. There is one now.</p>
+        <ul>
+          <li><strong>Connection state:</strong> whether this workspace holds a CoreSwift key, the address
+            it pushes to, and the key&rsquo;s masked preview. <em>Replace the key</em> opens Provider Keys;
+            <em>Test the connection</em> makes a real call to CoreSwift and quotes its own answer.</li>
+          <li><strong>Lead sync:</strong> the one switch every capture door honours. Off is the quiet
+            default &mdash; leads stay in this workspace and nothing leaves. With it on you also choose the
+            list every synced lead joins and any extra tags, saved in one press.</li>
+          <li><strong>Captures that did not reach CoreSwift:</strong> the count, and CoreSwift&rsquo;s own
+            sentence about the newest refusal. Nothing is lost: the leads are saved here, and the
+            dashboard card opens this screen.</li>
+        </ul>
+      </div>
+
       <!-- ============ DO NOT MAIL ============ -->
       <h2 id="do-not-mail">📭 Do not mail &mdash; people who asked us to stop</h2>
       <div class="card">

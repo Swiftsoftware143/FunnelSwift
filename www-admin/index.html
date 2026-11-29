@@ -768,6 +768,7 @@ function buildNav() {
      from GET /analytics/overview, so it belongs beside Card Analytics. */
   sections.push(`<button type="button" class="nav-item ${STATE.view==='cardLocations'?'active':''}" data-view="cardLocations" aria-label="Locations"><span class="icon">🌍</span><span class="nav-text">Locations</span></button>`);
   sections.push(`<button type="button" class="nav-item ${STATE.view==='webhooks'?'active':''}" data-view="webhooks" aria-label="Webhooks"><span class="icon">🔗</span><span class="nav-text">Webhooks</span></button>`);
+  sections.push(`<button type="button" class="nav-item ${STATE.view==='integrations'?'active':''}" data-view="integrations" aria-label="Integrations"><span class="icon">🔌</span><span class="nav-text">Integrations</span></button>`);
   sections.push(`<button type="button" class="nav-item ${STATE.view==='providerKeys'?'active':''}" data-view="providerKeys" aria-label="Provider Keys"><span class="icon">🔑</span><span class="nav-text">Provider Keys</span></button>`);
   /* kanban t_e033b249 — the account's OWN API key. GET|POST /api/v1/api-keys and its
      reveal / regenerate / delete twins were served with NO caller in this console, and every
@@ -1011,6 +1012,7 @@ const viewRenderers = {
   emailTemplates: renderEmailTemplates,
   campaigns: renderCampaigns,
   webhooks: renderWebhooks,
+  integrations: renderIntegrations,
   providerKeys: renderProviderKeys,
   apiKeys: renderApiKeys,
   mcp: renderMcp,
@@ -1084,6 +1086,7 @@ function bindView(view) {
     case 'emailTemplates': bindEmailTemplates(); break;
     case 'campaigns': bindCampaigns(); break;
     case 'webhooks': bindWebhooks(); break;
+    case 'integrations': bindIntegrations(); break;
     case 'providerKeys': bindProviderKeys(); break;
     case 'apiKeys': bindApiKeys(); break;
     case 'mcp': bindMcp(); break;
@@ -1120,6 +1123,7 @@ async function renderDashboard() {
     <div id="payCard"></div>
     <div id="preqCard"></div>
     <div id="supCard"></div>
+    <div id="crmCard"></div>
     <div class="stats-grid">
       <div class="stat-card"><div class="stat-value">${stats?.total_leads||0}</div><div class="stat-label">Total Leads</div></div>
       <div class="stat-card"><div class="stat-value">${stats?.total_cards||0}</div><div class="stat-label">Cards Created</div></div>
@@ -1168,7 +1172,7 @@ function activityDetail(r){
   if(entLabel) return entLabel+(id?' '+id.slice(0,8):'');
   return '-';
 }
-function bindDashboard() { paintPlanRequests(); paintSupportRequests(); refreshPaymentHealth(); }
+function bindDashboard() { paintPlanRequests(); paintSupportRequests(); refreshPaymentHealth(); paintCrmSync(); }
 
 // ── MY ACCOUNT ──
 async function renderMyAccount() {
@@ -8390,6 +8394,148 @@ async function refreshPlanRequestBadge() {
 // repaint from the same list, so they can never disagree, and a workspace with nothing waiting gets
 // no card at all — nothing is invented.
 var PREQ_LIST = null;
+/* ── LEADS THAT NEVER REACHED THE CRM (2026-11-28) ───────────────────────────────────────────
+   GET /api/dashboard/stats has counted `crm_sync_failed` and carried the newest refusal's own
+   sentence since migration 152 (kanban t_2b0af5f5), and NO screen rendered either field — so a
+   capture the CRM refused was invisible unless the operator thought to open Leads. This card names
+   the number, quotes CoreSwift's sentence, and opens the one door that fixes it. */
+async function paintCrmSync() {
+  const box = document.getElementById('crmCard');
+  if (!box) return;
+  let stats = null;
+  try { stats = await api('/dashboard/stats'); } catch (e) { box.innerHTML = ''; return; }
+  const n = Number((stats && stats.crm_sync_failed) || 0);
+  if (!n) { box.innerHTML = ''; return; }
+  const cEsc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const reason = (stats && stats.crm_sync_failed_reason) ? String(stats.crm_sync_failed_reason) : '';
+  box.innerHTML = '<div class="card" data-crm-sync-failed="' + n + '" style="border-left:4px solid #ef4444;margin-bottom:16px">'
+    + '<div style="font-size:12px;color:#64748b;text-transform:uppercase;letter-spacing:.04em">Your CRM did not take these</div>'
+    + '<div style="font-size:20px;font-weight:800">' + n + ' capture' + (n === 1 ? '' : 's') + ' never reached CoreSwift</div>'
+    + '<div style="color:#475569;font-size:13px;margin-top:2px">The leads are saved here and safe &mdash; they are just not in your CRM yet.'
+    + (reason ? ' CoreSwift said: &ldquo;' + cEsc(reason) + '&rdquo;' : '') + '</div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'
+    + '<button class="btn" data-open-view="integrations">Fix the CoreSwift connection</button>'
+    + '<button class="btn" data-open-view="leads">See the leads</button></div></div>';
+  box.querySelectorAll('[data-open-view]').forEach(btn => btn.addEventListener('click', () => {
+    STATE.view = btn.getAttribute('data-open-view'); STATE.subView = null; renderApp();
+  }));
+}
+
+/* ── INTEGRATIONS: THE CORESWIFT CONNECTION (2026-11-28) ─────────────────────────────────────
+   The app's own refusal text already told operators to "reconnect CoreSwift in Settings >
+   Integrations" and to "store your CoreSwift API key on the Integration Center" — and this console
+   had no such screen, so a workspace whose CRM key was refused had nowhere to go, and its captures
+   piled up in a queue nobody could see. Everything the screen needs was served the whole time:
+   GET /api/v1/integrations/coreswift/status (connection + this workspace's own switch),
+   GET /api/v1/integrations/coreswift/lists (the hub's list picker; answers 424 with CoreSwift's
+   reason), POST /api/v1/provider-keys/coreswift/test (a REAL hub call) and the validated writer
+   PUT /api/v1/settings {key:'coreswift_sync'}. */
+async function renderIntegrations() {
+  let status = null, stats = null;
+  try { status = await api('/integrations/coreswift/status'); } catch (e) { status = null; }
+  try { stats = await api('/dashboard/stats'); } catch (e) { stats = null; }
+  const sync = (status && status.sync) || {};
+  const connected = !!(status && status.connected);
+  const failed = Number((stats && stats.crm_sync_failed) || 0);
+  const reason = (stats && stats.crm_sync_failed_reason) || '';
+  const tags = Array.isArray(sync.tags) ? sync.tags.join(', ') : '';
+  const current = sync.list_id || '';
+  return `<div>
+    <h1 style="font-size:22px;font-weight:700;margin-bottom:20px">Integrations</h1>
+    <div class="card" data-integration="coreswift">
+      <div class="card-header"><span class="card-title">🔌 CoreSwift CRM</span></div>
+      ${connected
+        ? `<p style="font-size:14px;margin:0 0 6px"><strong>Connected.</strong> Captures are pushed to <code>${x(status.base_url || '')}</code>${status.key_preview ? ` with key <code>${x(status.key_preview)}</code>` : ''}.</p>`
+        : `<p style="font-size:14px;margin:0 0 6px"><strong>Not connected.</strong> No CoreSwift key is stored for this workspace, so no capture can reach your CRM.</p>
+           <p style="font-size:13px;color:#64748b;margin:0 0 10px">Press <strong>Open Provider Keys</strong>, choose <strong>coreswift</strong> and paste the key from your CoreSwift workspace. Then come back here and switch lead sync on.</p>`}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button class="btn btn-sm" data-open-view="providerKeys">${connected ? 'Replace the key' : 'Open Provider Keys'}</button>
+        <button class="btn btn-sm" id="fsint-test">Test the connection</button>
+        <span id="fsint-msg" style="font-size:12px"></span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><span class="card-title">📥 Lead sync into CoreSwift</span></div>
+      <p style="font-size:13px;color:#64748b;margin:0 0 10px">With this on, every capture this workspace takes is also pushed into CoreSwift CRM. Off is the quiet default: leads stay here and nothing leaves.</p>
+      <label style="display:flex;align-items:center;gap:8px;font-size:14px;margin-bottom:12px"><input type="checkbox" id="fsint-enabled" ${sync.enabled ? 'checked' : ''}> Push captures to CoreSwift</label>
+      <div class="form-label">List every synced lead joins</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select class="input" id="fsint-list" style="min-width:280px" ${connected ? '' : 'disabled'}>
+          <option value="${x(current)}">${current ? 'The list chosen now' : 'No list — the CRM decides'}</option>
+        </select>
+        <button class="btn btn-sm" id="fsint-lists" ${connected ? '' : 'disabled'}>Load the lists</button>
+      </div>
+      <p id="fsint-lists-msg" style="font-size:12px;color:#64748b;margin:6px 0 10px"></p>
+      <div class="form-label">Extra tags on every synced lead</div>
+      <input class="input" id="fsint-tags" value="${x(tags)}" placeholder="vip, webinar — comma separated">
+      <div style="margin-top:12px"><button class="btn btn-primary btn-sm" id="fsint-save">Save</button><span id="fsint-savemsg" style="font-size:12px;margin-left:8px"></span></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><span class="card-title">📊 Captures that did not reach CoreSwift</span></div>
+      <p style="font-size:14px;margin:0">${failed
+        ? `<strong>${failed}</strong> capture${failed === 1 ? '' : 's'} never reached your CRM. ${reason ? 'CoreSwift said: &ldquo;' + x(reason) + '&rdquo;' : ''}`
+        : 'None — every capture this workspace took reached CoreSwift.'}</p>
+    </div>
+  </div>`;
+}
+
+function bindIntegrations() {
+  const root = document.querySelector('[data-integration="coreswift"]');
+  if (root) root.querySelectorAll('[data-open-view]').forEach(btn => btn.addEventListener('click', () => {
+    STATE.view = btn.getAttribute('data-open-view'); STATE.subView = null; renderApp();
+  }));
+  const say = (id, tone, text) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.style.color = tone === 'ok' ? '#16a34a' : tone === 'bad' ? '#dc2626' : '#64748b';
+    el.textContent = text;
+  };
+  const testBtn = document.getElementById('fsint-test');
+  if (testBtn) testBtn.addEventListener('click', async () => {
+    say('fsint-msg', 'muted', 'Asking CoreSwift…');
+    try {
+      const r = await api('/provider-keys/coreswift/test', { method: 'POST' });
+      const ok = !!(r && r.valid);
+      say('fsint-msg', ok ? 'ok' : 'bad', (r && r.detail) || (ok ? 'CoreSwift answered.' : 'CoreSwift did not answer.'));
+    } catch (e) { say('fsint-msg', 'bad', e.message); }
+  });
+  const listsBtn = document.getElementById('fsint-lists');
+  if (listsBtn) listsBtn.addEventListener('click', async () => {
+    const sel = document.getElementById('fsint-list');
+    say('fsint-lists-msg', 'muted', 'Asking CoreSwift…');
+    try {
+      const r = await api('/integrations/coreswift/lists');
+      const rows = Array.isArray(r && r.lists) ? r.lists : [];
+      const idOf = l => String(l.id || l.list_id || '');
+      if (sel) {
+        const had = sel.value;
+        sel.innerHTML = '<option value="">No list — the CRM decides</option>'
+          + rows.map(l => `<option value="${x(idOf(l))}">${x(l.name || idOf(l) || 'list')}</option>`).join('');
+        sel.value = rows.some(l => idOf(l) === had) ? had : '';
+      }
+      say('fsint-lists-msg', 'ok', rows.length
+        ? rows.length + ' list' + (rows.length === 1 ? '' : 's') + ' in CoreSwift.'
+        : 'CoreSwift has no lists yet — leave it on “No list”.');
+    } catch (e) { say('fsint-lists-msg', 'bad', e.message); }
+  });
+  const save = document.getElementById('fsint-save');
+  if (save) save.addEventListener('click', async () => {
+    const enabled = !!(document.getElementById('fsint-enabled') || {}).checked;
+    const listEl = document.getElementById('fsint-list');
+    const list_id = ((listEl && listEl.value) || '').trim();
+    const tagsEl = document.getElementById('fsint-tags');
+    const tags = ((tagsEl && tagsEl.value) || '').split(',').map(s => s.trim()).filter(Boolean);
+    say('fsint-savemsg', 'muted', 'Saving…');
+    try {
+      // The writer REPLACES the stored document, so every field goes back: an omitted `list_id`
+      // would silently un-map the list the workspace chose.
+      await api('/settings', { method: 'PUT', body: JSON.stringify({ key: 'coreswift_sync', value: { enabled, list_id, tags } }) });
+      showToast('CoreSwift sync saved', 'success');
+      renderView();
+    } catch (e) { say('fsint-savemsg', 'bad', e.message); }
+  });
+}
+
 function paintPlanRequests() {
   if (PREQ_LIST === null) return;
   const openRows = PREQ_LIST.filter(r => planReqQueue(r) === 'open');
