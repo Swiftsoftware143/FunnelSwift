@@ -4385,7 +4385,65 @@ function LI(){
     // (migration 088). Every outbound destination is a webhook; a connection to another product's
     // API — IncentiveSwift, whose key this page hands the mobile app — is a provider key in the
     // Integration Center above, next to CoreSwift CRM.
+    // CoreSwift lead sync (kanban t_87f66676): the switch, the target list and the extra tags were
+    // reachable only by writing a tenant setting by hand. A guide sentence promised this control
+    // before it existed; this is the control. It writes the SAME document every capture door reads.
+    csSyncCard(root);
   });
+}
+
+function csSyncCard(root){
+  var wrap=El("div",{"class":"cc"});
+  wrap.innerHTML='<h3 style="margin:0 0 4px">CoreSwift lead sync</h3>'
+   +'<div id="cs-state" style="opacity:.75;font-size:13px;margin-bottom:8px">Loading…</div>'
+   +'<label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="cs-en"> Send new leads to CoreSwift</label>'
+   +'<div style="margin:8px 0"><label style="font-size:13px">Send them to this CoreSwift list</label>'
+   +'<select id="cs-list" style="width:100%;margin-top:4px"><option value="">— no list —</option></select></div>'
+   +'<div style="margin:8px 0"><label style="font-size:13px">Extra tags (optional, comma separated)</label>'
+   +'<input id="cs-tags" placeholder="leave empty — each lead keeps its own tags" style="width:100%;margin-top:4px"></div>'
+   +'<div style="font-size:12px;opacity:.7;margin:6px 0">A lead\'s own tags travel automatically: a lead tagged '
+   +'“ADA Prospect” arrives tagged ADA Prospect. Anything here is applied to every lead as well — leave it empty '
+   +'unless you want one tag on all of them.</div>'
+   +'<button id="cs-save" class="btn">Save</button> <span id="cs-msg" style="font-size:13px;margin-left:8px"></span>';
+  root.appendChild(wrap);
+  var storedList="";
+  api("/api/v1/integrations/coreswift/status").then(function(st){
+    var sy=(st&&st.sync)||{};
+    $("cs-en").checked=!!sy.enabled;
+    storedList=sy.list_id||"";
+    $("cs-tags").value=(sy.tags||[]).join(", ");
+    $("cs-state").textContent=(st&&st.connected)
+      ? "Connected to CoreSwift"+(st.key_preview?" ("+st.key_preview+")":"")
+      : "Not connected — connect CoreSwift in the Integration Center above before switching this on.";
+    $("cs-save").disabled=!(st&&st.connected);
+    return api("/api/v1/integrations/coreswift/lists");
+  }).then(function(ls){
+    var arr=Array.isArray(ls)?ls:(ls&&ls.data?ls.data:[]);
+    arr.forEach(function(l){
+      var o=document.createElement("option");
+      o.value=l.id; o.textContent=l.name+(l.contact_count!=null?" ("+l.contact_count+")":"");
+      $("cs-list").appendChild(o);
+    });
+    if(storedList){
+      var known=Array.prototype.some.call($("cs-list").options,function(o){return o.value===storedList;});
+      if(!known){var o2=document.createElement("option");o2.value=storedList;o2.textContent=storedList;o2.selected=true;$("cs-list").appendChild(o2);}
+      $("cs-list").value=storedList;
+    }
+  }).catch(function(){
+    $("cs-state").textContent="Could not read the CoreSwift connection right now.";
+  });
+  $("cs-save").onclick=function(){
+    var tags=$("cs-tags").value.split(",").map(function(x){return x.trim();}).filter(Boolean);
+    var body={enabled:$("cs-en").checked,list_id:$("cs-list").value||"",tags:tags};
+    $("cs-msg").textContent="Saving…";
+    api("/api/v1/integrations/coreswift/sync",{method:"PUT",body:JSON.stringify(body)}).then(function(r){
+      var sy=(r&&r.sync)||body;
+      $("cs-msg").textContent="Saved — "+(sy.enabled?"leads will be sent":"sync is off")
+        +(sy.enabled?(sy.list_id?" to that list":" (no list chosen: leads arrive without a list)"):"")+".";
+    }).catch(function(e){
+      $("cs-msg").textContent="Could not save: "+((e&&(e.error||e.message))||"error");
+    });
+  };
 }
 // (kanban t_5a3c2d9c) RK()/CK()/GK() were the "Your API Key" Show / Copy / Generate controls.
 // They are deleted with the retired credential surface.

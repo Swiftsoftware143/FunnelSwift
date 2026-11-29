@@ -62,6 +62,102 @@ pub async fn coreswift_status(
     })))
 }
 
+/// PUT /api/v1/integrations/coreswift/sync — the WRITE door for the lead-sync switch.
+///
+/// WHY (2026-11-28): the switch was reachable only as a generic `PUT /api/v1/settings {key,value}`
+/// write, so a customer trying the obvious `/integrations/coreswift…` shapes got 404 four times and
+/// concluded the feature did not exist. This is the same document, validated the same way, on the
+/// route the Integration Center actually calls — one writer, no second storage.
+///
+/// `enabled: true` with no resolvable hub credential is REFUSED in words: an "on" switch with no key
+/// turns every capture into a silent `skipped`, which reads to the customer as "the sync is broken".
+pub async fn coreswift_sync_put(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> AppResult<Json<Value>> {
+    let tenant_id = tenant_of(&auth)?;
+    let Some(obj) = body.as_object() else {
+        return Err(AppError::BadRequest(
+            "expected {\"enabled\": true|false, \"list_id\": \"<hub list id>\"|\"\", \"tags\": [\"...\"]}"
+                .into(),
+        ));
+    };
+    let enabled = obj.get("enabled").and_then(|v| v.as_bool());
+    let Some(enabled) = enabled else {
+        return Err(AppError::BadRequest(
+            "coreswift_sync: `enabled` must be true or false".into(),
+        ));
+    };
+    // A list id the hub cannot parse is refused rather than dropped: silently storing a bad id would
+    // put every future lead OUTSIDE the list the workspace chose.
+    let list_id = match obj.get("list_id") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let text = v
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    AppError::BadRequest(
+                        "coreswift_sync: `list_id` must be a CoreSwift list id (\"\" for none)"
+                            .into(),
+                    )
+                })?;
+            if Uuid::parse_str(text).is_err() {
+                return Err(AppError::BadRequest(
+                    "coreswift_sync: `list_id` must be a CoreSwift list id (uuid)".into(),
+                ));
+            }
+            Some(text.to_string())
+        }
+    };
+    if enabled {
+        let conn = coreswift::resolve_conn(&state.pool, tenant_id)
+            .await
+            .map_err(AppError::Internal)?;
+        if conn.is_none() {
+            return Err(AppError::BadRequest(
+                "Connect CoreSwift first: lead sync cannot be switched on while this workspace has no \
+                 CoreSwift key."
+                    .into(),
+            ));
+        }
+    }
+
+    // Normalise through the SAME reader the capture doors use, so the writer and the reader cannot
+    // disagree about what was stored.
+    let normalised = crate::coreswift::sync_settings_from_value(&json!({
+        "enabled": enabled,
+        "list_id": list_id,
+        "tags": obj.get("tags").cloned().unwrap_or_else(|| json!([])),
+    }));
+    let stored = json!({
+        "enabled": normalised.enabled,
+        "list_id": normalised.list_id,
+        "tags": normalised.tags,
+    });
+    sqlx::query(
+        "INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, $2, $3) \
+         ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+    )
+    .bind(tenant_id)
+    .bind(coreswift::SYNC_SETTINGS_KEY)
+    .bind(&stored)
+    .execute(&state.pool)
+    .await?;
+
+    tracing::info!(%tenant_id, enabled = normalised.enabled, "coreswift lead-sync switch written");
+    Ok(Json(json!({
+        "message": "Lead sync updated",
+        "sync": {
+            "enabled": normalised.enabled,
+            "list_id": normalised.list_id,
+            "tags": normalised.tags,
+        },
+    })))
+}
+
 /// GET /api/v1/integrations/coreswift/lists — proxy for the hub's list picker.
 pub async fn coreswift_lists(
     auth: AuthUser,

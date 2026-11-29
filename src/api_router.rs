@@ -1045,6 +1045,12 @@ pub fn create_router(
             "/api/v1/integrations/coreswift/push",
             post(coreswift_integration_handler::coreswift_push),
         )
+        // The lead-sync switch's WRITE door (kanban t_87f66676): the same document the capture doors
+        // read, on the route the Integration Center can call. Status already carries the current value.
+        .route(
+            "/api/v1/integrations/coreswift/sync",
+            put(coreswift_integration_handler::coreswift_sync_put),
+        )
         // Payment provider & checkout management
         .route(
             "/api/v1/payment-providers",
