@@ -4224,6 +4224,10 @@ function ICS(){ /* kanban t_934b3a07 — save the workspace's automatic-sync swi
   }).catch(function(e){ICMSG("Sync settings not saved: "+e.message,false)});
 }
 function ICSFILL(s){ /* render the switch from the live status + the hub's list picker */
+  // "Connect for me" only exists for a workspace that CAN connect itself and is not yet connected
+  // (kanban t_b7ec3e0d): offering it to a workspace with no CoreSwift account is a dead action.
+  var cm=$("li-cs-connect-me");
+  if(cm) cm.style.display=(s&&s.can_auto_connect&&!s.connected)?"":"none";
   var on=$("li-cs-sync-on"); if(!on)return;
   var sy=(s&&s.sync)||{};
   on.checked=!!sy.enabled;
@@ -4322,7 +4326,7 @@ function LIC(){
       // The label says what the destination is — a product page, not a checkout.
       // The connection rule, in the customer's words: the account is the prerequisite, the key is
       // the proof, and where WE hold both sides there is nothing to prove (kanban t_b7ec3e0d).
-      it.innerHTML+='<p style="font-size:12px;color:#4338ca;margin:6px 0">Lead sync needs a CoreSwift account. If you already have one, paste its API key below (CoreSwift → Settings → API keys) and press Connect — FunnelSwift tests it before saving. If this workspace is one of your own companies, press <strong>Connect for me</strong> and there is no key to paste. No CoreSwift account yet? Create one at coreswiftcrm.com first; there is nothing to connect without it.</p>';
+      if(!connected) it.innerHTML+='<p style="font-size:12px;color:#4338ca;margin:6px 0">Lead sync needs a CoreSwift account. If you already have one, paste its API key below (CoreSwift → Settings → API keys) and press Connect — FunnelSwift tests it before saving. If this workspace is one of your own companies, press <strong>Connect for me</strong> and there is no key to paste. No CoreSwift account yet? Create one at coreswiftcrm.com first; there is nothing to connect without it.</p>';
       it.innerHTML+='<p style="font-size:12px;color:#4338ca;margin:6px 0">One CRM for every tool you just connected — every funnel opt-in lands in CoreSwift. '
         +'<a href="https://coreswiftcrm.com" target="_blank" style="color:#4338ca;font-weight:700;text-decoration:underline">See CoreSwift CRM →</a></p>';
       // kanban t_934b3a07 — the Zapier property the owner asked for: the workspace says FOR ITSELF
@@ -4350,7 +4354,7 @@ function LIC(){
     btns.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:function(){ICT(p.key)}},"Test connection"));
     if(connected) btns.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:function(){ICD(p.key)}},"Disconnect"));
     if(p.key==="coreswift"){
-      btns.appendChild(El("button",{"class":"btn btn-sm","title":"Mint and store a CoreSwift key for this workspace's own company — no key to paste",onclick:ICA},"Connect for me"));
+      btns.appendChild(El("button",{"class":"btn btn-sm","id":"li-cs-connect-me","title":"Mint and store a CoreSwift key for this workspace's own company — no key to paste",onclick:ICA},"Connect for me"));
       btns.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:ICLS},"Lists"));
       btns.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:ICPUSH},"Push a lead now"));
     }
