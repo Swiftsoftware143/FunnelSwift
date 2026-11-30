@@ -1,22 +1,22 @@
 {
   "app": "FunnelSwift Mobile",
   "platform": "android",
-  "version": "1.0.24",
-  "version_source": "versionName 1.0.24 / versionCode 4 (android/app/build.gradle + app.json); read back from the build's output-metadata.json",
-  "size": 110970181,
-  "sha256": "3a2cfdc4145f5ad52d8c2d0b1d2fe68f889d4e83b53c4f03437aa5554aa3de12",
-  "md5": "59fd4ed7b316e657d9c728858add3293",
+  "version": "1.0.25",
+  "version_source": "versionName 1.0.25 / versionCode 5 (android/app/build.gradle + app.json)",
+  "size": 110970289,
+  "sha256": "1dbbd5938de60f1b86e0377079b6da13ac420b554ea75f7e1abf349b45b2af89",
+  "md5": "864b88a8c0f4a56b38fe4c2e3b6b2cc1",
   "live_routes": [
-    "https://funnelswift.net/funnelswift-59fd4ed7.apk",
+    "https://funnelswift.net/funnelswift-864b88a8.apk",
     "https://funnelswift.net/funnelswift.apk"
   ],
   "mirrors_byte_identical": true,
   "naming": "funnelswift-<md5[0:8]>.apk is the immutable versioned mirror; funnelswift.apk is the stable alias (same bytes)",
   "binary_in_git": false,
-  "binary_location": "/opt/swift/nginx/www/funnelswift/{funnelswift.apk,funnelswift-59fd4ed7.apk} (served by nginx)",
+  "binary_location": "/opt/swift/nginx/www/funnelswift/{funnelswift.apk,funnelswift-864b88a8.apk} (served by nginx)",
   "guard_class": "ARTIFACT-MIRROR",
   "why_not_in_git": "110 MB served-only binary: guard class ARTIFACT-MIRROR. This record is the tracked provenance; the bytes stay out of both repos.",
-  "recorded_by": "cron default 2026-11-25",
+  "recorded_by": "cron default 2026-11-30",
   "history": [
     {
       "build": "4b36d55a",
@@ -41,6 +41,12 @@
       "version": "1.0.24",
       "published": "2026-11-25",
       "note": "profile shows the server picture (upload/change/remove) and the workspace plan; version text comes from app.json instead of the stale v1.0.5 literal; versionCode 4"
+    },
+    {
+      "build": "864b88a8",
+      "version": "1.0.25",
+      "published": "2026-11-30",
+      "note": "home screen Today/This Week read leads_today and leads_this_week (the fields the API sends); they read today_leads/week_leads, which never existed, so both tiles showed 0 on every device; versionCode 5"
     }
   ]
 }
