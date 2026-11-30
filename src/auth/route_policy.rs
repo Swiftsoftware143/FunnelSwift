@@ -298,6 +298,16 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // is the `Stripe-Signature` HMAC against the tenant's stored signing secret, with the `t=`
     // freshness arm and a per-event idempotency guard, in `checkout_handler::stripe_webhook`.
     "/api/v1/webhooks/stripe",
+    // --- payment processor receivers (kanban t_a1329c01) -------------------------
+    // One receiver per selectable processor (Stripe direct / NMI / Electronic Payments). A provider
+    // cannot present a session token, so the ONLY thing that authenticates a delivery is the HMAC
+    // over its raw body against the matching workspace's sealed signing secret; an unsigned, forged
+    // or stale body is refused 4xx before anything is parsed, and a verified event is RECORDED as
+    // evidence, never acted on. The workspace is whoever's secret verifies the delivery, which is why
+    // there is no tenant in the path. See `payment_processors::webhooks`.
+    "/api/v1/payment-webhooks/stripe",
+    "/api/v1/payment-webhooks/nmi",
+    "/api/v1/payment-webhooks/epi",
     // --- profile pictures (kanban t_ff948669) -----------------------------------
     // A rendered `<img src>` cannot carry the `Authorization` header, so a customer's own profile
     // picture has to be fetchable without one — the same reason the fleet serves card images from a
@@ -471,10 +481,18 @@ mod tests {
     /// went red on HEAD with no code wrong. The table is explicit rather than a general nest
     /// expander so a typo cannot widen the whitelist: only a path that really appears as a
     /// `.route(..)` literal in the named module is accepted under that prefix.
-    const NESTED_ROUTERS: &[(&str, &str)] = &[(
-        "/api/v1/webhooks/sendgrid",
-        include_str!("../private_email/webhook_handler.rs"),
-    )];
+    const NESTED_ROUTERS: &[(&str, &str)] = &[
+        (
+            "/api/v1/webhooks/sendgrid",
+            include_str!("../private_email/webhook_handler.rs"),
+        ),
+        // Payment processor receivers (kanban t_a1329c01): the public allowlist above names their
+        // concrete paths, and the `.route(..)` literals live in this module.
+        (
+            "/api/v1/payment-webhooks",
+            include_str!("../payment_processors/webhooks.rs"),
+        ),
+    ];
 
     /// True when an allowlist entry names a route the app really serves — mounted at top level, or
     /// contributed by one of the `.nest()`ed routers above.
@@ -626,6 +644,14 @@ mod tests {
             // connects only the caller's own workspace and takes no tenant id from the body.
             // 262 mounts, 262 unique, 230 on the API surface, 26 public, 3 internal, 201 private,
             // 32 served.
+            // 2026-11-30 (kanban t_a1329c01, payment processor slots): NO movement in this census.
+            // The three processor arms (`GET|PUT /api/v1/payment-processors`, `PUT
+            // /api/v1/payment-processors/:provider`, `POST /api/v1/payment-processors/:provider/test`)
+            // live in that module and are mounted with `.merge()`, and the three receivers
+            // (`/api/v1/payment-webhooks/{stripe,nmi,epi}`) with `.nest()`, exactly like the
+            // workspaces/private-inbox routers — this count reads `api_router.rs`'s own `.route(..)`
+            // literals only. Every one of the six is under `/api/`, so all six are PRIVATE by default
+            // (`require_auth`), and the receivers are the only ones named in PUBLIC_ROUTES above.
             (262, 262, 230, 26, 3, 201, 32),
             "the census in the module docs no longer matches the router"
         );
@@ -698,6 +724,9 @@ mod tests {
             "/api/v1/ocr/scans",
             "/api/v1/portfolio-companies",
             "/api/v1/provider-keys",
+            // Payment credentials are an administrator surface, and its write door is private: the
+            // three processor slots and their test/save arms all take the tenant from the session.
+            "/api/v1/payment-processors",
             "/api/v1/web-to-lead/configs",
             // the embed-code generator and checkout/create are the caller's OWN tenant actions
             // (kanban t_34987283): both handlers take a hard `AuthUser`, both answered 401 to an
@@ -748,6 +777,11 @@ mod tests {
             "/api/v1/kinetic/cards/0a1b2c3d/gate",
             "/api/v1/webhooks/conversion",
             "/api/v1/webhooks/stripe",
+            // A payment processor cannot present a session token; its receiver is authenticated by
+            // the signature over the raw body (kanban t_a1329c01).
+            "/api/v1/payment-webhooks/stripe",
+            "/api/v1/payment-webhooks/nmi",
+            "/api/v1/payment-webhooks/epi",
             // a profile picture has to render in an `<img>`, which cannot carry a bearer token
             "/api/v1/auth/avatar/abc123",
             // ...and a mail client has no session at all, so a TENANT LOGO cannot be gated either

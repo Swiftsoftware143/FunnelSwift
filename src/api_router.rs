@@ -1577,6 +1577,17 @@ pub fn create_router(
         //     session key nothing in the fleet writes) and its product CRUD is the SPA's Affiliates tab.
         //     Removed by t_4e2d6270: static files in this app are served by nginx, never by the router.
         // Do not re-add one of these without a real caller AND a target route that accepts the body.
+        // ── Payment processors (kanban t_a1329c01) ───────────────────────────────────────────
+        // Three selectable slots per workspace (Stripe direct, NMI, Electronic Payments), ONE of
+        // them active for checkout, a no-charge Test connection per slot, and one signed receiver
+        // per provider. The receivers are PUBLIC by necessity — a provider cannot present a session
+        // token — and are named in `auth::route_policy::PUBLIC_ROUTES`; every other arm is a console
+        // request whose tenant comes from the session.
+        .merge(crate::payment_processors::router())
+        .nest(
+            "/api/v1/payment-webhooks",
+            crate::payment_processors::webhooks::router(state.clone()),
+        )
         // Request-body read deadline (kanban t_488a19d4) — mounted INNERMOST, i.e. added BEFORE
         // `require_auth` below, because in axum the first `.layer()` is the one closest to the
         // handler. Order for a request is therefore Trace -> require_auth -> body deadline ->

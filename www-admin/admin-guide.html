@@ -999,9 +999,46 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
       </div>
 
       <div class="card">
-        <h3>Taking payments (Stripe)</h3>
-        <p>FunnelSwift uses <strong>Stripe</strong>. Two things are needed, and both live on the
-        <strong>Payment providers</strong> panel in the admin console:</p>
+        <h3>Payment processors &mdash; Stripe, NMI and Electronic Payments</h3>
+        <p>The <strong>Payment processors</strong> panel (Provider Keys screen) holds up to three
+        processors side by side per workspace: <strong>Stripe direct</strong>, <strong>NMI</strong> and
+        <strong>Electronic Payments (EPI / Merchant360)</strong>. Each slot asks only for what that
+        provider needs &mdash; Stripe: secret key, publishable key and webhook signing secret; NMI: API
+        security key, tokenization key, webhook signing key and username; EPI: m360 API key, webhook
+        signing secret and terminal id. Every secret is encrypted at rest before it is stored and is
+        read back only as a mask, so a copy of the database cannot yield a working credential.</p>
+        <p><strong>One processor is active at a time</strong>, and choosing it is a setting &mdash; press
+        <strong>Use for checkout</strong> on a connected slot; nothing is deployed and no customer sees a
+        change while you decide. The active processor decides <em>which</em> provider&rsquo;s signed
+        notifications this installation accepts: a delivery signed by a processor that is connected but
+        not active is refused with a <strong>409</strong> that names the active one, and nothing is
+        recorded. Choosing a slot that has no keys is refused, because an empty choice would silently
+        switch payments off. This release does not charge through NMI or EPI &mdash; the plan-purchase
+        till is unchanged; this panel decides the delivery and the choice.</p>
+        <p><strong>Test connection never moves money.</strong> Each slot&rsquo;s button makes one
+        read-only call &mdash; Stripe&rsquo;s account read, NMI&rsquo;s query API, Merchant360&rsquo;s
+        account read &mdash; and prints the provider&rsquo;s own answer, word for word, including a
+        refusal for a wrong key. Nothing is created, held or charged by that call.</p>
+        <p>Each slot shows the exact webhook address to register with that provider:</p>
+        <ul>
+          <li>Stripe: <code>https://app.funnelswift.net/api/v1/payment-webhooks/stripe</code>
+          (header <code>Stripe-Signature</code>)</li>
+          <li>NMI: <code>https://app.funnelswift.net/api/v1/payment-webhooks/nmi</code>
+          (header <code>Webhook-Signature</code>; its signed value is a one-time nonce, so a replayed
+          delivery is refused)</li>
+          <li>Electronic Payments: <code>https://app.funnelswift.net/api/v1/payment-webhooks/epi</code>
+          (header <code>M360-Signature</code>)</li>
+        </ul>
+        <p>A delivery that is unsigned, forged or too old is refused before its body is even read, and
+        a delivery that verifies is recorded as evidence &mdash; it never changes money by itself. While
+        <strong>no</strong> processor is chosen, a checkout answers in words: &ldquo;Payments are not
+        set up for this workspace yet&rdquo; &mdash; nothing is charged and no checkout row is created.</p>
+      </div>
+
+      <div class="card">
+        <h3>Taking payments (Stripe) &mdash; the plan-purchase till</h3>
+        <p>The plan-purchase checkout charges through a <strong>Stripe</strong> row on the
+        <strong>Payment providers</strong> panel. Two things are needed there:</p>
         <ol>
           <li><strong>Secret key</strong> — the <code>sk_live_…</code> (or <code>sk_test_…</code>) key
           from your Stripe dashboard.</li>

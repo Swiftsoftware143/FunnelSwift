@@ -838,11 +838,19 @@ async fn get_usage_count(state: &AppState, tenant_id: Uuid, feature_key: &str) -
         // used to count `target_software`, which is the wrong table for a key named after the
         // Integrations screen the tenant actually uses.
         "max_integrations" => {
-            sqlx::query_scalar("SELECT COUNT(*) FROM provider_keys WHERE tenant_id = $1")
-                .bind(tenant_id)
-                .fetch_one(&state.pool)
-                .await
-                .unwrap_or(0)
+            // Payment-processor slots are CONFIGURATION, not integrations (kanban t_a1329c01): the
+            // three slots live in `provider_keys` so they share the app's sealed-credential store,
+            // but a workspace must be able to fill all three of them on any plan that can take
+            // payments at all. Counting them here would let a processor slot consume the
+            // Integrations allowance it has nothing to do with.
+            sqlx::query_scalar(
+                "SELECT COUNT(*) FROM provider_keys \
+                  WHERE tenant_id = $1 AND provider NOT IN ('stripe', 'nmi', 'epi')",
+            )
+            .bind(tenant_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(0)
         }
         "team_members" | "max_team_members" => sqlx::query_scalar(
             "SELECT COUNT(*) FROM users WHERE tenant_id = $1 AND is_active = true",

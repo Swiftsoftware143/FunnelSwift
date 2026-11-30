@@ -623,6 +623,23 @@ pub async fn create_checkout_session(
         }
     }
 
+    // NOTHING TO CHARGE WITH (kanban t_a1329c01). When no payment processor has been chosen and no
+    // legacy Stripe row exists either, the buyer gets ONE sentence, before any provider call, any
+    // session row and any mail — the card pins both the words and "creates no row". This arm runs
+    // only when NOTHING is configured; a chosen-but-broken slot keeps the ladder below, which names
+    // which processor is missing its keys.
+    if crate::payment_processors::slots::active_for(&state.pool, tenant_id)
+        .await
+        .is_none()
+        && resolve_plan_provider(&state, tenant_id).await?.is_none()
+    {
+        return Err(AppError::ServiceUnavailable(format!(
+            "{}: no payment processor has been chosen for this workspace. Nothing was charged and \
+             nothing was created.",
+            crate::payment_processors::slots::NOT_SET_UP
+        )));
+    }
+
     let configured = resolve_plan_provider(&state, tenant_id).await?;
 
     match configured {

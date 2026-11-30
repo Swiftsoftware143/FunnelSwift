@@ -4414,6 +4414,105 @@ function _postureCell(set, sealed) {
   return '<span style="color:var(--muted)" data-posture="unknown" title="The API did not report the at-rest state of this row.">unknown</span>';
 }
 
+// ── PAYMENT PROCESSORS (kanban t_a1329c01) ───────────────────────────────────────────────────
+// Three selectable processors per workspace — Stripe direct, NMI and Electronic Payments (EPI) —
+// with ONE of them active for checkout, a Test connection that only reads/query (never moves money)
+// and one webhook address per provider. The card is driven entirely by GET /payment-processors: the
+// catalogue, the required fields and the masks all come from the API, so nothing is hardcoded here
+// and the raw credential is never rendered. Switching is a SETTING (one PUT), never a deploy.
+let PROC_STATE = { doc: null };
+
+function _procMsg(provider, text, ok) {
+  const el = document.getElementById('proc-msg-' + provider);
+  if (!el) return;
+  el.style.display = 'block';
+  el.style.color = ok ? '#166534' : '#b91c1c';
+  el.textContent = text || '';
+}
+
+window._procSave = async function (provider) {
+  const p = ((PROC_STATE.doc && PROC_STATE.doc.items) || []).find(i => i.provider === provider) || {};
+  const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+  const body = { api_key: val('proc-key-' + provider) };
+  if (p.requires_base_url) body.base_url = val('proc-base-' + provider);
+  const meta = {};
+  (p.requires_metadata || []).forEach(f => { meta[f] = val('proc-meta-' + provider + '-' + f); });
+  body.metadata = meta;
+  const sec = {};
+  (p.requires_secrets || []).forEach(f => { sec[f] = val('proc-sec-' + provider + '-' + f); });
+  body.secrets = sec;
+  try {
+    await api('/payment-processors/' + encodeURIComponent(provider), { method: 'PUT', body: JSON.stringify(body) });
+    renderView();
+  } catch (e) {
+    _procMsg(provider, (e && e.message) ? e.message : 'Could not save this slot.', false);
+  }
+};
+
+window._procTest = async function (provider) {
+  _procMsg(provider, 'Testing with a read-only call — nothing is charged…', true);
+  try {
+    const r = await api('/payment-processors/' + encodeURIComponent(provider) + '/test', { method: 'POST', body: '{}' });
+    const ok = !!(r && r.ok);
+    _procMsg(provider, (r && r.message) ? r.message : (ok ? 'Connected.' : 'The provider did not answer.'), ok);
+  } catch (e) {
+    _procMsg(provider, (e && e.message) ? e.message : 'Could not test this slot.', false);
+  }
+};
+
+window._procUse = async function (provider) {
+  try {
+    await api('/payment-processors', { method: 'PUT', body: JSON.stringify({ provider: provider }) });
+    renderView();
+  } catch (e) {
+    _procMsg(provider, (e && e.message) ? e.message : 'Could not switch the active processor.', false);
+  }
+};
+
+function _processorCard() {
+  const d = PROC_STATE.doc;
+  if (!d || !Array.isArray(d.items) || d.items.length === 0) return '';
+  const activeItem = d.items.find(i => i.active);
+  const activeLine = activeItem
+    ? '<strong>' + x(activeItem.name) + '</strong>'
+    : '<strong>none chosen</strong> — a checkout is refused in words ("' + x(d.not_configured_sentence || 'Payments are not set up for this workspace yet') + '") and nothing is created.';
+  const slots = d.items.map(function (p) {
+    const id = x(p.provider);
+    let fields = '<div class="form-group" style="margin:0;min-width:220px;flex:1"><label class="form-label">' + x(p.name) + ' key</label>'
+      + '<input aria-label="' + x(p.name) + ' key" class="input" type="password" autocomplete="off" id="proc-key-' + id + '" placeholder="' + x(p.api_key_masked || 'paste the credential') + '"></div>';
+    if (p.requires_base_url) {
+      fields += '<div class="form-group" style="margin:0;min-width:200px;flex:1"><label class="form-label">Base URL (optional)</label>'
+        + '<input aria-label="' + x(p.name) + ' base URL" class="input" id="proc-base-' + id + '" placeholder="' + x(p.base_url || 'https://') + '"></div>';
+    }
+    (p.requires_metadata || []).forEach(function (f) {
+      fields += '<div class="form-group" style="margin:0;min-width:150px"><label class="form-label">' + x(f) + '</label>'
+        + '<input aria-label="' + x(p.name) + ' ' + x(f) + '" class="input" id="proc-meta-' + id + '-' + x(f) + '" value="' + x((p.metadata || {})[f] || '') + '"></div>';
+    });
+    (p.requires_secrets || []).forEach(function (f) {
+      fields += '<div class="form-group" style="margin:0;min-width:200px;flex:1"><label class="form-label">' + x(f) + '</label>'
+        + '<input aria-label="' + x(p.name) + ' ' + x(f) + '" class="input" type="password" autocomplete="off" id="proc-sec-' + id + '-' + x(f) + '" placeholder="' + x(((p.secrets_masked || {})[f]) || 'paste the value') + '"></div>';
+    });
+    const badges = (p.active ? '<span class="badge badge-green">Active for checkout</span>' : '')
+      + ' ' + (p.configured ? '<span class="badge badge-green">Connected</span>' : '<span class="badge" style="background:#fef3c7;color:#92400e">Not connected</span>');
+    return '<div style="border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:12px">'
+      + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'
+      + '<div><strong>' + x(p.name) + '</strong> ' + badges + '</div>'
+      + '<div style="font-size:11px;color:var(--muted)">Webhook address: <code>' + x(p.webhook_url || '') + '</code></div></div>'
+      + '<p style="font-size:12px;color:var(--muted);margin:8px 0">' + x(p.description || '') + '</p>'
+      + '<form onsubmit="window._procSave(\'' + id + '\');return false;" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">'
+      + fields
+      + '<button type="submit" class="btn btn-primary btn-sm">Save</button>'
+      + '<button type="button" class="btn btn-secondary btn-sm" onclick="window._procTest(\'' + id + '\')" title="Proves the credential with a read/query call only. It cannot move money.">Test connection</button>'
+      + (p.active ? '' : '<button type="button" class="btn btn-secondary btn-sm" onclick="window._procUse(\'' + id + '\')" title="Checkout uses the active processor. This writes a setting; nothing is deployed.">Use for checkout</button>')
+      + '</form><div id="proc-msg-' + id + '" style="display:none;font-size:12px;margin-top:8px"></div></div>';
+  }).join('');
+  return '<div class="card" style="margin-bottom:20px" id="payment-processors-card">'
+    + '<h2 style="font-size:16px;font-weight:600;margin-bottom:12px">Payment processors</h2>'
+    + '<p style="font-size:12px;color:var(--muted);margin-bottom:8px">Hold up to three processors side by side — <strong>Stripe direct</strong>, <strong>NMI</strong> and <strong>Electronic Payments (EPI)</strong> — and choose exactly one that checkout uses. Keys and companion secrets are encrypted at rest and only ever read back masked. <strong>Test connection</strong> proves a credential with a read or query call the provider documents; it never creates a charge.</p>'
+    + '<p style="font-size:12px;color:var(--muted);margin-bottom:12px">Active for checkout: ' + activeLine + '</p>'
+    + slots + '</div>';
+}
+
 async function renderProviderKeys() {
   let keys = [], payments = [], catalog = [];
   try { keys = await api('/provider-keys'); } catch(e) { keys = []; }
@@ -4422,6 +4521,9 @@ async function renderProviderKeys() {
   if (!Array.isArray(payments)) payments = payments.items || [];
   try { catalog = await api('/available-providers'); } catch(e) { catalog = []; }
   if (!Array.isArray(catalog)) catalog = [];
+  // Payment processor slots (kanban t_a1329c01): a failure here must not blank the rest of the
+  // screen, so the card simply does not render and the reason is reported by its own actions.
+  try { PROC_STATE.doc = await api('/payment-processors'); } catch(e) { PROC_STATE.doc = null; }
   // kanban t_c10c05b6 — the API serves OBJECTS ({key,name,coming_soon,credential_note,...}); the old
   // `typeof p === 'string'` filter always yielded [] and fell through to a hardcoded list of
   // providers this app does not even have (stripe, gemini, anthropic, twilio). Read the real key,
@@ -4485,6 +4587,7 @@ async function renderProviderKeys() {
         : ''}
     </div>
 
+    ${_processorCard()}
     <div class="card">
       <h2 style="font-size:16px;font-weight:600;margin-bottom:12px">Payment providers</h2>
       <p style="font-size:12px;color:var(--muted);margin-bottom:12px">The secret key and the webhook signing secret are never shown back in full, and the <strong>Encrypted</strong> column states whether the saved copy is encrypted at rest.</p>
