@@ -1,34 +1,28 @@
 {
   "app": "FunnelSwift Mobile",
   "platform": "android",
-  "version": "1.0.25",
-  "version_source": "versionName 1.0.25 / versionCode 5 (android/app/build.gradle + app.json)",
-  "size": 110970289,
-  "sha256": "1dbbd5938de60f1b86e0377079b6da13ac420b554ea75f7e1abf349b45b2af89",
-  "md5": "864b88a8c0f4a56b38fe4c2e3b6b2cc1",
+  "version": "1.0.31",
+  "version_source": "versionName 1.0.31 / versionCode 11 (android/app/build.gradle + app.json; aapt dump badging of the served APK reads versionCode='11' versionName='1.0.31')",
+  "size": 110974365,
+  "sha256": "c490ddbb05f947db1aa146b3b9756392b0a0fe548eacb48fdaf3d91acc9a04e8",
+  "md5": "0841b6b440c633d5fee0cb857e4ca1f4",
   "live_routes": [
-    "https://funnelswift.net/funnelswift-864b88a8.apk",
+    "https://funnelswift.net/funnelswift-0841b6b4.apk",
     "https://funnelswift.net/funnelswift.apk"
   ],
   "mirrors_byte_identical": true,
   "naming": "funnelswift-<md5[0:8]>.apk is the immutable versioned mirror; funnelswift.apk is the stable alias (same bytes)",
   "binary_in_git": false,
-  "binary_location": "/opt/swift/nginx/www/funnelswift/{funnelswift.apk,funnelswift-864b88a8.apk} (served by nginx)",
+  "binary_location": "/opt/swift/nginx/www/funnelswift/{funnelswift.apk,funnelswift-0841b6b4.apk} (served by nginx)",
   "guard_class": "ARTIFACT-MIRROR",
   "why_not_in_git": "110 MB served-only binary: guard class ARTIFACT-MIRROR. This record is the tracked provenance; the bytes stay out of both repos.",
-  "recorded_by": "cron default 2026-11-30",
+  "recorded_by": "cron default 2026-12-01",
   "history": [
     {
       "build": "4b36d55a",
       "version": "1.0.22",
       "published": "2026-10-28",
       "note": "first build carrying the name+email-only signup"
-    },
-    {
-      "build": "58d99851",
-      "version": "1.0.22",
-      "published": null,
-      "note": "built 2026-11-20 but never published"
     },
     {
       "build": "f54c5530",
@@ -40,13 +34,25 @@
       "build": "59fd4ed7",
       "version": "1.0.24",
       "published": "2026-11-25",
-      "note": "profile shows the server picture (upload/change/remove) and the workspace plan; version text comes from app.json instead of the stale v1.0.5 literal; versionCode 4"
+      "note": "profile shows the server picture and the workspace plan; versionCode 4"
     },
     {
       "build": "864b88a8",
       "version": "1.0.25",
       "published": "2026-11-30",
-      "note": "home screen Today/This Week read leads_today and leads_this_week (the fields the API sends); they read today_leads/week_leads, which never existed, so both tiles showed 0 on every device; versionCode 5"
+      "note": "home screen Today/This Week read leads_today and leads_this_week; versionCode 5"
+    },
+    {
+      "build": "654e0cb9",
+      "version": "1.0.30",
+      "published": "2026-12-01",
+      "note": "superseded by 1.0.31; this record was not updated for builds 1.0.26-1.0.30 while they shipped (corrected here)"
+    },
+    {
+      "build": "0841b6b4",
+      "version": "1.0.31",
+      "published": "2026-12-01",
+      "note": "capture no longer demands an email (the API stores email NULL and only requires a name - measured live); a scanned website rides in custom_fields; an offline capture is queued instead of dropped; versionCode 11"
     }
   ]
 }
