@@ -150,9 +150,19 @@ pub async fn resolve_cap(pool: &PgPool, affiliate_user_id: Uuid) -> AppResult<Op
     }))
 }
 
-/// Dollars from non-negative integer cents, always two decimal places.
+/// Dollars from non-negative integer cents, always two decimal places and thousands separators
+/// ("$2,000.00"), so the refusal sentence reads exactly like the spec's example.
 fn money(cents: i64) -> String {
-    format!("${}.{:02}", cents / 100, cents % 100)
+    let whole = (cents / 100).to_string();
+    let bytes = whole.as_bytes();
+    let mut grouped = String::new();
+    for (i, b) in bytes.iter().enumerate() {
+        if i > 0 && (bytes.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(*b as char);
+    }
+    format!("${}.{:02}", grouped, cents % 100)
 }
 
 /// The full-sentence refusal for a payout that would exceed the cap, built from the real numbers.

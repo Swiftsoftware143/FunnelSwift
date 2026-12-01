@@ -146,23 +146,22 @@ pub async fn create_payout(
         ));
     }
 
-    // The cap governs what can be PAID this month. It is checked before the row exists, so the
-    // refusal is a full sentence naming the real numbers — never a silent clamp. A payout created
-    // directly as `paid` is held to the same cap as one settled later.
-    let amount_cents = (amount * 100.0).round() as i64;
-    if let Some(cap) = resolve_cap(&state.pool, affiliate_user_id).await? {
-        if amount_cents > cap.remaining_cents {
-            return Err(AppError::UnprocessableEntity(refusal_sentence(
-                &cap,
-                amount_cents,
-            )));
-        }
-    }
-
-    // A payout created directly as `paid` must be dated the moment it is paid, or it would never
-    // count toward the month's cap (`paid_at IS NULL` skipped it). Pending rows stay undated until
-    // the settle door marks them paid.
+    // The cap governs what can be PAID this month. A payout created directly as `paid` pays NOW, so
+    // it is held to the cap at this door; a `pending` payout pays nothing yet, so it is recorded
+    // freely and checked when it is settled (`mark_payout_paid`). A pending payout does not consume
+    // the cap (only `status='paid'` with `paid_at` in the month does).
     let paid_at = if status == "paid" {
+        let amount_cents = (amount * 100.0).round() as i64;
+        if let Some(cap) = resolve_cap(&state.pool, affiliate_user_id).await? {
+            if amount_cents > cap.remaining_cents {
+                return Err(AppError::UnprocessableEntity(refusal_sentence(
+                    &cap,
+                    amount_cents,
+                )));
+            }
+        }
+        // A payout created directly as `paid` must be dated the moment it is paid, or it would
+        // never count toward the month's cap (`paid_at IS NULL` skipped it).
         Some(Utc::now())
     } else {
         None
