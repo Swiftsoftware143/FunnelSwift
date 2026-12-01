@@ -669,17 +669,19 @@ async fn enqueue_push(
     body: &Value,
     error: &str,
     delay_secs: i64,
+    kind: &str,
 ) {
     let reason: String = error.chars().take(500).collect();
     let inserted = sqlx::query(
-        "INSERT INTO coreswift_push_queue (tenant_id, payload, last_error, next_retry_at, lead_id) \
-         VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5)",
+        "INSERT INTO coreswift_push_queue (tenant_id, payload, last_error, next_retry_at, lead_id, kind) \
+         VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5, $6)",
     )
     .bind(tenant_id)
     .bind(body)
     .bind(&reason)
     .bind(delay_secs as f64)
     .bind(lead_id)
+    .bind(kind)
     .execute(db)
     .await;
     match inserted {
@@ -769,6 +771,7 @@ pub fn spawn_lead_push(db: PgPool, tenant_id: Uuid, lead_id: Option<Uuid>, lead:
                     &body,
                     &reason,
                     push_delay_secs(1, &reason),
+                    "lead",
                 )
                 .await;
                 record_sync(&db, lead_id, "failed", Some(&reason)).await;
@@ -814,6 +817,7 @@ pub fn spawn_leads_push(db: PgPool, tenant_id: Uuid, leads: Vec<(Uuid, LeadPaylo
                     &body,
                     "hub treated as down during an import; queued for retry",
                     PUSH_BACKOFF_BASE_SECS,
+                    "lead",
                 )
                 .await;
                 record_sync(
@@ -849,6 +853,7 @@ pub fn spawn_leads_push(db: PgPool, tenant_id: Uuid, leads: Vec<(Uuid, LeadPaylo
                         &body,
                         &reason,
                         push_delay_secs(1, &reason),
+                        "lead",
                     )
                     .await;
                     record_sync(&db, Some(lead_id), "failed", Some(&reason)).await;
@@ -861,14 +866,14 @@ pub fn spawn_leads_push(db: PgPool, tenant_id: Uuid, leads: Vec<(Uuid, LeadPaylo
 
 /// Boot-time worker: retries queued pushes. Started from `main` next to the other background
 /// tasks; a failure inside one sweep is logged and the loop continues.
-pub fn spawn_push_retry_worker(pool: PgPool) {
+pub fn spawn_push_retry_worker(pool: PgPool, coreswift_url: String, internal_sync_key: String) {
     tokio::spawn(async move {
         let mut ticker =
             tokio::time::interval(std::time::Duration::from_secs(PUSH_SWEEP_INTERVAL_SECS));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            match sweep_pushes_once(&pool).await {
+            match sweep_pushes_once(&pool, &coreswift_url, &internal_sync_key).await {
                 Ok(0) => {}
                 Ok(n) => tracing::info!(retried = n, "coreswift push sweep"),
                 Err(e) => tracing::warn!(error = %e, "coreswift push sweep failed"),
@@ -880,19 +885,24 @@ pub fn spawn_push_retry_worker(pool: PgPool) {
 /// Claims and re-sends at most `PUSH_SWEEP_BATCH` due rows. The claim is a `FOR UPDATE SKIP
 /// LOCKED` select plus a conditional status update, so two workers (or two app instances) never
 /// take the same row.
-async fn sweep_pushes_once(pool: &PgPool) -> Result<usize, sqlx::Error> {
+async fn sweep_pushes_once(
+    pool: &PgPool,
+    coreswift_url: &str,
+    internal_sync_key: &str,
+) -> Result<usize, sqlx::Error> {
     let mut handled = 0usize;
     while handled < PUSH_SWEEP_BATCH {
         let mut tx = pool.begin().await?;
-        let claimed: Option<(Uuid, Uuid, Value, i32, i32, Option<Uuid>)> = sqlx::query_as(
-            "SELECT id, tenant_id, payload, attempt, max_attempts, lead_id FROM coreswift_push_queue \
-             WHERE status = 'pending' AND attempt < max_attempts \
-               AND (next_retry_at IS NULL OR next_retry_at <= now()) \
-             ORDER BY created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED",
+        let claimed: Option<(Uuid, Uuid, Value, i32, i32, Option<Uuid>, String)> = sqlx::query_as(
+            "SELECT id, tenant_id, payload, attempt, max_attempts, lead_id, kind \
+                   FROM coreswift_push_queue \
+                  WHERE status = 'pending' AND attempt < max_attempts \
+                    AND (next_retry_at IS NULL OR next_retry_at <= now()) \
+                  ORDER BY created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED",
         )
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((id, tenant_id, payload, attempt, max_attempts, lead_id)) = claimed else {
+        let Some((id, tenant_id, payload, attempt, max_attempts, lead_id, kind)) = claimed else {
             tx.commit().await?;
             break;
         };
@@ -938,11 +948,64 @@ async fn sweep_pushes_once(pool: &PgPool) -> Result<usize, sqlx::Error> {
             continue;
         }
 
-        let reason: Option<String> = match push_body_to_coreswift(pool, tenant_id, &payload).await {
-            Ok(true) => None,
-            Ok(false) => Some("CoreSwift is not connected for this tenant".to_string()),
-            Err(e) => Some(push_reason(&e)),
+        // TWO KINDS, ONE SWEEP. A queued LEAD is re-posted to the hub's contact door with the
+        // workspace's own key (the existing path). A queued PURCHASE stores the INTENT — purchase
+        // id and plan, no pre-computed body — so the retry re-resolves the hub workspace by slug and
+        // re-reads the buyer. A hub that was merely restarting is therefore honoured, and a hub that
+        // really has no such workspace is retired ONCE below instead of burning the retry ladder.
+        let mut terminal_reason: Option<String> = None;
+        let reason: Option<String> = if kind == "purchase" {
+            match notice_from_payload(&payload) {
+                None => Some("the queued purchase carries no readable notice".to_string()),
+                Some(notice) => {
+                    match deliver_purchase(
+                        pool,
+                        tenant_id,
+                        coreswift_url,
+                        internal_sync_key,
+                        &notice,
+                    )
+                    .await
+                    {
+                        Ok(PurchaseOutcome::Sent) => None,
+                        Ok(PurchaseOutcome::NoHubWorkspace(slug)) => {
+                            terminal_reason = Some(format!(
+                                "CoreSwift has no workspace with slug '{slug}', so there is no CRM card to tag"
+                            ));
+                            None
+                        }
+                        Ok(PurchaseOutcome::NoTenant) => {
+                            terminal_reason = Some("the workspace no longer exists".to_string());
+                            None
+                        }
+                        Err(e) => Some(e),
+                    }
+                }
+            }
+        } else {
+            match push_body_to_coreswift(pool, tenant_id, &payload).await {
+                Ok(true) => None,
+                Ok(false) => Some("CoreSwift is not connected for this tenant".to_string()),
+                Err(e) => Some(push_reason(&e)),
+            }
         };
+        if let Some(why) = terminal_reason {
+            sqlx::query(
+                "UPDATE coreswift_push_queue SET status = 'cancelled', last_error = $2 \
+                 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(why.chars().take(500).collect::<String>())
+            .execute(pool)
+            .await?;
+            tracing::info!(
+                %tenant_id,
+                queue_row = %id,
+                "coreswift purchase push cancelled: {why}"
+            );
+            handled += 1;
+            continue;
+        }
         // A rejected credential is not an attempt against the hub's health: it must keep retrying
         // (hourly) after the customer reconnects, however long that takes. Resetting the counter is
         // what stops a revoked key from exhausting max_attempts and parking live contacts for good.
@@ -998,6 +1061,310 @@ async fn sweep_pushes_once(pool: &PgPool) -> Result<usize, sqlx::Error> {
         handled += 1;
     }
     Ok(handled)
+}
+
+// ───────────────── purchase -> CRM (kanban t_8f9e1bba) ─────────────────
+//
+// When a FunnelSwift plan payment is verified, the buyer's card in the workspace's CoreSwift CRM
+// carries the tag "FunnelSwift Customer" — the same contract every selling app uses (CoreSwift
+// `POST /api/v1/webhooks/purchase`, shared INTERNAL_SYNC_KEY, `x-internal-key`).
+//
+// Two facts decide this caller's shape, both measured on 2026-11-30:
+//
+//   * A FunnelSwift tenant id is NOT a CoreSwift tenant id. The same uuid names Xride Drivers in
+//     this app and SwiftSoftware in the hub (and ZaarHub, SwiftImpact and Giraudy all differ too),
+//     so sending this app's tenant id would tag the WRONG company's CRM. The hub workspace is
+//     resolved by SLUG through CoreSwift's own internal lookup, never guessed and never cached
+//     against a uuid that can mean two companies.
+//   * A workspace with no CoreSwift account (the ordinary self-serve buyer) has nowhere to put the
+//     card. That is not an error to retry: the hub answers 404 and the caller records it once.
+//
+// The push is fire-and-forget AFTER the plan has committed: a CRM card must never fail, delay or
+// unseat a purchase the customer paid for. A retryable failure (hub down, 5xx, timeout) is queued
+// in `coreswift_push_queue` with kind = 'purchase' and re-posted by the existing sweep.
+
+/// The product as the customer sees it. The hub names the tag `format!("{product} Customer")`.
+pub const PURCHASE_PRODUCT: &str = "FunnelSwift";
+
+/// CoreSwift's internal tenant lookup, and the purchase door it feeds. Both are `INTERNAL_ROUTES`
+/// on the hub, reached with the shared key.
+const TENANT_LOOKUP_PATH: &str = "/api/internal/tenants/lookup";
+const PURCHASE_PATH: &str = "/api/v1/webhooks/purchase";
+
+/// One verified plan payment, as this app's own rows describe it.
+#[derive(Clone, Debug)]
+pub struct PurchaseNotice {
+    /// The processor's own id for the payment (Stripe's checkout session id). This is the hub's
+    /// idempotency key: a retry of the same purchase writes no second contact, tag or audit line.
+    pub purchase_id: String,
+    pub plan_slug: String,
+    pub plan_name: String,
+    pub billing_cycle: Option<String>,
+    /// The amount charged, as text, exactly as `checkout_sessions.amount` holds it.
+    pub amount: Option<String>,
+    pub stripe_event_id: Option<String>,
+    pub checkout_session_id: Option<String>,
+}
+
+/// What one attempt did. `NoHubWorkspace` is a terminal, honest outcome — retrying cannot create a
+/// CoreSwift account for a customer who has none.
+enum PurchaseOutcome {
+    Sent,
+    NoHubWorkspace(String),
+    NoTenant,
+}
+
+/// Resolve the CORE SWIFT workspace that corresponds to this app's `slug`.
+///
+/// `Ok(None)` = the hub answered "no workspace with that slug" (404): a real, terminal answer.
+/// `Err(..)` = the hub could not answer at all, which is worth retrying.
+async fn resolve_hub_tenant(
+    base: &str,
+    internal_key: &str,
+    slug: &str,
+) -> Result<Option<Uuid>, String> {
+    if slug.trim().is_empty() {
+        return Ok(None);
+    }
+    let resp = reqwest::Client::new()
+        .post(format!("{base}{TENANT_LOOKUP_PATH}"))
+        .header("x-internal-key", internal_key)
+        .json(&json!({ "slug": slug.trim() }))
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| format!("CoreSwift tenant lookup failed: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !status.is_success() {
+        return Err(format!("CoreSwift tenant lookup returned {status}: {text}"));
+    }
+    let id = serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| v.get("id").and_then(|x| x.as_str()).map(str::to_string))
+        .and_then(|s| Uuid::parse_str(s.trim()).ok());
+    Ok(id)
+}
+
+/// POST an already-built purchase body to the hub's purchase door.
+async fn post_purchase(base: &str, internal_key: &str, body: &Value) -> Result<(), String> {
+    let resp = reqwest::Client::new()
+        .post(format!("{base}{PURCHASE_PATH}"))
+        .header("x-internal-key", internal_key)
+        .json(body)
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| format!("CoreSwift purchase push failed: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        return Err(format!("CoreSwift purchase push returned {status}: {text}"));
+    }
+    Ok(())
+}
+
+/// True when a failed attempt is worth retrying: the hub was unreachable / unhealthy, or it asked
+/// us to slow down. A 4xx is the hub refusing THESE bytes (bad body, wrong buyer, workspace gone)
+/// and the same bytes will be refused again.
+fn purchase_retryable(err: &str) -> bool {
+    if err.contains("failed:") {
+        // Network/timeout from reqwest — the hub may simply be restarting.
+        return true;
+    }
+    match err.split("returned ").nth(1).and_then(|s| s.get(..3)) {
+        Some(code) => code.starts_with('5') || code == "429",
+        None => true,
+    }
+}
+
+/// Build the hub body. The buyer is the workspace OWNER, read from this app's own row at send
+/// time — the same rule CoreSwift's own plan purchase uses for its buyer.
+async fn purchase_body(
+    db: &PgPool,
+    tenant_id: Uuid,
+    hub_tenant: Uuid,
+    notice: &PurchaseNotice,
+) -> Result<Value, String> {
+    let owner: Option<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT email, COALESCE(NULLIF(first_name, ''), name), COALESCE(last_name, ''), company \
+           FROM users \
+          WHERE tenant_id = $1 AND is_active = true AND closed_at IS NULL \
+          ORDER BY (role IN ('owner','account_owner','company_admin','admin')) DESC, created_at ASC \
+          LIMIT 1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(db)
+    .await
+    .map_err(|e| format!("reading the workspace owner failed: {e}"))?;
+    let Some((email, first_name, last_name, company)) = owner else {
+        return Err("the workspace has no active user to name as the buyer".into());
+    };
+    let workspace: Option<String> = sqlx::query_scalar("SELECT name FROM tenants WHERE id = $1")
+        .bind(tenant_id)
+        .fetch_optional(db)
+        .await
+        .map_err(|e| format!("reading the workspace failed: {e}"))?;
+
+    Ok(json!({
+        "source_app": "funnelswift",
+        "tenant_id": hub_tenant.to_string(),
+        "product": PURCHASE_PRODUCT,
+        "event": "purchase.completed",
+        "purchase_id": notice.purchase_id,
+        "buyer": {
+            "email": email,
+            "first_name": first_name,
+            "last_name": last_name,
+            "company": company.unwrap_or_else(|| workspace.unwrap_or_default()),
+        },
+        "metadata": {
+            "plan": notice.plan_name,
+            "plan_slug": notice.plan_slug,
+            "billing_cycle": notice.billing_cycle,
+            "amount": notice.amount,
+            "stripe_event_id": notice.stripe_event_id,
+            "checkout_session_id": notice.checkout_session_id,
+            // This app's own workspace id rides along for an operator tracing one purchase; it is
+            // never used by the hub to resolve the tenant.
+            "funnelswift_tenant_id": tenant_id.to_string(),
+        },
+        "occurred_at": chrono::Utc::now().to_rfc3339(),
+    }))
+}
+
+/// One full attempt: resolve the hub workspace, build the buyer, post. NO queueing here — the
+/// caller path queues the INTENT on a retryable failure, and the sweep re-runs this same function,
+/// so a hub that comes back is honoured with a fresh slug lookup and a fresh buyer read.
+async fn deliver_purchase(
+    db: &PgPool,
+    tenant_id: Uuid,
+    base: &str,
+    internal_key: &str,
+    notice: &PurchaseNotice,
+) -> Result<PurchaseOutcome, String> {
+    let slug: Option<String> = sqlx::query_scalar("SELECT slug FROM tenants WHERE id = $1")
+        .bind(tenant_id)
+        .fetch_optional(db)
+        .await
+        .map_err(|e| format!("reading the workspace slug failed: {e}"))?;
+    let Some(slug) = slug else {
+        return Ok(PurchaseOutcome::NoTenant);
+    };
+    let Some(hub_tenant) = resolve_hub_tenant(base, internal_key, &slug).await? else {
+        return Ok(PurchaseOutcome::NoHubWorkspace(slug));
+    };
+    let body = purchase_body(db, tenant_id, hub_tenant, notice).await?;
+    post_purchase(base, internal_key, &body).await?;
+    Ok(PurchaseOutcome::Sent)
+}
+
+/// The queued form of a purchase: the INTENT, not a body. A body computed now would freeze the hub
+/// workspace id and the buyer's details; re-running [`deliver_purchase`] on retry re-resolves both,
+/// which is the whole reason a retry exists.
+fn purchase_intent(notice: &PurchaseNotice) -> Value {
+    json!({
+        "notice": {
+            "purchase_id": notice.purchase_id,
+            "plan_slug": notice.plan_slug,
+            "plan_name": notice.plan_name,
+            "billing_cycle": notice.billing_cycle,
+            "amount": notice.amount,
+            "stripe_event_id": notice.stripe_event_id,
+            "checkout_session_id": notice.checkout_session_id,
+        }
+    })
+}
+
+/// Rebuild a [`PurchaseNotice`] from a queued row's payload.
+fn notice_from_payload(payload: &Value) -> Option<PurchaseNotice> {
+    let n = payload.get("notice")?;
+    let text = |k: &str| n.get(k).and_then(Value::as_str).map(str::to_string);
+    Some(PurchaseNotice {
+        purchase_id: text("purchase_id")?,
+        plan_slug: text("plan_slug").unwrap_or_default(),
+        plan_name: text("plan_name").unwrap_or_default(),
+        billing_cycle: text("billing_cycle"),
+        amount: text("amount"),
+        stripe_event_id: text("stripe_event_id"),
+        checkout_session_id: text("checkout_session_id"),
+    })
+}
+
+async fn enqueue_purchase(
+    db: &PgPool,
+    tenant_id: Uuid,
+    notice: &PurchaseNotice,
+    error: &str,
+    delay_secs: i64,
+) {
+    enqueue_push(
+        db,
+        tenant_id,
+        None,
+        &purchase_intent(notice),
+        error,
+        delay_secs,
+        "purchase",
+    )
+    .await;
+}
+
+/// Fire-and-forget wrapper called by the Stripe success arm AFTER `set_active_plan` committed.
+///
+/// Nothing here can fail the webhook: a missing CRM workspace, an unreachable hub and a refused
+/// body are all logged with the purchase id, and a retryable one is queued. The customer already
+/// paid; the plan is what they bought, the CRM card is an extra.
+pub fn spawn_purchase_push(
+    db: PgPool,
+    tenant_id: Uuid,
+    coreswift_url: String,
+    internal_sync_key: String,
+    notice: PurchaseNotice,
+) {
+    tokio::spawn(async move {
+        let purchase_id = notice.purchase_id.clone();
+        match deliver_purchase(&db, tenant_id, &coreswift_url, &internal_sync_key, &notice).await {
+            Ok(PurchaseOutcome::Sent) => tracing::info!(
+                %tenant_id,
+                purchase = %purchase_id,
+                plan = %notice.plan_slug,
+                "purchase pushed to the CoreSwift CRM (buyer's card carries the product tag)"
+            ),
+            Ok(PurchaseOutcome::NoHubWorkspace(slug)) => tracing::warn!(
+                %tenant_id,
+                purchase = %purchase_id,
+                slug = %slug,
+                "purchase not pushed: CoreSwift has no workspace with this slug, so there is no CRM card to tag"
+            ),
+            Ok(PurchaseOutcome::NoTenant) => tracing::warn!(
+                %tenant_id,
+                purchase = %purchase_id,
+                "purchase not pushed: the workspace no longer exists"
+            ),
+            Err(e) => {
+                if purchase_retryable(&e) {
+                    // The INTENT is queued, not a body: the retry re-resolves the hub workspace
+                    // and re-reads the buyer, so a hub that was merely restarting is honoured.
+                    enqueue_purchase(&db, tenant_id, &notice, &e, push_delay_secs(1, &e)).await;
+                    tracing::warn!(
+                        %tenant_id,
+                        purchase = %purchase_id,
+                        "purchase push queued for retry after: {e}"
+                    );
+                } else {
+                    tracing::warn!(
+                        %tenant_id,
+                        purchase = %purchase_id,
+                        "purchase push refused (not retryable): {e}"
+                    );
+                }
+            }
+        }
+    });
 }
 
 // ───────────────── automatic connection provisioning (kanban t_b7ec3e0d) ─────────────────

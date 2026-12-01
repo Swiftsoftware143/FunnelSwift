@@ -604,6 +604,12 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
           <li><strong>Captures that did not reach CoreSwift:</strong> the count, and CoreSwift&rsquo;s own
             sentence about the newest refusal. Nothing is lost: the leads are saved here, and the
             dashboard card opens this screen.</li>
+          <li><strong>Purchases reach the CRM too:</strong> when a plan payment is confirmed, the
+            buyer&rsquo;s card in that company&rsquo;s CoreSwift workspace is created or updated and
+            carries the tag <strong>FunnelSwift Customer</strong>. The hub workspace is found by the
+            workspace&rsquo;s slug (this app&rsquo;s own workspace ids do not match the hub&rsquo;s), a
+            workspace with no CoreSwift account is not tagged, and a hub that cannot be reached is
+            retried in the background &mdash; the paid plan is never delayed by any of it.</li>
         </ul>
       </div>
 

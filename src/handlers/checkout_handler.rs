@@ -1916,6 +1916,52 @@ pub async fn stripe_webhook(
                     .bind(object.get("id").and_then(|v| v.as_str()).unwrap_or(""))
                     .execute(&state.pool)
                     .await;
+                    // A PURCHASE TELLS THE CRM (kanban t_8f9e1bba). The plan committed above, so
+                    // the buyer's card in the workspace's CoreSwift CRM now carries the tag
+                    // "FunnelSwift Customer". BEST EFFORT and fire-and-forget: a CRM card must never
+                    // fail, delay or unseat a plan that has already been paid for. The HUB workspace
+                    // is resolved by slug inside the caller — this app's tenant id names a DIFFERENT
+                    // company in the hub, so it can never be sent as the hub tenant.
+                    let plan_name: String =
+                        sqlx::query_scalar("SELECT name FROM plans WHERE id = $1")
+                            .bind(plan_id)
+                            .fetch_optional(&state.pool)
+                            .await
+                            .ok()
+                            .flatten()
+                            .unwrap_or_else(|| slug.clone());
+                    let charged: Option<String> = sqlx::query_scalar::<_, String>(
+                        "SELECT amount::text FROM checkout_sessions \
+                          WHERE provider_type = 'stripe' AND provider_session_id = $1",
+                    )
+                    .bind(stripe_session_id)
+                    .fetch_optional(&state.pool)
+                    .await
+                    .ok()
+                    .flatten();
+                    crate::coreswift::spawn_purchase_push(
+                        state.pool.clone(),
+                        meta_tenant,
+                        state.coreswift_url.clone(),
+                        state.internal_sync_key.clone(),
+                        crate::coreswift::PurchaseNotice {
+                            purchase_id: if stripe_session_id.is_empty() {
+                                event_id.clone()
+                            } else {
+                                stripe_session_id.to_string()
+                            },
+                            plan_slug: slug.clone(),
+                            plan_name,
+                            billing_cycle: paid_term.clone(),
+                            amount: charged,
+                            stripe_event_id: Some(event_id.clone()),
+                            checkout_session_id: if stripe_session_id.is_empty() {
+                                None
+                            } else {
+                                Some(stripe_session_id.to_string())
+                            },
+                        },
+                    );
                     tracing::info!(
                         event = %event_id, tenant = %meta_tenant, plan = %slug,
                         "STRIPE: payment completed — plan activated, movement dated, affiliate settled"

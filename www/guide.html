@@ -728,6 +728,14 @@ window.FunnelSwiftConfig = {
       <p>Pushing the same person twice never makes a second contact: CoreSwift matches on the email
       address, so the second push updates the first contact.</p>
 
+      <h3>When you buy a plan</h3>
+      <p>The moment a plan payment is confirmed, the buyer's card in CoreSwift CRM is created &mdash; or
+      updated if they were already there &mdash; and carries the tag <strong>FunnelSwift Customer</strong>.
+      A repeat payment never creates a duplicate card, and buying another SwiftSoftware product adds that
+      product's own tag beside this one instead of replacing it. This uses the same CoreSwift connection
+      described above: a workspace with no CoreSwift account is simply not tagged, and the plan itself is
+      never affected.</p>
+
       <h2 id="webhooks">🔗 Webhooks</h2>
       <p>Webhooks let your own software hear from FunnelSwift. Each webhook is a named endpoint you
       register for a list of events &mdash; for example <code>lead.created</code> &mdash; and the
