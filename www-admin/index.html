@@ -3428,7 +3428,7 @@ window._openPayoutModal = function() {
         if (c && c.in_band === false) {
           capLine.textContent = 'This affiliate has no band yet, so no cap is in force. Bands apply on the daily recompute.';
         } else if (c && c.cap != null) {
-          const m = new Date(asUtc(c.period_start)).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+          const m = new Date(asUtc(c.period_start)).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
           capLine.textContent = 'Monthly cap ' + formatCurrency(c.cap) + ' · paid in ' + m + ': ' + formatCurrency(c.paid_this_month) + ' · remaining ' + formatCurrency(c.remaining);
         } else {
           capLine.textContent = "No monthly cap on this affiliate's band.";
