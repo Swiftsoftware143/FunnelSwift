@@ -134,6 +134,21 @@ pub async fn affiliate_portal_dashboard(
         .await?
         .flatten();
 
+    // The monthly cap governs what this affiliate can be PAID, in the words the portal shows. The
+    // same numbers back the admin's payout form (`resolve_cap` / `cap_info`), so the affiliate and
+    // the operator read ONE rule. No linked user -> no band -> no cap.
+    let (monthly_cap, paid_this_month, remaining_cap, cap_period) = if let Some(uid) = user_id {
+        let info = crate::commission_cap::cap_info(&state.pool, uid).await?;
+        (
+            info.cap,
+            Some((info.paid_cents as f64) / 100.0),
+            info.remaining_cents.map(|c| (c as f64) / 100.0),
+            info.cap.map(|_| info.period_start),
+        )
+    } else {
+        (None, None, None, None)
+    };
+
     let mut referrals: Vec<Value> = Vec::new();
     if let Some(uid) = user_id {
         let rows = sqlx::query(
@@ -206,6 +221,10 @@ pub async fn affiliate_portal_dashboard(
         "pending": format!("{:.2}", money.1),
         "reversed": format!("{:.2}", money.2),
         "commission_rows": row.0,
+        "monthly_cap": monthly_cap,
+        "paid_this_month": paid_this_month,
+        "remaining_cap": remaining_cap,
+        "cap_period": cap_period,
         "referrals": referrals,
         "movements": timeline,
     })))

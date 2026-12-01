@@ -3407,12 +3407,36 @@ window._openPayoutModal = function() {
             <option value="other">Other</option>
           </select></div>
       </div>
+      <p id="payout-cap-line" style="font-size:12px;color:var(--muted);margin:6px 0 0"></p>
       <p style="color:var(--muted);font-size:12px;margin:0 0 6px">A recorded payout starts as <strong>pending</strong>. Use “Mark paid” on its row once the money has actually gone out — that is what dates it in the affiliate's history.</p>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
         <button type="button" class="btn btn-secondary" onclick="window._closeModal()">Cancel</button>
         <button type="submit" class="btn btn-primary">Record Payout</button>
       </div>
     </form>`;
+    // The cap line paints under the amount input the moment an affiliate is chosen, so an operator
+    // sees the cap (or its absence) BEFORE recording a payout — never after a refusal.
+    const capSel = document.querySelector('#payout-form select[name="affiliate_user_id"]');
+    const capLine = document.getElementById('payout-cap-line');
+    const paintCap = async () => {
+      if (!capLine) return;
+      const uid = capSel && capSel.value;
+      if (!uid) { capLine.textContent = ''; return; }
+      capLine.textContent = 'Checking monthly cap…';
+      try {
+        const c = await api('/affiliate-payouts/cap/' + encodeURIComponent(uid));
+        if (c && c.in_band === false) {
+          capLine.textContent = 'This affiliate has no band yet, so no cap is in force. Bands apply on the daily recompute.';
+        } else if (c && c.cap != null) {
+          const m = new Date(asUtc(c.period_start)).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+          capLine.textContent = 'Monthly cap ' + formatCurrency(c.cap) + ' · paid in ' + m + ': ' + formatCurrency(c.paid_this_month) + ' · remaining ' + formatCurrency(c.remaining);
+        } else {
+          capLine.textContent = "No monthly cap on this affiliate's band.";
+        }
+      } catch(e) { capLine.textContent = ''; }
+    };
+    capSel?.addEventListener('change', paintCap);
+    paintCap();
     document.getElementById('payout-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const d = Object.fromEntries(new FormData(e.target));
@@ -3449,10 +3473,13 @@ async function renderRateBands() {
     automatically to the <strong>best band they qualify for</strong> &mdash; a minimum number of paying
     customers and a minimum number of apps per customer, with the rate to pay while it applies. These are
     your rows: edit the thresholds or percentages here (no code change), and the next scheduled recompute
-    picks them up. An affiliate below every band keeps their existing rate.</p>
+    picks them up. An affiliate below every band keeps their existing rate. A band can also carry a
+    <strong>monthly cap</strong> &mdash; the most its affiliates can be paid in one calendar month
+    (UTC). A cap never forfeits commission: anything above it stays owed and is paid from the 1st of
+    the next month. Leave it blank for no cap.</p>
     ${bands.length === 0 ? `<div class="empty"><div class="icon">📈</div><div class="title">No bands yet</div><div class="desc">Add one to start raising rates automatically.</div></div>` : `
     <div class="card"><div class="table-wrap"><table class="table">
-      <thead><tr><th>Band</th><th>Min paying customers</th><th>Min apps / customer</th><th>Rate</th><th>Order</th><th>Active</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Band</th><th>Min paying customers</th><th>Min apps / customer</th><th>Rate</th><th>Order</th><th>Active</th><th>Monthly cap</th><th>Actions</th></tr></thead>
       <tbody>${bands.map(b=>`<tr>
         <td><strong>${x(b.label)}</strong></td>
         <td>${b.min_paying_customers}</td>
@@ -3460,6 +3487,7 @@ async function renderRateBands() {
         <td><strong>${b.rate}%</strong></td>
         <td>${b.sort_order}</td>
         <td><span class="badge ${b.is_active?'badge-green':'badge-yellow'}">${b.is_active?'Active':'Off'}</span></td>
+        <td>${b.monthly_commission_cap!=null?formatCurrency(b.monthly_commission_cap)+' / month':'<span style="opacity:.6">No cap</span>'}</td>
         <td>
           <button class="btn btn-secondary btn-xs" onclick="window._editBand('${b.id}')">Edit</button>
           <button class="btn btn-secondary btn-xs" onclick="window._deleteBand('${b.id}')">Delete</button>
@@ -3474,7 +3502,7 @@ function bindRateBands() {
 window._editBand = function(id) { openBandModal(id); };
 window._deleteBand = async function(id) {
   const b = BAND_ROWS[String(id)] || {};
-  if (!confirm('Delete the band "' + (b.label || '') + '"? Affiliates whose rate it set keep their current rate.')) return;
+  if (!confirm('Delete the band "' + (b.label || '') + '"? Affiliates whose rate it set keep their current rate. The band\'s monthly cap is removed with it, so its affiliates become uncapped.')) return;
   try { await api('/affiliate-rate-bands/' + id, { method: 'DELETE' }); showToast('Band deleted', 'success'); renderApp(); }
   catch(e) { showToast(e.message, 'error'); }
 };
@@ -3496,6 +3524,8 @@ function openBandModal(id) {
         <div class="form-group"><label class="form-label">Rate (%)</label><input aria-label="Rate (%)" class="input" name="rate" type="number" min="0" max="100" step="0.1" value="${b.rate!=null?b.rate:''}" required></div>
         <div class="form-group"><label class="form-label">Sort order</label><input aria-label="Sort order" class="input" name="sort_order" type="number" step="1" value="${b.sort_order!=null?b.sort_order:0}"></div>
       </div>
+      <div class="form-group"><label class="form-label">Monthly cap ($)</label><input aria-label="Monthly cap ($)" class="input" name="monthly_commission_cap" type="number" min="0" step="0.01" value="${b.monthly_commission_cap!=null?b.monthly_commission_cap:''}" placeholder="No cap"></div>
+      <p style="color:var(--muted);font-size:12px;margin:2px 0 8px">The most commission this band's affiliates can be <strong>paid</strong> in one calendar month (UTC). Leave blank for no cap. A cap never forfeits commission &mdash; anything above it stays owed and can be paid from the 1st of the next month.</p>
       <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:8px 0 0"><span class="toggle ${b.is_active!==false?'on':''}" id="band-active-toggle"></span> Active</label>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
         <button type="button" class="btn btn-secondary" onclick="window._closeModal()">Cancel</button>
@@ -3510,6 +3540,8 @@ function openBandModal(id) {
       data.min_apps_per_customer = parseInt(data.min_apps_per_customer || '1', 10);
       data.sort_order = parseInt(data.sort_order || '0', 10);
       data.rate = parseFloat(data.rate);
+      const rawCap = data.monthly_commission_cap;
+      data.monthly_commission_cap = (rawCap === '' || rawCap == null) ? null : parseFloat(rawCap);
       data.is_active = document.getElementById('band-active-toggle').classList.contains('on');
       try {
         if (id) await api('/affiliate-rate-bands/' + id, { method: 'PUT', body: JSON.stringify(data) });

@@ -199,6 +199,22 @@ pub struct BandInput {
     pub rate: Option<f64>,
     pub sort_order: Option<i32>,
     pub is_active: Option<bool>,
+    /// The most this band's affiliates can be PAID in one calendar month (UTC), in dollars.
+    /// Three states, because a cap must be REMOVABLE from the panel, not only settable: an absent
+    /// field keeps the stored value on update (no cap on create); an explicit JSON null CLEARS the
+    /// cap; a number sets it. Plain serde folds "absent" and "null" into the same `None`, so
+    /// `Option<f64>` + COALESCE is NOT acceptable here — see `deserialize_some`.
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub monthly_commission_cap: Option<Option<f64>>,
+}
+
+/// Distinguish "the field is absent" (`None`) from "the field is explicit JSON null" (`Some(None)`)
+/// on the nullable cap field. Absent keeps the stored cap; null clears it.
+fn deserialize_some<'de, D>(de: D) -> Result<Option<Option<f64>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <Option<f64> as serde::Deserialize>::deserialize(de).map(Some)
 }
 
 fn require_admin(auth: &AuthUser) -> AppResult<()> {
@@ -216,6 +232,16 @@ fn validate_rate(rate: f64) -> AppResult<()> {
         ));
     }
     Ok(())
+}
+
+/// Validate a cap and round it to two decimal places (the column is `numeric(12,2)`).
+fn validate_cap(cap: f64) -> AppResult<f64> {
+    if !cap.is_finite() || !(0.0..=1e10).contains(&cap) {
+        return Err(AppError::Validation(
+            "monthly cap must be zero or more (leave it blank for no cap)".into(),
+        ));
+    }
+    Ok((cap * 100.0).round() / 100.0)
 }
 
 fn clean_label(input: &Option<String>) -> Option<String> {
@@ -239,9 +265,10 @@ pub async fn list_bands(auth: AuthUser, State(state): State<AppState>) -> AppRes
         bool,
         chrono::DateTime<chrono::Utc>,
         chrono::DateTime<chrono::Utc>,
+        Option<f64>,
     )> = sqlx::query_as(
         "SELECT id, label, min_paying_customers, min_apps_per_customer, rate::float8,
-                sort_order, is_active, created_at, updated_at
+                sort_order, is_active, created_at, updated_at, monthly_commission_cap::float8
            FROM affiliate_rate_bands
           ORDER BY sort_order, rate",
     )
@@ -262,6 +289,7 @@ pub async fn list_bands(auth: AuthUser, State(state): State<AppState>) -> AppRes
                 is_active,
                 created_at,
                 updated_at,
+                monthly_commission_cap,
             )| {
                 json!({
                     "id": id,
@@ -271,6 +299,7 @@ pub async fn list_bands(auth: AuthUser, State(state): State<AppState>) -> AppRes
                     "rate": rate,
                     "sort_order": sort_order,
                     "is_active": is_active,
+                    "monthly_commission_cap": monthly_commission_cap,
                     "created_at": created_at,
                     "updated_at": updated_at,
                 })
@@ -298,11 +327,16 @@ pub async fn create_band(
     let min_apps = input.min_apps_per_customer.unwrap_or(1).max(1);
     let sort_order = input.sort_order.unwrap_or(0);
     let is_active = input.is_active.unwrap_or(true);
+    // A create has nothing to keep: absent and explicit-null both mean "no cap".
+    let monthly_cap = match input.monthly_commission_cap.flatten() {
+        Some(v) => Some(validate_cap(v)?),
+        None => None,
+    };
 
     let id: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO affiliate_rate_bands
-             (label, min_paying_customers, min_apps_per_customer, rate, sort_order, is_active)
-         VALUES ($1, $2, $3, $4::numeric, $5, $6)
+             (label, min_paying_customers, min_apps_per_customer, rate, sort_order, is_active, monthly_commission_cap)
+         VALUES ($1, $2, $3, $4::numeric, $5, $6, $7::numeric)
          RETURNING id",
     )
     .bind(&label)
@@ -311,6 +345,7 @@ pub async fn create_band(
     .bind(rate)
     .bind(sort_order)
     .bind(is_active)
+    .bind(monthly_cap)
     .fetch_one(&state.pool)
     .await
     .map_err(|e| AppError::Internal(format!("create band: {e}")))?;
@@ -336,6 +371,13 @@ pub async fn update_band(
     let label = clean_label(&input.label);
     let min_cust = input.min_paying_customers.map(|v| v.max(0));
     let min_apps = input.min_apps_per_customer.map(|v| v.max(1));
+    // The cap is the one field a partial edit can CLEAR, so it is driven by presence, not value:
+    // `$8` (provided) gates the CASE, `$9` (value) is the new cap — NULL clears it, absent keeps it.
+    let monthly_provided = input.monthly_commission_cap.is_some();
+    let monthly_cap = match input.monthly_commission_cap {
+        Some(Some(v)) => Some(validate_cap(v)?),
+        _ => None,
+    };
 
     let res = sqlx::query(
         "UPDATE affiliate_rate_bands
@@ -345,6 +387,7 @@ pub async fn update_band(
                 rate = COALESCE($5::numeric, rate),
                 sort_order = COALESCE($6::int, sort_order),
                 is_active = COALESCE($7::bool, is_active),
+                monthly_commission_cap = CASE WHEN $8 THEN $9::numeric ELSE monthly_commission_cap END,
                 updated_at = now()
           WHERE id = $1",
     )
@@ -355,6 +398,8 @@ pub async fn update_band(
     .bind(input.rate)
     .bind(input.sort_order)
     .bind(input.is_active)
+    .bind(monthly_provided)
+    .bind(monthly_cap)
     .execute(&state.pool)
     .await
     .map_err(|e| AppError::Internal(format!("update band: {e}")))?;

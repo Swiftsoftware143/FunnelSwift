@@ -1250,6 +1250,12 @@ function affEarn(){
       +'<div style="flex:1;min-width:110px"><div style="font-size:12px;opacity:.7">Referred leads</div><div style="font-size:20px;font-weight:700">'+X(String(d.total_leads||0))+'</div></div>'
       +'</div>'
       +'<p style="font-size:12px;opacity:.7;margin-bottom:8px">Earned = customers paying now. Pending = referred, still on a free plan. Reversed = left a paying plan.</p>';
+    // A monthly cap on the affiliate's band governs how much can be PAID each calendar month. The
+    // numbers are the same ones the operator's payout form shows, so the affiliate reads one rule.
+    if(d.monthly_cap!=null){
+      var capFmt=function(n){return '$'+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});};
+      h+='<p style="font-size:12px;margin-bottom:8px;opacity:.85">Monthly cap: '+X(capFmt(d.monthly_cap))+' &middot; paid this month: '+X(capFmt(d.paid_this_month))+' &middot; remaining: '+X(capFmt(d.remaining_cap))+'. The cap resets on the 1st; nothing above it is lost &mdash; it stays owed and is paid from next month.</p>';
+    }
     var refs=(d.referrals)||[];
     if(!refs.length){
       h+='<p id="aff-earn-empty" style="opacity:.75">No referred leads yet. Every lead that comes through your account appears here, with the plan they are on and what they have earned you.</p>';

@@ -652,7 +652,12 @@ mod tests {
             // workspaces/private-inbox routers — this count reads `api_router.rs`'s own `.route(..)`
             // literals only. Every one of the six is under `/api/`, so all six are PRIVATE by default
             // (`require_auth`), and the receivers are the only ones named in PUBLIC_ROUTES above.
-            (262, 262, 230, 26, 3, 201, 32),
+            // 2026-12-01 (kanban t_4a350c4d, monthly commission cap): +1 mounted API route, PRIVATE —
+            // `GET /api/v1/affiliate-payouts/cap/:affiliate_user_id` (the payout form reads the
+            // affiliate's current-month cap before recording a payout). It is admin-gated in the
+            // handler and sits under `/api/` on no allowlist, so it belongs in `private`: 263 mounts,
+            // 263 unique, 231 on the API surface, 26 public, 3 internal, 202 private, 32 served.
+            (263, 263, 231, 26, 3, 202, 32),
             "the census in the module docs no longer matches the router"
         );
     }

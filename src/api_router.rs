@@ -663,6 +663,13 @@ pub fn create_router(
             "/api/v1/affiliate-payouts/:id/pay",
             post(affiliate_payout_handler::mark_payout_paid),
         )
+        // The payout form reads this BEFORE recording, so an operator sees the cap (or its absence)
+        // against the real month's paid total rather than guessing. It is a child of the payouts
+        // surface, and must stay admin-gated like the write verbs above.
+        .route(
+            "/api/v1/affiliate-payouts/cap/:affiliate_user_id",
+            get(affiliate_payout_handler::get_cap),
+        )
         // ── David's commission model (2026-09-29, kanban FS-7) ──────────────────────────────
         // A group gives several products ONE rate ("select which products are the same"); the bulk
         // route sets one rate across products without naming a group; the resolver says which rule

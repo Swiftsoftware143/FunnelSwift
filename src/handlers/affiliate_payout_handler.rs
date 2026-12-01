@@ -1,4 +1,5 @@
 use crate::auth::middleware::AuthUser;
+use crate::commission_cap::{cap_info, refusal_sentence, resolve_cap};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use axum::{
@@ -6,6 +7,7 @@ use axum::{
     http::StatusCode,
     Json,
 };
+use chrono::Utc;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -144,14 +146,37 @@ pub async fn create_payout(
         ));
     }
 
+    // The cap governs what can be PAID this month. It is checked before the row exists, so the
+    // refusal is a full sentence naming the real numbers — never a silent clamp. A payout created
+    // directly as `paid` is held to the same cap as one settled later.
+    let amount_cents = (amount * 100.0).round() as i64;
+    if let Some(cap) = resolve_cap(&state.pool, affiliate_user_id).await? {
+        if amount_cents > cap.remaining_cents {
+            return Err(AppError::UnprocessableEntity(refusal_sentence(
+                &cap,
+                amount_cents,
+            )));
+        }
+    }
+
+    // A payout created directly as `paid` must be dated the moment it is paid, or it would never
+    // count toward the month's cap (`paid_at IS NULL` skipped it). Pending rows stay undated until
+    // the settle door marks them paid.
+    let paid_at = if status == "paid" {
+        Some(Utc::now())
+    } else {
+        None
+    };
+
     sqlx::query(
-        "INSERT INTO affiliate_payouts (id, affiliate_user_id, amount, method, status) VALUES ($1, $2, $3, $4, $5)"
+        "INSERT INTO affiliate_payouts (id, affiliate_user_id, amount, method, status, paid_at) VALUES ($1, $2, $3, $4, $5, $6)"
     )
     .bind(id)
     .bind(affiliate_user_id)
     .bind(amount)
     .bind(method)
     .bind(status)
+    .bind(paid_at)
     .execute(&state.pool)
     .await?;
 
@@ -169,6 +194,34 @@ pub async fn mark_payout_paid(
     if !auth.is_admin {
         return Err(AppError::Forbidden("Admin access required".into()));
     }
+    // Read the row first so a double-press is idempotent (200, no re-count, no re-check) and so a
+    // refusal can name the right amount. amount is NUMERIC -> f64 via ::float8, like every other
+    // numeric read in this app.
+    let existing: Option<(Option<f64>, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT amount::float8, status, affiliate_user_id FROM affiliate_payouts WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((amount, status, affiliate_user_id)) = existing else {
+        return Err(AppError::NotFound("That payout does not exist.".into()));
+    };
+    if status == "paid" {
+        return Ok(Json(json!({ "already_paid": true })));
+    }
+    // Another payout may have been settled since this one was recorded, so the cap is re-checked
+    // NOW, against the month's actual paid total, not what it was when the row was created.
+    let amount_cents = (amount.unwrap_or(0.0) * 100.0).round() as i64;
+    if let Some(uid) = affiliate_user_id {
+        if let Some(cap) = resolve_cap(&state.pool, uid).await? {
+            if amount_cents > cap.remaining_cents {
+                return Err(AppError::UnprocessableEntity(refusal_sentence(
+                    &cap,
+                    amount_cents,
+                )));
+            }
+        }
+    }
     // A 200 here has to mean a row actually moved. This used to answer
     // {"message":"Payout marked as paid"} for ANY id, including one that does not exist (measured
     // 2026-10-31: 200 on a made-up uuid, 0 rows changed) — so the console could report a payout
@@ -182,4 +235,27 @@ pub async fn mark_payout_paid(
         return Err(AppError::NotFound("That payout does not exist.".into()));
     }
     Ok(Json(json!({"message": "Payout marked as paid"})))
+}
+
+/// GET /api/v1/affiliate-payouts/cap/:affiliate_user_id — the current-month cap picture for one
+/// affiliate, painted under the amount input on the payout form so an operator sees the cap (or its
+/// absence) BEFORE recording a payout. An uncapped payout is visible, never assumed.
+pub async fn get_cap(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(affiliate_user_id): Path<Uuid>,
+) -> AppResult<Json<serde_json::Value>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden("Admin access required".into()));
+    }
+    let info = cap_info(&state.pool, affiliate_user_id).await?;
+    Ok(Json(json!({
+        "cap": info.cap,
+        "paid_this_month": (info.paid_cents as f64) / 100.0,
+        "remaining": info.remaining_cents.map(|c| (c as f64) / 100.0),
+        "band_label": info.band_label,
+        "period_start": info.period_start,
+        "period_end": info.period_end,
+        "in_band": info.in_band,
+    })))
 }
