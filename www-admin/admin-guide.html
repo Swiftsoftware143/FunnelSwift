@@ -949,6 +949,13 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
         nothing the second time). If you edit a band, the next run picks it up. Edit them in the
         admin panel under <strong>Affiliate &rarr; Rate Bands</strong> &mdash; add a band, change its
         thresholds or its rate, switch it off, or delete it.</p>
+        <p>Each band can also carry a <strong>monthly commission cap</strong> &mdash; the most money its
+        affiliates can be <em>paid</em> in one calendar month (UTC). Leave it blank for no cap. A cap
+        never forfeits commission: anything above it stays owed on the affiliate's ledger and becomes
+        payable from the 1st of the next month, when the cap resets. The cap is enforced at the moment a
+        payout is recorded or marked paid; a payout that would exceed it is refused with the exact numbers
+        spelled out, so nothing is ever silently lost. The cap is not an override you set per affiliate
+        &mdash; it lives only on the band, which is the one place to look.</p>
         </div>
         <div class="card">
         <h3>What rate an affiliate is paid</h3>
