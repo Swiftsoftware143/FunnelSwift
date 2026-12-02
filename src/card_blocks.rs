@@ -215,17 +215,35 @@ fn field_name_attr(f: &Value) -> String {
 
 /// The configured `fields`, or the default pair the endpoint needs for identity when the block
 /// configures none (a form with zero inputs could only ever answer the handler's 400).
+///
+/// The catalogue spells fields as a bare list of names (`["name","email"]`); the editor and guide
+/// spell them as objects (`{"name":"email","type":"email"}`). Both are normalised to objects, and a
+/// bare name is given the `field_type` its name implies (`email` → email, `phone` → tel).
 fn lead_fields(block: &Value) -> Vec<Value> {
-    let configured: Vec<Value> = block
+    let raw: Vec<Value> = block
         .get("fields")
         .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter(|f| s(f, "name").is_some())
-                .cloned()
-                .collect::<Vec<Value>>()
-        })
+        .cloned()
         .unwrap_or_default();
+    let mut configured: Vec<Value> = Vec::new();
+    for f in raw {
+        if let Some(name) = f.as_str() {
+            let name = name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            let ft = if name.contains("email") {
+                "email"
+            } else if name.contains("phone") || name.contains("tel") {
+                "tel"
+            } else {
+                "text"
+            };
+            configured.push(serde_json::json!({"name": name, "field_type": ft}));
+        } else if s(&f, "name").is_some() {
+            configured.push(f);
+        }
+    }
     if configured.is_empty() {
         vec![
             serde_json::json!({"name":"name","label":"Name","field_type":"text"}),
@@ -238,7 +256,7 @@ fn lead_fields(block: &Value) -> Vec<Value> {
 
 fn lead_form_html(block: &Value, action: &str, index: usize) -> String {
     let title = esc(s(block, "form_title"));
-    let button = match s(block, "button_text") {
+    let button = match s(block, "button_text").or_else(|| s(block, "button")) {
         Some(b) => b.to_string(),
         None => "Send".to_string(),
     };
@@ -417,7 +435,11 @@ fn hero_html(block: &Value) -> String {
             }
         }
     }
-    if let Some(t) = s(block, "title") {
+    if let Some(b) = s(block, "badge") {
+        out.push_str(&format!("<span class=\"kbadge\">{}</span>", html_escape(b)));
+    }
+    // The catalogue spells the heading `headline`; the guide/live cards spell it `title`.
+    if let Some(t) = s(block, "title").or_else(|| s(block, "headline")) {
         out.push_str(&format!(
             "<h2 class=\"khero-title\">{}</h2>",
             html_escape(t)
@@ -430,6 +452,18 @@ fn hero_html(block: &Value) -> String {
         if let Some(a) = link_row(text, url, "hero") {
             out.push_str(&a);
         }
+    } else if let Some(p) = s(block, "cta_primary") {
+        // The catalogue carries a label but no target, so render a non-clickable primary CTA.
+        out.push_str(&format!(
+            "<button type=\"button\" class=\"kbtn kbtn-block\">{}</button>",
+            html_escape(p)
+        ));
+    }
+    if let Some(s2) = s(block, "cta_secondary") {
+        out.push_str(&format!(
+            "<button type=\"button\" class=\"kbtn kbtn-block kbtn-ghost\">{}</button>",
+            html_escape(s2)
+        ));
     }
     out.push_str("</section>");
     out
@@ -440,7 +474,9 @@ fn features_html(block: &Value) -> String {
     if let Some(arr) = block.get("items").and_then(|v| v.as_array()) {
         for it in arr {
             let title = esc(s(it, "title"));
-            let desc = esc(s(it, "description").or_else(|| s(it, "body")));
+            let desc = esc(s(it, "description")
+                .or_else(|| s(it, "body"))
+                .or_else(|| s(it, "desc")));
             if title.is_empty() && desc.is_empty() {
                 continue;
             }
@@ -454,7 +490,7 @@ fn features_html(block: &Value) -> String {
     if items.is_empty() {
         return String::new();
     }
-    let heading = match s(block, "title") {
+    let heading = match s(block, "title").or_else(|| s(block, "headline")) {
         Some(t) => format!("<h2 class=\"ksect-title\">{}</h2>", html_escape(t)),
         None => String::new(),
     };
@@ -854,6 +890,7 @@ pub fn renders_type(ty: &str) -> bool {
             | "avatar"
             | "logo_mark"
     ) || LINK_LIST_TYPES.contains(&ty.trim())
+        || CATALOGUE_BLOCK_TYPES.contains(&ty.trim())
 }
 
 /// A LINK LIST block: one section, one full-width row per link, exactly as the theme catalogue,
@@ -905,7 +942,25 @@ fn link_list_html(block: &Value) -> Option<String> {
         ));
     }
     if rows.is_empty() {
-        return None;
+        // The catalogue's `purchase_grid` / `profile_links` rows carry a label + icon but NO url
+        // (they are placeholders). Rendering them as dead links is forbidden, and dropping them
+        // silently is the original defect — so fall back to a chip row of the labels.
+        let mut chips = String::new();
+        for it in items {
+            let label = s(it, "label")
+                .or_else(|| s(it, "title"))
+                .or_else(|| s(it, "text"))
+                .or_else(|| s(it, "name"));
+            if let Some(l) = label.filter(|x| !x.trim().is_empty()) {
+                chips.push_str(&format!("<span class=\"kchip\">{}</span>", html_escape(l)));
+            }
+        }
+        if chips.is_empty() {
+            return None;
+        }
+        return Some(format!(
+            "<section class=\"kblock klinks\"><div class=\"kchips\">{chips}</div></section>"
+        ));
     }
     let title = match s(block, "title").or_else(|| s(block, "heading")) {
         Some(t) => format!("<h2 class=\"ksect-title\">{}</h2>", html_escape(t)),
@@ -994,6 +1049,1035 @@ fn avatar_html(block: &Value) -> Option<String> {
     Some(out)
 }
 
+/// First non-empty string among `keys`, in order — the renderer's "read any spelling" helper.
+fn first<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|k| s(v, k))
+}
+
+/// A whole number with thousands separators (`74250` → `"74,250"`); fractions pass through raw.
+fn fmt_num(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        let s = (v as u64).to_string();
+        let mut out = String::new();
+        for (i, c) in s.chars().rev().enumerate() {
+            if i > 0 && i % 3 == 0 {
+                out.push(',');
+            }
+            out.push(c);
+        }
+        out.chars().rev().collect()
+    } else {
+        v.to_string()
+    }
+}
+
+/// `"2026-08-15T14:00:00Z"` → `"Aug 15, 2026"`; anything unparseable is returned as-is.
+fn pretty_date(iso: &str) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let t = iso.trim();
+    let d = t.get(0..10).unwrap_or(t);
+    let mut parts = d.splitn(3, '-');
+    let (Some(y), Some(m), Some(day)) = (parts.next(), parts.next(), parts.next()) else {
+        return t.to_string();
+    };
+    match m.parse::<usize>() {
+        Ok(m) if (1..=12).contains(&m) => format!("{} {}, {}", MONTHS[m - 1], day, y),
+        _ => t.to_string(),
+    }
+}
+
+/// The icon a media placeholder shows for a `media_type` slot.
+fn media_icon(mt: &str) -> &'static str {
+    match mt.to_ascii_lowercase().as_str() {
+        "video" => "▶",
+        "audio" => "🎧",
+        "carousel" | "gallery" | "image" | "photo" => "🖼️",
+        _ => "🎬",
+    }
+}
+
+/// `cta_button` / `cta_button_large` — a big labelled button. A real URL wins; a scheme-only
+/// action (`cal:`/`download:`/`checkout:`/`start_quiz:`) has no target in the sample catalogue,
+/// so it renders as a non-clickable button rather than a dead link.
+fn cta_html(block: &Value) -> Option<String> {
+    let label = first(block, &["label", "text", "cta_text", "title"])?;
+    let icon = first(block, &["icon", "emoji"]);
+    let url = first(block, &["url", "href", "link"]);
+    let inner = match icon {
+        Some(i) => format!(
+            "<span aria-hidden=\"true\">{}</span> {}",
+            html_escape(i),
+            html_escape(label)
+        ),
+        None => html_escape(label).to_string(),
+    };
+    let body = match url.and_then(safe_url) {
+        Some(href) => format!(
+            "<a class=\"kbtn kbtn-block kcta\" href=\"{}\" rel=\"noopener\">{}</a>",
+            html_escape(&href),
+            inner
+        ),
+        None => format!(
+            "<button type=\"button\" class=\"kbtn kbtn-block kcta\">{}</button>",
+            inner
+        ),
+    };
+    Some(format!("<section class=\"kblock\">{body}</section>"))
+}
+
+/// `cta_row_dual` — a primary and a ghost (secondary) button stacked.
+fn cta_dual_html(block: &Value) -> Option<String> {
+    let primary = first(block, &["cta_primary", "label"]);
+    let secondary = first(block, &["cta_secondary"]);
+    if primary.is_none() && secondary.is_none() {
+        return None;
+    }
+    let mut out = String::from("<section class=\"kblock kdual\">");
+    if let Some(p) = primary {
+        out.push_str(&format!(
+            "<button type=\"button\" class=\"kbtn kbtn-block\">{}</button>",
+            html_escape(p)
+        ));
+    }
+    if let Some(s2) = secondary {
+        out.push_str(&format!(
+            "<button type=\"button\" class=\"kbtn kbtn-block kbtn-ghost\">{}</button>",
+            html_escape(s2)
+        ));
+    }
+    out.push_str("</section>");
+    Some(out)
+}
+
+/// `stat_row` / `stat_badge` / `impact_stats` / `follower_pill` / `property_specs` — a row of
+/// value + label metrics.
+fn stats_html(block: &Value) -> Option<String> {
+    let mut items: Vec<Value> = block
+        .get("items")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if items.is_empty() && (first(block, &["value", "count"]).is_some()) {
+        items = vec![block.clone()];
+    }
+    let mut cells = String::new();
+    for it in &items {
+        let value = first(it, &["value", "count"]);
+        let label = first(it, &["label", "platform"]);
+        if value.is_none() && label.is_none() {
+            continue;
+        }
+        let i = first(it, &["icon"])
+            .map(|x| {
+                format!(
+                    "<span class=\"kstat-ico\" aria-hidden=\"true\">{}</span>",
+                    html_escape(x)
+                )
+            })
+            .unwrap_or_default();
+        let v = value
+            .map(|x| format!("<span class=\"kstat-val\">{}</span>", html_escape(x)))
+            .unwrap_or_default();
+        let l = label
+            .map(|x| format!("<span class=\"kstat-label\">{}</span>", html_escape(x)))
+            .unwrap_or_default();
+        cells.push_str(&format!("<div class=\"kstat\">{i}{v}{l}</div>"));
+    }
+    if cells.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "<section class=\"kblock\"><div class=\"kstats\">{cells}</div></section>"
+    ))
+}
+
+/// `action_grid_2x2` / `action_row_3` — a grid of icon + label action cells.
+fn action_grid_html(block: &Value) -> Option<String> {
+    let items = block.get("items").and_then(|v| v.as_array())?;
+    let mut cells = String::new();
+    for it in items {
+        let label = first(it, &["label", "text", "title", "name"]);
+        let icon = first(it, &["icon", "emoji"]);
+        if label.is_none() && icon.is_none() {
+            continue;
+        }
+        let i = icon
+            .map(|x| {
+                format!(
+                    "<span class=\"kaction-ico\" aria-hidden=\"true\">{}</span>",
+                    html_escape(x)
+                )
+            })
+            .unwrap_or_default();
+        let l = label
+            .map(|x| format!("<span class=\"kaction-label\">{}</span>", html_escape(x)))
+            .unwrap_or_default();
+        cells.push_str(&format!("<div class=\"kaction\">{i}{l}</div>"));
+    }
+    if cells.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "<section class=\"kblock\"><div class=\"kactiongrid\">{cells}</div></section>"
+    ))
+}
+
+/// `service_cards` / `case_studies` / `takeaway_cards` / `benefit_grid` / `services_grid` /
+/// `menu_highlights` / `product_grid` / `project_grid` / `portfolio_grid` / `speaker_grid` /
+/// `streaming_grid` — a grid of small cards with an icon, title, description and/or price.
+fn card_grid_html(block: &Value) -> Option<String> {
+    let items = block.get("items").and_then(|v| v.as_array())?;
+    let mut cells = String::new();
+    for it in items {
+        let title = first(it, &["title", "name", "label", "headline", "text"]);
+        let desc = first(
+            it,
+            &["desc", "description", "subtitle", "result", "body", "bio"],
+        );
+        let price = first(it, &["price", "value"]);
+        let icon = first(it, &["icon", "emoji"]);
+        let badge = first(it, &["badge"]);
+        if title.is_none() && desc.is_none() && price.is_none() && icon.is_none() {
+            continue;
+        }
+        let i = icon
+            .map(|x| {
+                format!(
+                    "<span class=\"kcard-ico\" aria-hidden=\"true\">{}</span>",
+                    html_escape(x)
+                )
+            })
+            .unwrap_or_default();
+        let b = badge
+            .map(|x| format!("<span class=\"kbadge\">{}</span>", html_escape(x)))
+            .unwrap_or_default();
+        let t = title
+            .map(|x| format!("<h3 class=\"kcard-title\">{}</h3>", html_escape(x)))
+            .unwrap_or_default();
+        let d = desc
+            .map(|x| format!("<p class=\"kcard-desc\">{}</p>", html_escape(x)))
+            .unwrap_or_default();
+        let p = price
+            .map(|x| format!("<span class=\"kcard-price\">{}</span>", html_escape(x)))
+            .unwrap_or_default();
+        cells.push_str(&format!("<div class=\"kcard\">{i}{b}{t}{d}{p}</div>"));
+    }
+    if cells.is_empty() {
+        return None;
+    }
+    let heading = first(block, &["headline", "title"])
+        .map(|h| format!("<h2 class=\"ksect-title\">{}</h2>", html_escape(h)))
+        .unwrap_or_default();
+    Some(format!(
+        "<section class=\"kblock\">{heading}<div class=\"kcardgrid\">{cells}</div></section>"
+    ))
+}
+
+/// `skill_cloud` / `skill_badges` / `specialty_tags` / `variant_selector` / `trust_strip` /
+/// `trust_badges` / `payment_strip` / `integration_strip` / `client_logos` / `partner_strip` /
+/// `sponsor_strip` / `store_badges` — a wrapping row of small chips. Reads any of the list keys
+/// the catalogue uses; each entry is either a bare string or an object with a label-ish field.
+fn chip_row_html(block: &Value) -> Option<String> {
+    let mut raw: Vec<Value> = Vec::new();
+    for key in [
+        "items",
+        "platforms",
+        "logos",
+        "clients",
+        "icons",
+        "apps",
+        "tiers",
+        "options",
+        "tags",
+        "cuisine",
+        "badges",
+    ] {
+        if let Some(arr) = block.get(key).and_then(|v| v.as_array()) {
+            raw = arr.clone();
+            break;
+        }
+    }
+    let mut chips = String::new();
+    for it in &raw {
+        let label = if let Some(str) = it.as_str() {
+            Some(str.to_string())
+        } else {
+            first(it, &["label", "text", "value", "name", "platform", "title"]).map(str::to_string)
+        };
+        let Some(label) = label.filter(|x| !x.trim().is_empty()) else {
+            continue;
+        };
+        chips.push_str(&format!(
+            "<span class=\"kchip\">{}</span>",
+            html_escape(&label)
+        ));
+    }
+    if chips.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "<section class=\"kblock\"><div class=\"kchips\">{chips}</div></section>"
+    ))
+}
+
+/// `social_strip` / `social_row` / `social_share` / `platform_badges` — the catalogue stores only
+/// platform NAMES (no handle), so each renders as a labelled chip, never a fabricated profile URL.
+fn social_strip_html(block: &Value) -> Option<String> {
+    let items = block.get("platforms").and_then(|v| v.as_array())?;
+    let mut out = String::new();
+    for it in items {
+        let Some(name) = it.as_str() else { continue };
+        if name.trim().is_empty() {
+            continue;
+        }
+        out.push_str(&format!(
+            "<span class=\"kchip kchip-social\">{}</span>",
+            html_escape(name.trim())
+        ));
+    }
+    if out.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "<section class=\"kblock\"><div class=\"kchips\">{out}</div></section>"
+    ))
+}
+
+/// `trust_bar` / `trust_line` — a single centred reassurance line.
+fn trust_text_html(block: &Value) -> Option<String> {
+    let text = first(block, &["text", "label"])?;
+    Some(format!(
+        "<section class=\"kblock ktrust\"><p class=\"ktrust-text\">{}</p></section>",
+        html_escape(text)
+    ))
+}
+
+/// `testimonial_slot` — one pull-quote.
+fn testimonial_html(block: &Value) -> Option<String> {
+    let quote = first(block, &["quote", "text", "content"])?;
+    Some(format!(
+        "<section class=\"kblock kquote\"><blockquote>{}</blockquote></section>",
+        html_escape(quote)
+    ))
+}
+
+/// `review_strip` — a star rating, review count and source, plus any quoted reviews.
+fn review_html(block: &Value) -> Option<String> {
+    let rating = first(block, &["rating"]);
+    let count = block.get("count").and_then(|c| c.as_u64()).or_else(|| {
+        block
+            .get("count")
+            .and_then(|c| c.as_str())
+            .and_then(|x| x.parse().ok())
+    });
+    let source = first(block, &["source"]);
+    let quotes = block.get("quotes").and_then(|v| v.as_array());
+    let mut head = String::new();
+    if let Some(r) = rating {
+        head.push_str(&format!(
+            "<span class=\"kstars\">★ {}</span>",
+            html_escape(r)
+        ));
+    }
+    if let Some(c) = count {
+        head.push_str(&format!(
+            "<span class=\"kreview-count\">({} reviews)</span>",
+            c
+        ));
+    }
+    if let Some(s) = source {
+        head.push_str(&format!(
+            "<span class=\"kreview-source\">via {}</span>",
+            html_escape(s)
+        ));
+    }
+    let mut q = String::new();
+    if let Some(arr) = quotes {
+        for x in arr {
+            if let Some(t) = x.as_str() {
+                q.push_str(&format!(
+                    "<p class=\"kreview-quote\">{}</p>",
+                    html_escape(t)
+                ));
+            }
+        }
+    }
+    if head.is_empty() && q.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "<section class=\"kblock kreview\"><div class=\"kreview-head\">{head}</div>{q}</section>"
+    ))
+}
+
+/// `perk_list` / `bullet_list` / `feature_bullets` / `value_props` / `learning_outcomes` /
+/// `result_teaser` — a checklist of benefits. Entries are strings or `{icon, text}` objects.
+fn bullet_list_html(block: &Value) -> Option<String> {
+    let mut raw: Vec<Value> = Vec::new();
+    for key in ["items", "bullets"] {
+        if let Some(arr) = block.get(key).and_then(|v| v.as_array()) {
+            raw = arr.clone();
+            break;
+        }
+    }
+    let mut rows = String::new();
+    for it in &raw {
+        let (icon, text) = if let Some(str) = it.as_str() {
+            (None, Some(str.to_string()))
+        } else {
+            (
+                first(it, &["icon", "emoji"]).map(str::to_string),
+                first(it, &["text", "title", "label"]).map(str::to_string),
+            )
+        };
+        let Some(text) = text.filter(|x| !x.trim().is_empty()) else {
+            continue;
+        };
+        let i = icon
+            .map(|x| {
+                format!(
+                    "<span class=\"kitem-ico\" aria-hidden=\"true\">{}</span>",
+                    html_escape(&x)
+                )
+            })
+            .unwrap_or_else(|| {
+                "<span class=\"kitem-ico\" aria-hidden=\"true\">✓</span>".to_string()
+            });
+        rows.push_str(&format!(
+            "<div class=\"kitem\">{i}<span>{}</span></div>",
+            html_escape(&text)
+        ));
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let heading = first(block, &["headline", "title"])
+        .map(|h| format!("<h2 class=\"ksect-title\">{}</h2>", html_escape(h)))
+        .unwrap_or_default();
+    Some(format!(
+        "<section class=\"kblock\">{heading}<div class=\"klist\">{rows}</div></section>"
+    ))
+}
+
+/// `email_capture` — a single-email lead form (functional: posts to the card's own lead door).
+fn email_capture_html(block: &Value, action: &str, index: usize) -> Option<String> {
+    let headline = first(block, &["headline", "title", "form_title"]);
+    let button = first(block, &["button", "button_text", "cta_text"]).unwrap_or("Subscribe");
+    let mut out = format!(
+        "<form class=\"kblock kform\" id=\"kc-lead-form-{index}\" {FORM_ATTR}=\"{}\" \
+         action=\"{}\" method=\"post\" novalidate>",
+        html_escape(action),
+        html_escape(action),
+    );
+    out.push_str(
+        "<input type=\"text\" name=\"website\" value=\"\" tabindex=\"-1\" autocomplete=\"off\" \
+         aria-hidden=\"true\" style=\"position:absolute;left:-9999px;top:auto;width:1px;height:1px;\
+         overflow:hidden;\">",
+    );
+    if let Some(h) = headline {
+        out.push_str(&format!(
+            "<h3 class=\"kform-title\">{}</h3>",
+            html_escape(h)
+        ));
+    }
+    out.push_str(
+        "<label class=\"kfield\"><span>Email</span>\
+         <input type=\"email\" name=\"email\" placeholder=\"you@example.com\"></label>",
+    );
+    out.push_str(&format!(
+        "<button type=\"submit\" class=\"kbtn\">{}</button>",
+        html_escape(button)
+    ));
+    out.push_str(
+        "<p class=\"kform-msg\" data-kc-msg role=\"status\" aria-live=\"polite\"></p></form>",
+    );
+    Some(out)
+}
+
+/// `countdown_timer` — a static label + target date (the renderer ships no clock JS).
+fn countdown_html(block: &Value) -> Option<String> {
+    let label = first(block, &["label", "text", "title"]);
+    let target = first(block, &["target_date", "date", "ends"]);
+    if label.is_none() && target.is_none() {
+        return None;
+    }
+    let mut out = String::from("<section class=\"kblock kcountdown\">");
+    if let Some(l) = label {
+        out.push_str(&format!(
+            "<p class=\"kcountdown-label\">{}</p>",
+            html_escape(l)
+        ));
+    }
+    if let Some(t) = target {
+        out.push_str(&format!(
+            "<p class=\"kcountdown-date\">{}</p>",
+            html_escape(&pretty_date(t))
+        ));
+    }
+    out.push_str("</section>");
+    Some(out)
+}
+
+/// `hours_badge` / `hours_block` — today's line plus an optional day-by-day list.
+fn hours_html(block: &Value) -> Option<String> {
+    let text = first(block, &["text", "today"]);
+    let week = block.get("week").and_then(|v| v.as_array());
+    let mut out = String::from("<section class=\"kblock kinfo\">");
+    let mut any = false;
+    if let Some(t) = text {
+        out.push_str(&format!("<p class=\"kinfo-title\">{}</p>", html_escape(t)));
+        any = true;
+    }
+    if let Some(days) = week {
+        for d in days {
+            let day = first(d, &["day", "label"]);
+            let hours = first(d, &["hours", "value"]);
+            if day.is_none() && hours.is_none() {
+                continue;
+            }
+            let day_h = day.map(html_escape).unwrap_or_default();
+            let hrs_h = hours.map(html_escape).unwrap_or_default();
+            out.push_str(&format!(
+                "<div class=\"kinfo-row\"><span class=\"kinfo-key\">{day_h}</span>\
+                 <span class=\"kinfo-val\">{hrs_h}</span></div>"
+            ));
+            any = true;
+        }
+    }
+    out.push_str("</section>");
+    any.then_some(out)
+}
+
+/// The long-tail header/info block: a name/headline + subtitle, known scalar key/value pairs, and
+/// any list (`cuisine`, `badges`, …) as chips. Covers `credentials_header`, `profile_split`,
+/// `artist_header`, `restaurant_header`, `store_header`, `event_header`, `offer_header`,
+/// `quiz_header`, `instructor_card`, `host_card`, `agent_contact_card`, `hero_split`,
+/// `office_info`, `location_card` and `location_block`.
+fn info_block_html(block: &Value) -> Option<String> {
+    let title = first(block, &["name", "headline", "title"]);
+    let subtitle = first(
+        block,
+        &[
+            "subtitle",
+            "tagline",
+            "genre",
+            "role",
+            "difficulty",
+            "title",
+        ],
+    );
+    let mut out = String::from("<section class=\"kblock kinfo\">");
+    let mut any = false;
+    if let Some(t) = title {
+        out.push_str(&format!(
+            "<h2 class=\"khero-title\">{}</h2>",
+            html_escape(t)
+        ));
+        any = true;
+    }
+    if let Some(st) = subtitle.filter(|st| Some(*st) != title) {
+        out.push_str(&format!("<p class=\"khero-sub\">{}</p>", html_escape(st)));
+        any = true;
+    }
+    for (k, label) in [
+        ("phone", "Phone"),
+        ("address", "Address"),
+        ("location", "Location"),
+        ("date", "Date"),
+        ("rating", "Rating"),
+        ("hours", "Hours"),
+        ("today", "Today"),
+        ("original_price", "Was"),
+        ("sale_price", "Now"),
+        ("discount", "Discount"),
+        ("count", "Count"),
+        ("platform", "Platform"),
+        ("media", "Media"),
+    ] {
+        if let Some(v) = first(block, &[k]) {
+            out.push_str(&format!(
+                "<div class=\"kinfo-row\"><span class=\"kinfo-key\">{}</span>\
+                 <span class=\"kinfo-val\">{}</span></div>",
+                label,
+                html_escape(v)
+            ));
+            any = true;
+        }
+    }
+    for key in ["cuisine", "badges", "tags", "options", "items"] {
+        if let Some(arr) = block.get(key).and_then(|v| v.as_array()) {
+            let mut chips = String::new();
+            for x in arr {
+                let label = x
+                    .as_str()
+                    .or_else(|| x.get("label").and_then(|v| v.as_str()))
+                    .or_else(|| x.get("text").and_then(|v| v.as_str()))
+                    .or_else(|| x.get("title").and_then(|v| v.as_str()));
+                if let Some(l) = label.filter(|l| !l.trim().is_empty()) {
+                    chips.push_str(&format!("<span class=\"kchip\">{}</span>", html_escape(l)));
+                }
+            }
+            if !chips.is_empty() {
+                out.push_str(&format!("<div class=\"kchips\">{chips}</div>"));
+                any = true;
+            }
+        }
+    }
+    out.push_str("</section>");
+    any.then_some(out)
+}
+
+/// `featured_media` / `hero_media` / `teaser_image` / `media_preview` / `book_showcase` /
+/// `hero_bg` / `product_gallery` / `impact_gallery` / `avatar_mosaic` / `music_player` — a media
+/// slot: an image when one is carried, otherwise a labelled placeholder; a mosaic of avatar dots
+/// when `count` is set.
+fn media_html(block: &Value) -> Option<String> {
+    let title = first(block, &["title", "label", "track", "caption", "name"]);
+    let subtitle = first(block, &["subtitle", "album"]);
+    let media_type = first(block, &["media_type"]);
+    let count = block.get("count").and_then(|c| c.as_u64());
+    let badge = first(block, &["badge"]);
+    let image_url = first(block, &["image_url", "url", "image"]);
+    let images_n = block
+        .get("images")
+        .and_then(|v| v.as_u64())
+        .or_else(|| {
+            block
+                .get("images")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len() as u64)
+        })
+        .unwrap_or(0);
+    let is_slot = block
+        .get("image_slot")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+        || block
+            .get("cover_slot")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        || block
+            .get("map_slot")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        || block
+            .get("swipeable")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        || images_n > 0;
+    let mut out = String::from("<section class=\"kblock kmedia\">");
+    let mut any = false;
+    if let Some(b) = badge {
+        out.push_str(&format!("<span class=\"kbadge\">{}</span>", html_escape(b)));
+        any = true;
+    }
+    if let Some(c) = count {
+        let mut circles = String::new();
+        for _ in 0..c.min(8) {
+            circles.push_str("<span class=\"kmosaic-dot\"></span>");
+        }
+        out.push_str(&format!("<div class=\"kmosaic\">{circles}</div>"));
+        any = true;
+    }
+    if let Some(u) = image_url {
+        if let Some(img) = image_html(u, "", "kimg") {
+            out.push_str(&img);
+            any = true;
+        }
+    } else if let Some(mt) = media_type {
+        out.push_str(&format!(
+            "<div class=\"kmedia-ph\" aria-hidden=\"true\">{}</div>",
+            media_icon(mt)
+        ));
+        any = true;
+    } else if is_slot {
+        let label = if images_n > 0 {
+            format!("🖼️ ×{images_n}")
+        } else {
+            "🖼️".to_string()
+        };
+        out.push_str(&format!(
+            "<div class=\"kmedia-ph\" aria-hidden=\"true\">{}</div>",
+            html_escape(&label)
+        ));
+        any = true;
+    }
+    if let Some(t) = title {
+        out.push_str(&format!(
+            "<h3 class=\"kmedia-title\">{}</h3>",
+            html_escape(t)
+        ));
+        any = true;
+    }
+    if let Some(st) = subtitle {
+        out.push_str(&format!("<p class=\"kmedia-sub\">{}</p>", html_escape(st)));
+        any = true;
+    }
+    out.push_str("</section>");
+    any.then_some(out)
+}
+
+/// `pricing_table` (a `tiers` array) / `pricing_card` (a single price + includes list).
+fn pricing_html(block: &Value) -> Option<String> {
+    let mut out = String::from("<section class=\"kblock\">");
+    let mut any = false;
+    if let Some(tiers) = block.get("tiers").and_then(|v| v.as_array()) {
+        let mut cells = String::new();
+        for t in tiers {
+            let name = first(t, &["name", "title"]);
+            let price = first(t, &["price"]);
+            let feats = t.get("features").and_then(|v| v.as_array());
+            let n = name
+                .map(|x| format!("<h3 class=\"kcard-title\">{}</h3>", html_escape(x)))
+                .unwrap_or_default();
+            let p = price
+                .map(|x| format!("<span class=\"kcard-price\">{}</span>", html_escape(x)))
+                .unwrap_or_default();
+            let mut f = String::new();
+            if let Some(arr) = feats {
+                for x in arr {
+                    if let Some(s) = x.as_str() {
+                        f.push_str(&format!(
+                            "<div class=\"kitem\"><span class=\"kitem-ico\" aria-hidden=\"true\">✓</span>\
+                             <span>{}</span></div>",
+                            html_escape(s)
+                        ));
+                    }
+                }
+            }
+            if n.is_empty() && p.is_empty() && f.is_empty() {
+                continue;
+            }
+            cells.push_str(&format!(
+                "<div class=\"ktier\">{n}{p}<div class=\"klist\">{f}</div></div>"
+            ));
+            any = true;
+        }
+        out.push_str(&format!("<div class=\"kpricing\">{cells}</div>"));
+    } else {
+        let price = first(block, &["price"]);
+        let installments = first(block, &["installments"]);
+        let includes = block.get("includes").and_then(|v| v.as_array());
+        if let Some(p) = price {
+            out.push_str(&format!(
+                "<span class=\"kcard-price kprice-big\">{}</span>",
+                html_escape(p)
+            ));
+            any = true;
+        }
+        if let Some(i) = installments {
+            out.push_str(&format!("<p class=\"kmedia-sub\">{}</p>", html_escape(i)));
+            any = true;
+        }
+        if let Some(arr) = includes {
+            let mut f = String::new();
+            for x in arr {
+                if let Some(s) = x.as_str() {
+                    f.push_str(&format!(
+                        "<div class=\"kitem\"><span class=\"kitem-ico\" aria-hidden=\"true\">✓</span>\
+                         <span>{}</span></div>",
+                        html_escape(s)
+                    ));
+                }
+            }
+            if !f.is_empty() {
+                out.push_str(&format!("<div class=\"klist\">{f}</div>"));
+                any = true;
+            }
+        }
+    }
+    out.push_str("</section>");
+    any.then_some(out)
+}
+
+/// `progress_bar` — a labelled progress bar with a `prefix + current of total` caption.
+fn progress_html(block: &Value) -> Option<String> {
+    let label = first(block, &["label", "text", "title"]);
+    let current = block.get("current").and_then(|v| v.as_f64()).or_else(|| {
+        block
+            .get("current")
+            .and_then(|v| v.as_str())
+            .and_then(|x| x.parse().ok())
+    });
+    let total = block
+        .get("total")
+        .and_then(|v| v.as_f64())
+        .or_else(|| block.get("goal").and_then(|v| v.as_f64()));
+    let prefix = first(block, &["prefix"]).unwrap_or("");
+    if label.is_none() && current.is_none() && total.is_none() {
+        return None;
+    }
+    let (cur, tot) = match (current, total) {
+        (Some(c), Some(t)) if t > 0.0 => (c, t),
+        (Some(c), None) => (c, 0.0),
+        _ => (0.0, 0.0),
+    };
+    let pct = if tot > 0.0 {
+        (cur / tot * 100.0).clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    let mut out = String::from("<section class=\"kblock kprogress\">");
+    if let Some(l) = label {
+        out.push_str(&format!(
+            "<p class=\"kcountdown-label\">{}</p>",
+            html_escape(l)
+        ));
+    }
+    out.push_str(&format!(
+        "<div class=\"kprogress-bar\"><div class=\"kprogress-fill\" style=\"width:{pct:.1}%\"></div></div>"
+    ));
+    if tot > 0.0 {
+        out.push_str(&format!(
+            "<p class=\"kprogress-meta\">{}{} of {}{}</p>",
+            html_escape(prefix),
+            fmt_num(cur),
+            html_escape(prefix),
+            fmt_num(tot)
+        ));
+    }
+    out.push_str("</section>");
+    Some(out)
+}
+
+/// `calendar_link` — an "Add to <platform> calendar" placeholder button.
+fn calendar_link_html(block: &Value) -> Option<String> {
+    let platform = first(block, &["platform", "label"]).unwrap_or("calendar");
+    Some(format!(
+        "<section class=\"kblock\"><button type=\"button\" class=\"kbtn kbtn-block\">📅 Add to {}</button></section>",
+        html_escape(platform)
+    ))
+}
+
+/// `promo_pill` / `urgency_badge` / `coming_soon_badge` / `hero_badge` / `scarcity_bar` /
+/// `referral_counter` — a single labelled pill.
+fn pill_html(block: &Value) -> Option<String> {
+    let text = first(block, &["text", "label", "message"])?;
+    Some(format!(
+        "<section class=\"kblock kpill\"><span class=\"kbadge\">{}</span></section>",
+        html_escape(text)
+    ))
+}
+
+/// `schedule_timeline` (`days:[{day, events[]}]`) / `curriculum` (`modules:[{title, lessons}]`).
+fn schedule_html(block: &Value) -> Option<String> {
+    let mut out = String::from("<section class=\"kblock\">");
+    let mut any = false;
+    for key in ["days", "modules"] {
+        if let Some(arr) = block.get(key).and_then(|v| v.as_array()) {
+            for d in arr {
+                let title = first(d, &["day", "title", "name"]);
+                let mut body = String::new();
+                if let Some(events) = d.get("events").and_then(|v| v.as_array()) {
+                    for e in events {
+                        if let Some(s) = e.as_str() {
+                            body.push_str(&format!(
+                                "<div class=\"kitem\"><span class=\"kitem-ico\" aria-hidden=\"true\">•</span>\
+                                 <span>{}</span></div>",
+                                html_escape(s)
+                            ));
+                        }
+                    }
+                }
+                if let Some(lessons) = d.get("lessons").and_then(|v| v.as_u64()) {
+                    body.push_str(&format!("<span class=\"kchip\">{lessons} lessons</span>"));
+                }
+                if title.is_some() || !body.is_empty() {
+                    let t = title
+                        .map(|x| format!("<h3 class=\"kcard-title\">{}</h3>", html_escape(x)))
+                        .unwrap_or_default();
+                    out.push_str(&format!("<div class=\"kcard\">{t}{body}</div>"));
+                    any = true;
+                }
+            }
+        }
+    }
+    out.push_str("</section>");
+    any.then_some(out)
+}
+
+/// `question_preview` — a question plus its multiple-choice options.
+fn question_html(block: &Value) -> Option<String> {
+    let text = first(block, &["text", "title", "question"]);
+    let options = block.get("options").and_then(|v| v.as_array());
+    let mut out = String::from("<section class=\"kblock kquote\">");
+    let mut any = false;
+    if let Some(t) = text {
+        out.push_str(&format!(
+            "<h3 class=\"kmedia-title\">{}</h3>",
+            html_escape(t)
+        ));
+        any = true;
+    }
+    if let Some(arr) = options {
+        for o in arr {
+            if let Some(s) = o.as_str() {
+                out.push_str(&format!(
+                    "<div class=\"kitem\"><span class=\"kitem-ico\" aria-hidden=\"true\">○</span>\
+                     <span>{}</span></div>",
+                    html_escape(s)
+                ));
+                any = true;
+            }
+        }
+    }
+    out.push_str("</section>");
+    any.then_some(out)
+}
+
+/// The block types the shipped 54-template catalogue uses that `single_block` never drew before
+/// (kanban t_e70c57a6). Every one is now dispatched to a family renderer above, and `renders_type`
+/// reports it rendered — the two stay in sync through this one list.
+pub const CATALOGUE_BLOCK_TYPES: &[&str] = &[
+    "action_grid_2x2",
+    "action_row_3",
+    "agent_contact_card",
+    "artist_header",
+    "avatar_mosaic",
+    "benefit_grid",
+    "book_showcase",
+    "bullet_list",
+    "calendar_link",
+    "case_studies",
+    "client_logos",
+    "coming_soon_badge",
+    "countdown_timer",
+    "credentials_header",
+    "cta_button",
+    "cta_button_large",
+    "cta_row_dual",
+    "curriculum",
+    "email_capture",
+    "event_header",
+    "feature_bullets",
+    "featured_media",
+    "follower_pill",
+    "hero_badge",
+    "hero_bg",
+    "hero_media",
+    "hero_split",
+    "host_card",
+    "hours_badge",
+    "hours_block",
+    "impact_gallery",
+    "impact_stats",
+    "instructor_card",
+    "integration_strip",
+    "learning_outcomes",
+    "location_block",
+    "location_card",
+    "media_preview",
+    "menu_highlights",
+    "music_player",
+    "offer_header",
+    "office_info",
+    "partner_strip",
+    "payment_strip",
+    "perk_list",
+    "platform_badges",
+    "portfolio_grid",
+    "pricing_card",
+    "pricing_table",
+    "product_gallery",
+    "product_grid",
+    "profile_split",
+    "progress_bar",
+    "project_grid",
+    "promo_pill",
+    "property_specs",
+    "question_preview",
+    "quiz_header",
+    "referral_counter",
+    "restaurant_header",
+    "result_teaser",
+    "review_strip",
+    "rich_text",
+    "scarcity_bar",
+    "schedule_timeline",
+    "service_cards",
+    "services_grid",
+    "skill_badges",
+    "skill_cloud",
+    "social_row",
+    "social_share",
+    "social_strip",
+    "speaker_grid",
+    "specialty_tags",
+    "sponsor_strip",
+    "stat_badge",
+    "stat_row",
+    "store_badges",
+    "store_header",
+    "streaming_grid",
+    "takeaway_cards",
+    "teaser_image",
+    "testimonial_slot",
+    "trust_badges",
+    "trust_bar",
+    "trust_line",
+    "trust_strip",
+    "urgency_badge",
+    "value_props",
+    "variant_selector",
+];
+
+/// The catalogue block types' dispatcher: routes each shipped type to its family renderer.
+fn catalogue_block_html(
+    block: &Value,
+    opts: &BlockOptions<'_>,
+    form_index: &mut usize,
+) -> Option<String> {
+    let ty = s(block, "type")?;
+    let html = match ty {
+        "cta_button" | "cta_button_large" => cta_html(block),
+        "cta_row_dual" => cta_dual_html(block),
+        "stat_row" | "stat_badge" | "impact_stats" | "follower_pill" | "property_specs" => {
+            stats_html(block)
+        }
+        "action_grid_2x2" | "action_row_3" => action_grid_html(block),
+        "service_cards" | "case_studies" | "takeaway_cards" | "benefit_grid" | "services_grid"
+        | "menu_highlights" | "product_grid" | "project_grid" | "portfolio_grid"
+        | "speaker_grid" | "streaming_grid" => card_grid_html(block),
+        "skill_cloud" | "skill_badges" | "specialty_tags" | "variant_selector" | "trust_strip"
+        | "trust_badges" | "payment_strip" | "integration_strip" | "client_logos"
+        | "partner_strip" | "sponsor_strip" | "store_badges" => chip_row_html(block),
+        "social_strip" | "social_row" | "social_share" | "platform_badges" => {
+            social_strip_html(block)
+        }
+        "trust_bar" | "trust_line" => trust_text_html(block),
+        "testimonial_slot" => testimonial_html(block),
+        "review_strip" => review_html(block),
+        "perk_list" | "bullet_list" | "feature_bullets" | "value_props" | "learning_outcomes"
+        | "result_teaser" => bullet_list_html(block),
+        "rich_text" => glass_bio_html(block),
+        "email_capture" => {
+            *form_index += 1;
+            email_capture_html(block, opts.lead_action, *form_index)
+        }
+        "countdown_timer" => countdown_html(block),
+        "hours_badge" | "hours_block" => hours_html(block),
+        "office_info" | "location_card" | "location_block" | "credentials_header"
+        | "event_header" | "restaurant_header" | "store_header" | "artist_header"
+        | "offer_header" | "quiz_header" | "profile_split" | "instructor_card" | "host_card"
+        | "agent_contact_card" | "hero_split" => info_block_html(block),
+        "featured_media" | "hero_media" | "teaser_image" | "media_preview" | "book_showcase"
+        | "hero_bg" | "product_gallery" | "impact_gallery" | "avatar_mosaic" | "music_player" => {
+            media_html(block)
+        }
+        "pricing_table" | "pricing_card" => pricing_html(block),
+        "progress_bar" => progress_html(block),
+        "calendar_link" => calendar_link_html(block),
+        "promo_pill" | "urgency_badge" | "coming_soon_badge" | "hero_badge" | "scarcity_bar"
+        | "referral_counter" => pill_html(block),
+        "schedule_timeline" | "curriculum" => schedule_html(block),
+        "question_preview" => question_html(block),
+        _ => return None,
+    }?;
+    Some(html)
+}
+
 fn single_block(block: &Value, opts: &BlockOptions<'_>, form_index: &mut usize) -> Option<String> {
     let ty = s(block, "type")?;
     let html = match ty {
@@ -1063,8 +2147,8 @@ fn single_block(block: &Value, opts: &BlockOptions<'_>, form_index: &mut usize) 
         "avatar" | "logo_mark" => avatar_html(block)?,
         // A link TREE is the primary use of a kinetic card (t_fc4d9e05).
         ty if LINK_LIST_TYPES.contains(&ty) => link_list_html(block)?,
-        // A type nobody ships a renderer for is ignored, never an error and never a broken page.
-        _ => return None,
+        // The shipped 54-template catalogue's block vocabulary (kanban t_e70c57a6).
+        _ => catalogue_block_html(block, opts, form_index)?,
     };
     (!html.is_empty()).then_some(html)
 }
@@ -1140,7 +2224,7 @@ display:flex;flex-direction:column;gap:20px;text-align:left}}\
 .kform-msg{{font-size:13px;font-weight:600;min-height:18px;text-align:center}}\
 .kok{{color:#22c55e}}.kerr{{color:#f87171}}\
 .kcap{{font-size:12px;text-align:center;opacity:.75;margin-top:8px}}\
-.kqr{{display:block;margin:0 auto;width:100%;max-width:200px}}\n.kbc-save{{display:block;width:max-content;margin:14px auto 0;padding:11px 22px;border-radius:999px;background:{a};color:#fff;font-size:14px;font-weight:700;text-decoration:none}}\n.klink{{display:flex;flex-wrap:wrap;align-items:center;gap:12px;width:100%;max-width:100%;margin:8px 0;padding:14px 18px;border-radius:14px;background:{a}b3;color:#fff;text-align:left}}\n.klink-ico{{font-size:18px;line-height:1;flex:0 0 1.5em;text-align:center}}\n.klink-label{{font-size:15px;font-weight:700;flex:1 1 auto;word-break:break-word}}\n.klink-desc{{display:block;flex-basis:100%;font-size:12px;font-weight:500;opacity:.85;margin-top:2px}}\n.kavatar{{text-align:center}}\n.kavatar-mono{{width:84px;height:84px;border-radius:50%;margin:0 auto 12px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:800;color:#fff;background:{a};box-shadow:0 0 0 3px {a}55}}\n.ktitle{{text-align:center}}\n"
+.kqr{{display:block;margin:0 auto;width:100%;max-width:200px}}\n.kbc-save{{display:block;width:max-content;margin:14px auto 0;padding:11px 22px;border-radius:999px;background:{a};color:#fff;font-size:14px;font-weight:700;text-decoration:none}}\n.klink{{display:flex;flex-wrap:wrap;align-items:center;gap:12px;width:100%;max-width:100%;margin:8px 0;padding:14px 18px;border-radius:14px;background:{a}b3;color:#fff;text-align:left}}\n.klink-ico{{font-size:18px;line-height:1;flex:0 0 1.5em;text-align:center}}\n.klink-label{{font-size:15px;font-weight:700;flex:1 1 auto;word-break:break-word}}\n.klink-desc{{display:block;flex-basis:100%;font-size:12px;font-weight:500;opacity:.85;margin-top:2px}}\n.kavatar{{text-align:center}}\n.kavatar-mono{{width:84px;height:84px;border-radius:50%;margin:0 auto 12px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:800;color:#fff;background:{a};box-shadow:0 0 0 3px {a}55}}\n.ktitle{{text-align:center}}\n.kbadge{{display:inline-block;padding:6px 14px;border-radius:999px;font-size:12px;font-weight:700;background:{a}22;border:1px solid {a}55}}\n.kbtn-ghost{{background:transparent;border:1px solid {a}66;color:inherit}}\n.kdual{{display:flex;flex-direction:column;gap:10px}}\n.kstats{{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}}\n.kstat{{flex:1 1 90px;max-width:180px;text-align:center;padding:12px 8px;background:{a}14;border:1px solid {a}33;border-radius:12px}}\n.kstat-ico{{font-size:18px;display:block;margin-bottom:2px}}\n.kstat-val{{font-size:20px;font-weight:800;display:block}}\n.kstat-label{{font-size:11px;opacity:.8;display:block}}\n.kactiongrid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}}\n.kaction{{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 8px;background:{a}14;border:1px solid {a}33;border-radius:12px}}\n.kaction-ico{{font-size:22px}}\n.kaction-label{{font-size:12px;font-weight:600}}\n.kcardgrid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}}\n.kcard{{background:{a}14;border:1px solid {a}33;border-radius:12px;padding:14px;text-align:left}}\n.kcard-ico{{font-size:22px;display:block;margin-bottom:4px}}\n.kcard-title{{font-size:14px;font-weight:700;margin:0 0 4px}}\n.kcard-desc{{font-size:13px;line-height:1.5;opacity:.85;margin:0}}\n.kcard-price{{display:inline-block;margin-top:8px;font-size:14px;font-weight:800;color:{a}}}\n.kchips{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}}\n.kchip{{font-size:12px;font-weight:600;padding:6px 12px;border-radius:999px;background:{a}1f;border:1px solid {a}40}}\n.ktrust-text{{font-size:12px;text-align:center;opacity:.85;margin:0}}\n.kquote blockquote{{font-size:14px;line-height:1.6;font-style:italic;margin:0;text-align:center}}\n.kreview-head{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;margin-bottom:8px}}\n.kstars{{color:{a};font-weight:800}}\n.kreview-count,.kreview-source{{font-size:12px;opacity:.8}}\n.kreview-quote{{font-size:13px;line-height:1.5;opacity:.85;margin:4px 0;text-align:center}}\n.klist{{display:flex;flex-direction:column;gap:8px}}\n.kitem{{display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.5}}\n.kitem-ico{{flex:0 0 1.2em;text-align:center;color:{a}}}\n.kcountdown{{text-align:center}}\n.kcountdown-label{{font-size:12px;text-transform:uppercase;letter-spacing:.5px;opacity:.8;margin:0 0 4px}}\n.kcountdown-date{{font-size:24px;font-weight:800;margin:0}}\n.kinfo{{text-align:center}}\n.kinfo-title{{font-size:15px;font-weight:700;margin:0 0 10px}}\n.kinfo-row{{display:flex;justify-content:center;gap:10px;font-size:13px;margin:4px 0}}\n.kinfo-key{{opacity:.7;font-weight:600}}\n.kinfo-val{{font-weight:600}}\n.kmedia{{text-align:center}}\n.kmedia-ph{{width:100%;max-width:320px;margin:0 auto 10px;padding:28px;border-radius:12px;background:{a}14;border:1px dashed {a}55;font-size:28px}}\n.kmedia-title{{font-size:15px;font-weight:700;margin:0 0 4px}}\n.kmedia-sub{{font-size:13px;opacity:.85;margin:0}}\n.kmosaic{{display:flex;justify-content:center;margin-bottom:8px}}\n.kmosaic-dot{{width:26px;height:26px;border-radius:50%;background:{a};margin-left:-8px;border:2px solid {a}55}}\n.kpricing{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}}\n.ktier{{background:{a}14;border:1px solid {a}33;border-radius:12px;padding:14px}}\n.kprice-big{{font-size:26px}}\n.kprogress-bar{{width:100%;max-width:420px;height:10px;border-radius:999px;background:{a}22;margin:0 auto 8px;overflow:hidden}}\n.kprogress-fill{{height:100%;background:{a};border-radius:999px}}\n.kprogress-meta{{font-size:12px;opacity:.85;margin:0;text-align:center}}\n"
     )
 }
 
@@ -1279,7 +2363,7 @@ mod tests {
     #[test]
     fn unknown_block_types_are_ignored_not_fatal() {
         let r = render(
-            &json!([{"type":"action_grid_2x2"},{"type":"nope","x":1},{"type":""}]),
+            &json!([{"type":"no_such_block"},{"type":"nope","x":1},{"type":""}]),
             &[],
             &opts(),
         );
@@ -1635,8 +2719,12 @@ mod t_fc4d9e05_link_blocks_render {
         ] {
             assert!(renders_type(ty), "{ty}");
         }
-        assert!(!renders_type("stat_row"), "stat_row has no renderer");
-        // The catalogue's own decorative types stay honestly marked as not rendered.
+        assert!(renders_type("stat_row"), "stat_row renders now");
+        assert!(renders_type("action_grid_2x2"));
+        assert!(renders_type("social_strip"));
+        assert!(renders_type("pricing_table"));
+        assert!(renders_type("progress_bar"));
+        // A decorative type nobody ships a renderer for stays honestly unrendered.
         assert!(!renders_type("concert_header"));
     }
 
@@ -1728,5 +2816,78 @@ mod t_fc4d9e05_link_blocks_render {
                 "a console alias points at '{target}', which the public renderer cannot draw"
             );
         }
+    }
+
+    #[test]
+    fn every_shipped_catalogue_block_type_has_a_renderer() {
+        // The 54-template library lives in `theme_endpoint.rs`'s `list_templates` `json!` array.
+        // Every layout block there is spelled `{"type":"…"}` (the template's own `"type": …` has a
+        // space after the colon, so it does not collide). Fail the build the moment a template
+        // ships a block the public renderer cannot draw.
+        const CAT: &str = include_str!("handlers/theme_endpoint.rs");
+        let mut types = Vec::new();
+        let mut rest = CAT;
+        while let Some(pos) = rest.find("{\"type\":\"") {
+            rest = &rest[pos + 9..];
+            let Some(close) = rest.find('"') else { break };
+            let ty = &rest[..close];
+            if !ty.is_empty() && !types.contains(&ty.to_string()) {
+                types.push(ty.to_string());
+            }
+            rest = &rest[close + 1..];
+        }
+        assert!(
+            types.len() >= 90,
+            "parsed only {} block types from the catalogue: {:?}",
+            types.len(),
+            types
+        );
+        for ty in &types {
+            assert!(
+                renders_type(ty),
+                "a shipped template block '{ty}' has no renderer"
+            );
+        }
+    }
+
+    #[test]
+    fn a_full_template_lays_out_block_for_block() {
+        // `biz_executive` is the card that failed before this fix: its `action_grid_2x2` and
+        // `social_strip` rendered nothing. Every one of its five blocks must now produce markup in
+        // the same order, and the new layout families must ship their CSS.
+        let blocks = json!([
+            {"type":"avatar","style":"circle_glow","size":"large","catchphrase":"Executive Profile"},
+            {"type":"title_block","headline":"CEO & Founder","subtitle":"@ SwiftSoftware"},
+            {"type":"action_grid_2x2","items":[
+                {"icon":"📞","label":"Direct Line","action":"tel:"},
+                {"icon":"📅","label":"Schedule","action":"cal:"},
+                {"icon":"📧","label":"InMail","action":"mailto:"},
+                {"icon":"💼","label":"Portfolio","action":"link:"}
+            ]},
+            {"type":"glass_bio","content":"Building the next generation of multi-tenant SaaS platforms."},
+            {"type":"social_strip","platforms":["linkedin","twitter"]}
+        ]);
+        let r = render(&blocks, &[], &opts());
+        assert_eq!(
+            r.rendered,
+            vec![
+                "avatar",
+                "title_block",
+                "action_grid_2x2",
+                "glass_bio",
+                "social_strip"
+            ],
+            "section: {}",
+            r.section
+        );
+        assert!(r.section.contains("Direct Line"), "{}", r.section);
+        assert!(r.section.contains("linkedin"), "{}", r.section);
+        assert!(
+            r.section.contains("Building the next generation"),
+            "{}",
+            r.section
+        );
+        assert!(r.css.contains(".kactiongrid"), "{}", r.css);
+        assert!(r.css.contains(".kchips"), "{}", r.css);
     }
 }

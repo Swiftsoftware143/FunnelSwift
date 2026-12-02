@@ -3155,13 +3155,18 @@ function MFC(data){
   var c=card||{card_type:"bio",accent_color:"#8b5cf6",bg_color:"#0f172a",text_color:"#ffffff",button_bg_color:"#1e293b",button_text_color:"#ffffff",template_type:"default",slug:"",title:""};
   if(tpl){
     c.card_type=tpl.type; c.template_type=tpl.type;
-    if(tpl.preview_colors){c.accent_color=tpl.preview_colors[1];c.bg_color=tpl.preview_colors[0];}
+    if(tpl.preview_colors){c.accent_color=tpl.preview_colors[1];c.bg_color=tpl.preview_colors[0];if(tpl.preview_colors[2])c.text_color=tpl.preview_colors[2];}
     c.title=tpl.name||"";
     if(tpl.layout_blocks&&tpl.layout_blocks.length){
+      // Carry the template's LAYOUT, not just its name (kanban t_e70c57a6): a customer picks a
+      // template and must get something that looks like the preview, block for block. mcBlocks is
+      // seeded from c.layout_blocks a few lines below, so store a deep copy here.
+      c.layout_blocks=JSON.parse(JSON.stringify(tpl.layout_blocks));
       var lb=tpl.layout_blocks[0];
       if(lb.catchphrase) c.tagline=lb.catchphrase;
-      if(lb.title) c.title=lb.title;
-      c.bio=lb.title||""; c.meta_description=lb.subtitle||lb.message||"";
+      if(lb.headline) c.title=lb.headline;
+      else if(lb.title) c.title=lb.title;
+      c.bio=lb.headline||lb.title||""; c.meta_description=lb.subtitle||lb.message||"";
     }
   }
 
