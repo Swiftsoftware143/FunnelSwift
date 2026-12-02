@@ -1,0 +1,1270 @@
+function QRC(c){
+  O("QR code: "+(c.title||c.slug||"card"),function(){
+    var box=El("div",{style:"text-align:center;padding:12px;border:1px solid #e2e8f0;border-radius:10px;min-height:120px"});
+    box.innerHTML='<p style="font-size:12px;color:#64748b;margin:0">Preparing the code\u2026</p>';
+    $("mb").appendChild(box);
+    api("/api/v1/kinetic/qr",{method:"POST",body:JSON.stringify({card_id:c.id,title:c.title||c.slug})})
+    .then(function(row){
+      if(!row||!row.id) throw new Error("The server did not return a QR code.");
+      var png="/api/v1/kinetic/qr/"+encodeURIComponent(row.id)+"/png";
+      var svg="/api/v1/kinetic/qr/"+encodeURIComponent(row.id)+"/svg";
+      box.innerHTML='<img alt="QR code for '+(c.slug||"this card")+'" src="'+png+'" style="width:240px;height:240px;display:block;margin:0 auto">'
+        +'<p style="font-size:11px;color:#64748b;margin:6px 0 0">Scan to open <b>'+X(c.title||c.slug||"")+'</b>. Right-click the image to save it, or use the buttons below.</p>';
+      var f=$("mf");
+      f.appendChild(El("a",{"class":"btn","href":png,"download":(c.slug||"card")+"-qr.png",style:"text-decoration:none"},"Download PNG"));
+      f.appendChild(El("a",{"class":"btn","href":svg,"download":(c.slug||"card")+"-qr.svg",style:"text-decoration:none"},"Download SVG"));
+      f.appendChild(El("button",{"class":"btn",onclick:function(){
+        var link=location.origin+png;
+        if(navigator.clipboard&&navigator.clipboard.writeText){
+          navigator.clipboard.writeText(link).then(function(){$("mm").className="msg ok";$("mm").textContent="Image link copied \u2014 paste it into a QR Code block or any image field.";},function(){$("mm").textContent=link;});
+        } else { $("mm").textContent=link; }
+      }},"Copy image link"));
+      f.appendChild(El("button",{"class":"btn","onclick":C},"Close"));
+    }).catch(function(e){
+      box.innerHTML='<p style="font-size:13px;color:#dc2626;margin:0">'+X((e&&e.message)||"Could not make a QR code for this card.")+'</p>'
+        +'<p style="font-size:11px;color:#64748b;margin:8px 0 0">A workspace on the free plan holds one QR code; the paid plans hold more.</p>';
+      $("mf").appendChild(El("button",{"class":"btn",onclick:C},"Close"));
+    });
+  });
+}
+var KCB={cards:[],templates:[],themes:[],tab:"my"}; // Kinetic Card Binder state
+// The card editor's working copy of the card's `layout_blocks` (kanban t_114b706b). Module level on
+// purpose: the modal builder FILLS it and SC2 — the card modal's save function — SENDS it, and a
+// `var` inside the builder would be invisible to the save.
+var mcBlocks=[];
+
+/* === PLAN GATING — premium themes / templates =====================
+   The server sends EVERY theme and template with "tier" ("free"/"premium")
+   and "locked" (true when the caller's plan lacks the premium_themes feature).
+   Locked tiles keep their preview but carry a 🔒 badge in the tile's
+   upper-right corner and never apply — clicking them opens the upgrade prompt
+   (the same modal/CTA used for other plan limits). A 402 from the API also
+   raises this prompt, so the UI stays correct even if "locked" is stale. */
+function KCUP(msg){
+  if(!msg) msg="This is a premium item. Upgrade to unlock it.";
+  O("Upgrade Required",function(){
+    $("mb").innerHTML='<div style="text-align:center;padding:20px"><p style="font-size:15px;color:#1e1b4b;margin-bottom:16px">'+X(msg)+'</p><button class="btn" onclick="C();S(\'upgrade\')" style="padding:12px 24px;font-size:14px">View Plans &amp; Upgrade</button></div>';
+  });
+}
+function KCPremium(it){return !!(it&&it.locked);}
+/* Plan flag lookup: does the signed-in tenant's active plan grant `has_card_gating`?
+   Comes from /api/v1/auth/me -> current_plan.features.card_gating (the jsonb key
+   features.rs maps has_card_gating to). Unknown/absent => false, so a caller whose
+   plan is missing the flag sees the locked treatment. */
+function KCGating(){
+  var f=U&&U.current_plan&&U.current_plan.features;
+  if(!f) return false;
+  var v=f.card_gating;
+  return v===true||v==="true"||v===1||v==="1";
+}
+
+/* Plan gate for the Kinetic Cards surface, the same shape as the Analytics gate above.
+   `max_cards` is the plan's own column: 0 means the plan does not grant card pages AT ALL
+   (Capture Free and Capture Starter both ship 0), a NEGATIVE value is this app's "unlimited"
+   sentinel and a NULL/missing value is "not stated", so neither of those may be read as "none".
+   Without this, a workspace on such a plan is shown Create Card, the card subdomain, the custom
+   domain and the page-metadata form — controls whose only possible answer is the middleware's 402.
+   A backend refusal with no honest UI in front of it is the defect; this is the screen. */
+function HKCARDS(){
+  var p=U&&U.current_plan;
+  if(!p) return true;                        // unknown plan: let the API be the judge
+  var n=(p.max_cards===undefined||p.max_cards===null)?null:Number(p.max_cards);
+  if(n===null||isNaN(n)) return true;        // not stated on this plan: do not invent a refusal
+  return n!==0;                              // -1 is unlimited, so "not zero" is the correct test
+}
+function LKC(){
+  if(!HKCARDS()){
+    $("ct").innerHTML='<div class="cc"><h3>Kinetic Cards</h3>'
+      +'<p style="color:#64748b;font-size:13px;padding:4px 0">Card pages — including the card '
+      +'subdomain, a custom domain and the page metadata — are part of the paid plans. This '
+      +'workspace is on <strong>'+X((U&&U.current_plan&&U.current_plan.name)||"the free plan")
+      +'</strong>.</p>'
+      +'<button class="btn btn-p" onclick="S(\'upgrade\')" style="margin-top:8px">See the plans</button></div>';
+    return;
+  }
+  LC();
+}
+function LC(){
+  // Load everything in parallel
+  Promise.all([
+    api("/api/v1/kinetic/cards"),
+    api("/api/v1/kinetic/templates"),
+    api("/api/v1/kinetic/themes"),
+    api("/api/v1/settings"),
+    /* Card activity: the SAME rollup the public card tracker writes (POST /card/:id/track). Its own
+       catch keeps a metrics hiccup from blanking the card list; the strip below renders whatever it
+       answers, so the number is read from the database and never asserted. */
+    api("/api/v1/kinetic/metrics").catch(function(){return {};})
+  ]).then(function(r){
+    KCB.cards=(r[0]&&r[0].cards)?r[0].cards:(Array.isArray(r[0])?r[0]:[]);
+    KCB.templates=(r[1]&&r[1].templates)?r[1].templates:(Array.isArray(r[1])?r[1]:[]);
+    KCB.themes=Array.isArray(r[2])?r[2]:[];
+    KCB.metrics=(r[4]&&typeof r[4]==="object")?r[4]:{};
+    var s={}; r[3].forEach(function(x){s[x.key]=x.value;});
+    KCB.subdomain=s.subdomain||""; KCB.custom_domain=s.custom_domain||"";
+    LCR();
+  }).catch(function(e){
+    if(e&&e.message==="upgrade_required") return;
+    showMsg((e&&e.message)||"Failed to load cards","me");
+  });
+}
+
+function LCR(){
+  var t=KCB.tab; // "my" or "tpl"
+  /* Card activity for THIS workspace (GET /api/v1/kinetic/metrics): views and clicks summed from
+     kinetic_card_daily_stats, leads captured by a card. The route had no caller anywhere in the
+     console, so the activity the public tracker recorded was invisible to the operator. The strip
+     renders only what the API answered. */
+  var M=KCB.metrics||{};
+  var mh='';
+  if(typeof M.views==="number"||typeof M.clicks==="number"||typeof M.leads==="number"){
+    mh='<div id="lc-metrics" style="display:flex;gap:22px;flex-wrap:wrap;align-items:center;margin-bottom:14px;padding:10px 14px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc">'
+      +'<span style="font-size:12px;font-weight:600;color:#64748b">Card activity</span>'
+      +'<span style="font-size:13px;color:#334155"><strong>'+X(String(M.views||0))+'</strong> views</span>'
+      +'<span style="font-size:13px;color:#334155"><strong>'+X(String(M.clicks||0))+'</strong> clicks</span>'
+      +'<span style="font-size:13px;color:#334155"><strong>'+X(String(M.leads||0))+'</strong> leads captured</span>'
+      +'</div>';
+  }
+  var h='<div class="cc">'+mh+'<div id="lc-tabs" style="display:flex;gap:0;margin-bottom:16px;border-bottom:2px solid #e2e8f0">';
+  h+='<a id="lc-tab-my" class="lc-tab '+(t==="my"?"lc-tab-a":"")+'" href="#">My Cards ('+KCB.cards.length+')</a>';
+  h+='<a id="lc-tab-tpl" class="lc-tab '+(t==="tpl"?"lc-tab-a":"")+'" href="#">Template Library ('+KCB.templates.length+')</a>';
+  h+='</div><div id="lc-body"></div></div>';
+  $("ct").innerHTML=h;
+
+  // Bind tab clicks
+  $("lc-tab-my").onclick=function(e){e.preventDefault();KCB.tab="my";LCR();};
+  $("lc-tab-tpl").onclick=function(e){e.preventDefault();KCB.tab="tpl";LCR();};
+
+  if(t==="tpl") LCT(); else LCM();
+}
+
+/* === My Cards === */
+/* ── Per-card analytics, campaign labels and the tracking link (2026-10-26) ──────────────────
+   Three routes had NO caller in any console: GET /api/v1/card-analytics/:card_id,
+   PUT /api/v1/card-analytics/:card_id/utm and GET /api/v1/card-analytics/:card_id/tracking-url.
+   The Analytics tab reads the TENANT-WIDE /api/v1/analytics/overview, so a customer could see a
+   workspace total and never one card's numbers, could not label a campaign, and had no way to get
+   the link that carries the label. This panel is the caller for all three.
+   Every figure is the API's own; saving re-reads the tracking URL from the server, so what the
+   screen shows is what the database holds. A refusal (the analytics feature is a paid-plan
+   entitlement) is shown in the server's own words rather than hidden behind an empty panel. */
+function CARDAN(c){
+  var id=encodeURIComponent(c.id);
+  var mb=$("mb"); mb.innerHTML=""; $("mf").innerHTML="";
+  $("mm").className="msg"; $("mm").textContent="";
+  $("mt").textContent="Analytics \u2014 "+(c.title||c.slug||"card");
+  $("mod").classList.add("sh");
+  mb.innerHTML='<p style="color:#64748b;font-size:13px">Loading this card\u2019s numbers\u2026</p>';
+
+  function say(t,bad){ $("mm").className=bad?"msg me":"msg ms"; $("mm").textContent=t; }
+
+  function paint(a,tr){
+    function stat(l,v){return '<div style="text-align:center;min-width:74px"><div style="font-size:20px;font-weight:700;color:#0f172a">'+X(String(v))+'</div><div style="font-size:11px;color:#64748b">'+X(l)+'</div></div>';}
+    var h='<div style="display:flex;gap:14px;justify-content:space-between;flex-wrap:wrap;padding:12px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;margin-bottom:14px">'
+      +stat("Views",a.total_views||0)+stat("Clicks",a.total_clicks||0)+stat("Shares",a.total_shares||0)+stat("Exits",a.total_leaves||0)
+      +stat("Unique visitors",a.unique_visitors||0)+stat("Today",a.today_views||0)+stat("This week",a.this_week_views||0)+'</div>';
+
+    var d=a.daily_stats||[];
+    h+='<h4 style="font-size:13px;margin:0 0 6px">Recent days</h4>';
+    if(!d.length){h+='<p style="font-size:12px;color:#94a3b8;margin:0 0 12px">Nothing recorded yet \u2014 this fills in as the card is viewed.</p>';}
+    else{
+      h+='<table style="width:100%;font-size:12px;border-collapse:collapse;margin-bottom:12px"><tr style="color:#64748b;text-align:left"><th style="padding:3px 6px;font-weight:600">Day</th><th style="font-weight:600">Views</th><th style="font-weight:600">Clicks</th></tr>';
+      d.slice(0,14).forEach(function(r){h+='<tr style="border-top:1px solid #f1f5f9"><td style="padding:3px 6px">'+X(String(r.date||""))+'</td><td>'+X(String(r.views||0))+'</td><td>'+X(String(r.clicks||0))+'</td></tr>';});
+      h+='</table>';
+    }
+
+    var L=a.top_locations||[];
+    h+='<h4 style="font-size:13px;margin:8px 0 6px">Where the views come from</h4>';
+    if(!L.length){h+='<p style="font-size:12px;color:#94a3b8;margin:0 0 12px">No geography recorded yet.</p>';}
+    else{h+='<div style="font-size:12px;color:#334155;margin-bottom:12px">'+L.slice(0,8).map(function(r){return X([r.city,r.region,r.country].filter(Boolean).join(", ")||"\u2014")+' \u2014 '+X(String(r.count||0));}).join("<br>")+'</div>';}
+
+    var EV={view:"Viewed the card",click:"Clicked a link",button_click:"Clicked a button",link_click:"Clicked a link",share:"Shared the card",qr_scan:"Scanned the QR code",nfc_tap:"Tapped the NFC tag",form_submit:"Sent the form",leave:"Left without clicking"};
+    var E=a.events_by_type||[];
+    if(E.length){h+='<h4 style="font-size:13px;margin:8px 0 6px">What visitors did</h4><div style="font-size:12px;color:#334155;margin-bottom:12px">'+E.map(function(r){return X(EV[r.event_type]||String(r.event_type||"\u2014"))+' \u2014 '+X(String(r.count||0));}).join("<br>")+'</div>';}
+
+    var US=a.utm_sources||[];
+    h+='<h4 style="font-size:13px;margin:8px 0 6px">Campaign labels that brought visits</h4>';
+    if(!US.length){h+='<p style="font-size:12px;color:#94a3b8;margin:0 0 12px">No labelled visits yet. Fill the labels in below and share the tracking link.</p>';}
+    else{h+='<div style="font-size:12px;color:#334155;margin-bottom:12px">'+US.map(function(r){return X([r.utm_source,r.utm_medium,r.utm_campaign].filter(Boolean).join(" / ")||"\u2014")+' \u2014 '+X(String(r.count||0));}).join("<br>")+'</div>';}
+
+    h+='<hr style="border:none;border-top:1px solid #e2e8f0;margin:16px 0">'
+      +'<h4 style="font-size:13px;margin:0 0 4px">Campaign labels</h4>'
+      +'<p style="font-size:12px;color:#64748b;margin:0 0 6px">Saved on this card. Every visit through the tracking link below is filed under these labels, which is what fills the list above.</p>';
+    [["utm_source","Source","e.g. newsletter"],["utm_medium","Medium","e.g. email"],["utm_campaign","Campaign","e.g. spring-launch"],["utm_content","Content","optional"],["utm_term","Term","optional"]].forEach(function(x){
+      h+='<label style="display:block;font-size:11px;color:#64748b;margin:6px 0 2px">'+X(x[1])+'</label>'
+        +'<input id="utm-'+x[0]+'" type="text" placeholder="'+X(x[2])+'" value="'+X((tr&&tr[x[0]])||"")+'" style="width:100%;padding:7px 9px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px">';
+    });
+    h+='<button class="btn" id="utm-save" style="margin-top:10px">Save campaign labels</button>'
+      +'<div style="margin-top:14px"><label style="display:block;font-size:11px;color:#64748b;margin-bottom:2px">Tracking link for this card</label>'
+      +'<div style="display:flex;gap:6px"><input id="utm-url" type="text" readonly value="'+X((tr&&(tr.tracking_url||tr.url))||"")+'" style="flex:1;padding:7px 9px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;background:#f8fafc">'
+      +'<button class="btn btn-o" id="utm-copy">Copy</button></div>'
+      +'<p style="font-size:11px;color:#94a3b8;margin:6px 0 0">Share this link. The labels ride in its query string, so each visit is counted under them.</p></div>';
+    mb.innerHTML=h;
+
+    $("utm-save").onclick=function(){
+      var body={};
+      ["utm_source","utm_medium","utm_campaign","utm_content","utm_term"].forEach(function(k){
+        var el=$("utm-"+k); var v=el?String(el.value||"").trim():""; body[k]=v?v:null;
+      });
+      $("utm-save").disabled=true; say("Saving\u2026",false);
+      api("/api/v1/card-analytics/"+id+"/utm",{method:"PUT",body:JSON.stringify(body)})
+        .then(function(){
+          return api("/api/v1/card-analytics/"+id+"/tracking-url").then(function(t2){
+            var el=$("utm-url"); if(el){var nu=(t2&&(t2.tracking_url||t2.url))||""; if(nu) el.value=nu;}
+            say("Campaign labels saved \u2014 the tracking link above now carries them.",false);
+          });
+        })
+        .catch(function(e){say((e&&e.message)||"The server did not accept those labels.",true);})
+        .then(function(){ $("utm-save").disabled=false; });
+    };
+    $("utm-copy").onclick=function(){
+      var el=$("utm-url"); if(!el||!el.value) return;
+      el.select();
+      var done=function(){say("Tracking link copied.",false);};
+      if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(el.value).then(done,function(){try{document.execCommand("copy");done();}catch(e){}});}
+      else{try{document.execCommand("copy");done();}catch(e){say("Select the link above and copy it.",true);}}
+    };
+  }
+
+  Promise.all([
+    api("/api/v1/card-analytics/"+id),
+    api("/api/v1/card-analytics/"+id+"/tracking-url").catch(function(){return null;})
+  ]).then(function(r){ paint(r[0]||{},r[1]||null); })
+    .catch(function(e){
+      var m=(e&&e.message)||"Could not load this card\u2019s analytics";
+      mb.innerHTML='<p style="font-size:13px;color:#991b1b">'+X(m)+'</p>'
+        +'<p style="font-size:12px;color:#64748b">Analytics is part of the paid plans. The screen shows the server\u2019s own answer, so nothing here is guessed.</p>';
+    });
+}
+
+function LCM(){
+  var b=$("lc-body"); b.innerHTML="";
+  var cards=KCB.cards;
+
+  // Create button
+  var bar=El("div",{style:"display:flex;gap:8px;margin-bottom:16px"});
+  bar.appendChild(El("button",{"class":"btn",onclick:function(){MFC()}},"+ Create Card"));
+  bar.appendChild(El("button",{"class":"btn btn-o",onclick:function(){KCB.tab="tpl";LCR();}},"Browse Templates"));
+  b.appendChild(bar);
+
+  if(!cards.length){b.appendChild(El("p",{style:"color:#64748b;text-align:center;padding:20px"},"No cards yet. Create one or pick a template."));}
+  else{
+    var grd=El("div",{"class":"grd"});
+    cards.forEach(function(c){
+      var it=El("div",{"class":"it"});
+      // Type badge — label + colour come from the ONE card-type list (CARD_TYPES / t_747b4dd6);
+      // a stored value outside it renders as its raw id in the neutral colour.
+      var tc=c.template_type||c.card_type||"default";
+      var tcLabel=CARD_TYPE_LABEL, tcColor=CARD_TYPE_COLOR;
+
+      it.innerHTML='<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px"><h4>'+X(c.title||"Untitled")+'</h4><span style="font-size:10px;padding:2px 6px;border-radius:4px;background:'+(tcColor[tc]||"#64748b")+'15;color:'+(tcColor[tc]||"#64748b")+';font-weight:600">'+(tcLabel[tc]||tc)+'</span></div>';
+      it.innerHTML+='<p style="font-size:11px;color:#94a3b8">/'+(c.slug||"")+'</p>';
+      if(c.bio) it.innerHTML+='<p style="font-size:12px;color:#64748b;margin-top:6px;line-height:1.4">'+X(c.bio.slice(0,80))+(c.bio.length>80?"...":"")+'</p>';
+      it.innerHTML+='<p style="font-size:11px;color:#94a3b8;margin-top:4px">Views: '+(c.view_count||0)+'</p>';
+
+      var act=El("div",{"class":"act"});
+      act.appendChild(El("button",{"class":"btn btn-sm",onclick:function(){MFC(c)}},"Edit"));
+      var kurl=(KCB&&KCB.subdomain)?("https://"+KCB.subdomain+".kntcrd.com/"):"https://kntcrd.com/";
+      act.appendChild(El("button",{"class":"btn btn-sm",onclick:function(){window.open(kurl+(c.slug||"")+"?preview=1","_blank")}},"Preview"));
+      act.appendChild(El("a",{"class":"btn btn-sm btn-o",style:"text-decoration:none",href:kurl+(c.slug||""),target:"_blank"},"View"));
+      act.appendChild(El("button",{"class":"btn btn-sm",onclick:function(){QRC(c)}},"QR"));
+      act.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:function(){CARDAN(c)}},"Analytics"));
+      act.appendChild(El("button",{"class":"btn btn-sm btn-r",onclick:function(){DC(c.id)}},"Del"));
+      it.appendChild(act);
+      grd.appendChild(it);
+    });
+    b.appendChild(grd);
+  }
+
+  // Domain Settings
+  b.appendChild(El("hr",{style:"margin:24px 0;border-color:#e2e8f0"}));
+  b.appendChild(El("h4",{style:"font-size:14px;color:#1e1b4b;margin-bottom:6px"},"Your Card Domain"));
+  b.appendChild(El("p",{style:"color:#64748b;font-size:12px;margin-bottom:12px"},"Your cards are published at <b>https://"+((KCB&&KCB.subdomain)?X(KCB.subdomain)+".kntcrd.com/":"kntcrd.com/")+"your-slug</b>"));
+  var df=El("div",{id:"lc-df"});
+  df.innerHTML='<div class="fld"><label>Your Subdomain</label><div style="display:flex;gap:6px;align-items:center"><input id="lc-sub" value="'+X(KCB.subdomain||"")+'" placeholder="yourname" style="flex:1;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px" oninput="if(this.value){this.value=this.value.toLowerCase().replace(/[^a-z0-9-]/g,\'\')}"><span style="color:#94a3b8;font-size:13px">.kntcrd.com</span></div><p style="font-size:11px;color:#94a3b8;margin-top:4px">3-63 characters — lowercase letters, numbers, hyphens. Your cards then serve from <b id="lc-sub-preview">'+((KCB.subdomain)?X(KCB.subdomain)+".kntcrd.com/your-slug":"yourname.kntcrd.com/your-slug")+'</b></p></div>';
+  // t_7caf7873: this footer control is appended BELOW every markup write on the same parent.
+  // A parent markup write re-parses its subtree, recreating children that were appended before
+  // it WITHOUT their property-assigned handlers — the control then renders dead on the served
+  // page: a click issues no request and shows no message. Keep appends after the last write.
+  df.innerHTML+='<div class="fld"><label>Custom Domain (optional)</label><input id="lc-cd" value="'+X(KCB.custom_domain)+'" placeholder="mybrand.com" style="width:100%;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px"><p style="font-size:11px;color:#94a3b8;margin-top:4px">Point your domain to kntcrd.com with a CNAME record</p></div>';
+  df.appendChild(El("button",{"class":"btn",onclick:function(){LCSV()}},"Save Subdomain"));
+  df.appendChild(El("button",{"class":"btn",onclick:function(){LCSD()}},"Save Custom Domain"));
+  // Prefill the custom domain from its dedicated endpoint (was read from a settings blob only).
+  api("/api/v1/kinetic/custom-domain").then(function(d){
+    if(d&&d.custom_domain&&$("lc-cd")) $("lc-cd").value=d.custom_domain;
+  }).catch(function(){});
+
+  // ── Card site metadata — GET/PUT /api/v1/kinetic/site-meta (kanban t_4cc3f695) ──
+  var smBox=El("div",{style:"margin-top:10px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px"});
+  smBox.appendChild(El("label",{style:"font-size:11px;font-weight:600;color:#475569;display:block;margin-bottom:6px"},"Card site metadata"));
+  smBox.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin:0 0 6px"},"Open Graph / favicon / analytics for your public card pages."));
+  var SM_KEYS=[["og_title","og:title"],["og_description","og:description"],["og_image","og:image URL"],["favicon_url","Favicon URL"],["twitter_handle","Twitter handle"],["google_analytics_id","Google Analytics id"],["facebook_pixel_id","Facebook pixel id"],["theme_color","Theme color"]];
+  SM_KEYS.forEach(function(f){
+    var fld=El("div",{"class":"fld"});
+    fld.appendChild(El("label",null,f[1]));
+    fld.appendChild(El("input",{id:"mc-sm-"+f[0],placeholder:f[1],style:"width:100%;padding:6px 8px;font-size:12px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box"}));
+    smBox.appendChild(fld);
+  });
+  var smMsg=El("span",{style:"font-size:10px;margin-left:8px;color:#64748b"});
+  var smSave=El("button",{"class":"btn",type:"button",style:"font-size:11px;padding:5px 12px"},"Save site metadata");
+  smSave.onclick=function(){
+    var payload={};
+    SM_KEYS.forEach(function(f){var el=$("mc-sm-"+f[0]);if(el&&el.value.trim())payload[f[0]]=el.value.trim();});
+    smMsg.style.color="#64748b";smMsg.textContent="Saving...";
+    api("/api/v1/kinetic/site-meta",{method:"PUT",body:JSON.stringify(payload)})
+      .then(function(){smMsg.style.color="#16a34a";smMsg.textContent="Saved \u2713";})
+      .catch(function(e){smMsg.style.color="#dc2626";smMsg.textContent=(e&&e.message)||"Could not save";});
+  };
+  smBox.appendChild(El("div",{style:"margin-top:2px"},[smSave,smMsg]));
+  df.appendChild(smBox);
+  api("/api/v1/kinetic/site-meta").then(function(m){
+    if(!m||typeof m!=="object")return;
+    SM_KEYS.forEach(function(f){var el=$("mc-sm-"+f[0]);if(el&&m[f[0]]!=null)el.value=String(m[f[0]]);});
+  }).catch(function(){});
+  var dm=El("div",{id:"lc-dm","class":"msg"});
+  b.appendChild(df);
+  b.appendChild(dm);
+}
+
+/* === Template Library === */
+function LCT(){
+  var b=$("lc-body"); b.innerHTML="";
+  var tpls=KCB.templates;
+
+  // Filter bar — the chip vocabulary is the ONE card-type list (t_747b4dd6); a chip is only shown
+  // when the catalogue actually carries that type (unchanged behaviour).
+  var filter=El("div",{style:"display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap;align-items:center"});
+  var allTypes=["all"].concat(CARD_TYPES.map(function(o){return o.v;}));
+  var typeLabels={all:"All"};
+  CARD_TYPES.forEach(function(o){typeLabels[o.v]=o.p;});
+  var vt=KCB.tplFilter||"all";
+
+  allTypes.forEach(function(ty){
+    if(ty!=="all"&&!tpls.some(function(t){return t.type===ty})) return;
+    var btn=El("button",{"class":"btn "+(vt===ty?"":"btn-o"),style:"padding:4px 10px;font-size:11px",onclick:function(){KCB.tplFilter=ty;LCT();}},typeLabels[ty]);
+    filter.appendChild(btn);
+  });
+  b.appendChild(filter);
+
+  var filtered=vt==="all"?tpls:tpls.filter(function(t){return t.type===vt;});
+
+  // Search
+  var search=El("input",{style:"width:100%;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;margin-bottom:12px",placeholder:"Search templates..."});
+  search.oninput=function(){
+    var q=search.value.toLowerCase();
+    document.querySelectorAll(".lc-tpl-card").forEach(function(el){
+      var n=(el.getAttribute("data-name")||"").toLowerCase();
+      var d=(el.getAttribute("data-desc")||"").toLowerCase();
+      el.style.display=(n.indexOf(q)>=0||d.indexOf(q)>=0)?"":"none";
+    });
+  };
+  b.appendChild(search);
+
+  if(!filtered.length){b.appendChild(El("p",{style:"color:#64748b;text-align:center;padding:20px"},"No matching templates."));return;}
+
+  var grd=El("div",{"class":"grd"});
+  filtered.forEach(function(t){
+    var tc=t.preview_colors||["#0f172a","#4f46e5","#ffffff"];
+    var tplLocked=KCPremium(t);
+    var card=El("div",{"class":"it lc-tpl-card"+(tplLocked?" kc-locked":""),style:"position:relative;cursor:pointer;overflow:hidden;border:none;padding:0;border-radius:12px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.08);transition:all .2s"});
+    if(tplLocked) card.appendChild(El("span",{"class":"kc-lock kc-tpl-lock"},"🔒 PRO"));
+    card.setAttribute("data-name",t.name);
+    card.setAttribute("data-desc",t.description||"");
+    card.onmouseenter=function(){card.style.transform="translateY(-2px)";card.style.boxShadow="0 8px 25px rgba(0,0,0,.12)"};
+    card.onmouseleave=function(){card.style.transform="";card.style.boxShadow=""};
+
+    // Rich mini preview — shows actual layout structure, not just a color bar
+    var themeKey=t.theme_key||"midnight";
+    var th=KCB.themes.find(function(x){return x.id===themeKey;})||{};
+    var thBg=th.colors?th.colors.background:(th.gradient||"linear-gradient(135deg,"+tc[0]+","+tc[1]+")");
+    var previewContainer=El("div",{style:"padding:0"});
+    
+    // Preview canvas showing template structure
+    var pc=El("div",{style:"height:120px;position:relative;overflow:hidden;"});
+    pc.style.background=thBg;
+    
+    // Render layout blocks as miniature wireframe
+    var blocks=t.layout_blocks||[];
+    var previewHtml='<div style="position:absolute;inset:0;background:rgba(0,0,0,0.3);display:flex;flex-direction:column;justify-content:center;align-items:center;padding:12px">';
+    
+    blocks.forEach(function(blk){
+      if(blk.type==="avatar"){
+        previewHtml+='<div style="width:22px;height:22px;border-radius:50%;background:'+(th.colors?th.colors.button_bg:"rgba(255,255,255,.2)")+';margin-bottom:4px;box-shadow:0 0 8px rgba(255,255,255,.15)"></div>';
+      }
+      if(blk.type==="action_grid_2x2"){
+        previewHtml+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:3px;margin:4px 0;width:80%">';
+        for(var i=0;i<4;i++) previewHtml+='<div style="height:10px;border-radius:2px;background:rgba(255,255,255,.15)"></div>';
+        previewHtml+='</div>';
+      }
+      if(blk.type==="stacked_links"){
+        for(var j=0;j<3;j++) previewHtml+='<div style="height:8px;background:rgba(255,255,255,.15);border-radius:2px;margin:2px 0;width:80%"></div>';
+      }
+      if(blk.type==="hero"){
+        previewHtml+='<div style="height:6px;width:55%;background:rgba(255,255,255,.3);border-radius:1px;margin:2px 0"></div><div style="height:4px;width:35%;background:rgba(255,255,255,.15);border-radius:1px;margin:2px 0"></div>';
+      }
+      if(blk.type==="feature_grid"){
+        previewHtml+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:2px;margin:4px 0;width:85%">';
+        for(var k=0;k<4;k++) previewHtml+='<div style="height:8px;border-radius:1px;background:rgba(255,255,255,.1)"></div>';
+        previewHtml+='</div>';
+      }
+      if(blk.type==="urgency_badge"){
+        previewHtml+='<div style="padding:2px 8px;background:'+(tc[2])+';color:'+tc[0]+';border-radius:20px;font-size:6px;font-weight:700;margin:2px 0">'+X(blk.text||"").slice(0,12)+'</div>';
+      }
+      if(blk.type==="lead_form"){
+        previewHtml+='<div style="width:75%;margin:3px 0"><div style="height:7px;background:rgba(255,255,255,.15);border-radius:2px;margin:2px 0"></div><div style="height:9px;background:'+tc[1]+';border-radius:2px;margin-top:3px"></div></div>';
+      }
+      if(blk.type==="trust_bar"||blk.type==="trust_icons"||blk.type==="trust_ticker"){
+        previewHtml+='<div style="display:flex;gap:4px;margin:4px 0">';
+        for(var ti=0;ti<3;ti++) previewHtml+='<div style="height:6px;width:28px;border-radius:2px;background:rgba(255,255,255,.08)"></div>';
+        previewHtml+='</div>';
+      }
+    });
+    previewHtml+='</div>';
+    pc.innerHTML=previewHtml;
+    
+    // Glass overlay for depth
+    pc.innerHTML+='<div style="position:absolute;inset:0;background:linear-gradient(180deg,transparent 60%,rgba(0,0,0,0.4))"></div>';
+
+    previewContainer.appendChild(pc);
+    card.appendChild(previewContainer);
+
+    // Content section
+    var content=El("div",{style:"padding:14px"});
+    content.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><h4 style="font-size:13px;font-weight:700;color:#0f172a">'+X(t.name)+'</h4><span style="font-size:9px;color:#64748b;background:#f1f5f9;padding:1px 6px;border-radius:4px;font-weight:600">'+X(t.niche||t.category||"")+'</span></div>';
+    content.innerHTML+='<p style="font-size:11px;color:#64748b;line-height:1.4;margin-bottom:10px">'+X(t.description||"").slice(0,80)+(t.description&&t.description.length>80?"...":"")+'</p>';
+    
+    content.appendChild(El("button",{"class":"btn btn-sm",style:"width:100%",onclick:function(){
+      if(tplLocked){KCUP('The "'+X(t.name)+'" template is a premium template. Upgrade to Kinetic Pro to unlock premium templates.');return;}
+      MFC({template:t,slug:"",title:""});
+    }},tplLocked?"🔒 Locked — Upgrade":"Use Template"));
+    card.appendChild(content);
+    grd.appendChild(card);
+  });
+  b.appendChild(grd);
+}
+
+/* === Card Editor — Side-by-Side with Live Preview === */
+/* === THE card-type vocabulary — declared ONCE, here (kanban t_747b4dd6) ===
+   `kinetic_cards.template_type` has ONE value space: these underscore ids. This is what the save
+   path (`SC2` reads `#mc-type`), the card badges, the template-library chips, the admin list and the
+   preview's archetype styling all read — and the Rust side of the same list (`src/card_types.rs`,
+   `CARD_TYPES`) NORMALISES every write into it: the hyphenated card kinds other clients send as
+   `type`/`card_type` ("bio-link", "business-card", …) are API aliases, not a second value space.
+   Every other card-type map in this file is DERIVED from this one list, so there is no second copy
+   to drift; `card_types.rs` has a unit test that fails the build if the two lists stop matching.
+   Representability clause (the t_382c37c0 / t_adf187f9 class): a value stored by ANY path must stay
+   SELECTABLE in the control that edits it — when no option matches, the browser falls back to the
+   FIRST option, so a save that never touched the control would rewrite the row. An unknown stored
+   value is therefore appended rather than dropped.
+   `#mc-vp`'s list (VIDEO_PROVIDERS) is a separate control and stays where it is. */
+var CARD_TYPES=[
+  {v:"default",l:"Default",p:"Default",c:"#64748b"},
+  {v:"bio_link",l:"Bio Link",p:"Bio Links",c:"#4f46e5"},
+  {v:"business_card",l:"Business Card",p:"Business Cards",c:"#0ea5e9"},
+  {v:"mini_page",l:"Mini Page",p:"Mini Pages",c:"#8b5cf6"},
+  {v:"mini_funnel",l:"Mini Funnel",p:"Mini Funnels",c:"#f59e0b"},
+  {v:"hero",l:"Hero",p:"Hero Pages",c:"#10b981"},
+  {v:"thank_you",l:"Thank You",p:"Thank You",c:"#ec4899"}
+];
+var CARD_TYPE_LABEL={}, CARD_TYPE_COLOR={}, CARD_TEMPLATES=[];
+CARD_TYPES.forEach(function(o){
+  CARD_TYPE_LABEL[o.v]=o.l; CARD_TYPE_COLOR[o.v]=o.c; CARD_TEMPLATES.push({v:o.v,l:o.l});
+});
+function cardTemplates(cur){
+  var s=CARD_TEMPLATES.slice();
+  if(cur&&!s.some(function(o){return o.v===cur;})) s=s.concat([{v:cur,l:cur}]);
+  return s;
+}
+var VIDEO_PROVIDERS=[{v:"",l:"None"},{v:"youtube",l:"YouTube"},{v:"vimeo",l:"Vimeo"},{v:"loom",l:"Loom"},{"v":"wistia",l:"Wistia"},{"v":"mp4",l:"MP4 URL"}];
+function videoProviders(cur){
+  var s=VIDEO_PROVIDERS.slice();
+  if(cur&&!s.some(function(o){return o.v===cur;})) s=s.concat([{v:cur,l:cur}]);
+  return s;
+}
+function MFC(data){
+  var card=data&&data.id?data:null;
+  var tpl=data&&data.template?data.template:null;
+
+  var c=card||{card_type:"bio",accent_color:"#8b5cf6",bg_color:"#0f172a",text_color:"#ffffff",button_bg_color:"#1e293b",button_text_color:"#ffffff",template_type:"default",slug:"",title:""};
+  if(tpl){
+    c.card_type=tpl.type; c.template_type=tpl.type;
+    if(tpl.preview_colors){c.accent_color=tpl.preview_colors[1];c.bg_color=tpl.preview_colors[0];if(tpl.preview_colors[2])c.text_color=tpl.preview_colors[2];}
+    c.title=tpl.name||"";
+    if(tpl.layout_blocks&&tpl.layout_blocks.length){
+      // Carry the template's LAYOUT, not just its name (kanban t_e70c57a6): a customer picks a
+      // template and must get something that looks like the preview, block for block. mcBlocks is
+      // seeded from c.layout_blocks a few lines below, so store a deep copy here.
+      c.layout_blocks=JSON.parse(JSON.stringify(tpl.layout_blocks));
+      var lb=tpl.layout_blocks[0];
+      if(lb.catchphrase) c.tagline=lb.catchphrase;
+      if(lb.headline) c.title=lb.headline;
+      else if(lb.title) c.title=lb.title;
+      c.bio=lb.headline||lb.title||""; c.meta_description=lb.subtitle||lb.message||"";
+    }
+  }
+
+  var mb=$("mb"); mb.innerHTML=""; $("mf").innerHTML=""; $("mm").className="msg";
+  $("mt").textContent=card?"Edit Card":(tpl?"Create from "+tpl.name:"Create Card");
+  $("mod").classList.add("sh");
+  mb._cid=card?card.id:null;
+  mb._slug_orig=card?card.slug:"";
+  mb._card=c;
+
+  // ════════════════════════════════════════════════════════════════════════════════════════════
+  // LAYOUT BLOCKS — the REAL authoring path for `kinetic_cards.layout_blocks` (kanban t_114b706b)
+  //
+  // Before this the editor's save body carried NO blocks at all, so the vocabulary the public page
+  // renders (src/card_blocks.rs) could only be produced with SQL: the five live lead forms came
+  // from outside the product and their owners could not edit one. The API's only block-writing key
+  // was `social_links`, which nothing in any served shell ever sent.
+  //
+  // The editor is a faithful round trip, not a re-modeller: `mcBlocks` is a DEEP COPY of the card's
+  // stored array, fields write in place, and Save posts the whole array back. A block type this
+  // editor has no fields for — or a key inside one it does — is carried through untouched, which is
+  // the same "an unknown type is ignored, never an error" rule the renderer follows. The per-block
+  // Advanced (JSON) box is the escape hatch for anything the fields do not cover.
+  // ════════════════════════════════════════════════════════════════════════════════════════════
+  mcBlocks=[];
+  if(c && Array.isArray(c.layout_blocks)) mcBlocks=JSON.parse(JSON.stringify(c.layout_blocks));
+
+  // The vocabulary the served renderer consumes (src/card_blocks.rs `single_block`), plus the
+  // guide's QR Code block — the renderer draws one from a QR IMAGE URL, so the editor asks for one
+  // instead of promising a generator the app does not have.
+  var MC_BLOCK_TYPES=[
+    ["hero","Hero"],["features","Features"],["lead_form","Lead Form"],["business_card","Business Card"],
+    ["bio_link","Bio / Links"],["mini_funnel","Mini Funnel"],["thank_you","Thank You"],
+    ["buttons","Buttons"],["socials","Social Icons"],["link","Link"],["link_list","Link list"],
+    ["title_block","Title"],["glass_bio","Bio card"],["avatar","Avatar"],
+    ["image","Image"],["video","Video"],["qr","QR Code"]
+  ];
+  // Aliases the renderer accepts, so a stored `hero_page`/`form`/`social_links` block still gets
+  // real fields in the editor (the alias itself is NOT rewritten unless the owner changes it).
+  // The link-list family is the vocabulary the theme catalogue advertises, so a card carrying one
+  // opens with real row fields here instead of "no editor fields".
+  var MC_ALIAS={hero_page:"hero",feature_grid:"features",form:"lead_form",bio:"bio_link",links:"bio_link",
+    button_list:"buttons",social:"socials",social_links:"socials",social_icons:"socials",
+    link_button:"link",image_block:"image",video_block:"video",qr_code:"qr",
+    links_list:"link_list",link_tree:"link_list",link_stack:"link_list",links_row:"link_list",
+    stacked_links:"link_list",featured_links:"link_list",project_links:"link_list",
+    profile_links:"link_list",action_stack:"link_list",purchase_grid:"link_list",
+    headline:"title_block",bio_snippet:"glass_bio",logo_mark:"avatar"};
+  var MC_SCHEMA={
+    hero:[["title","Title"],["subtitle","Subtitle"],["hero_image_url","Background image URL"],["cta_text","CTA button text"],["cta_url","CTA button URL"]],
+    features:[["title","Section heading"]],
+    lead_form:[["form_title","Form title"],["button_text","Submit button text"]],
+    business_card:[["name","Name"],["title","Job title"],["company","Company"],["headline","Headline"],["biography","Biography"],["website","Website"]],
+    bio_link:[["name","Name"],["bio","Bio"]],
+    mini_funnel:[["title","Title"],["subtitle","Subtitle"],["product_image_url","Product image URL"],["cta_text","CTA button text"],["cta_url","CTA button URL"]],
+    thank_you:[["headline","Headline"],["message","Message"]],
+    link:[["label","Label"],["url","URL"]],
+    link_list:[["title","Section heading (optional)"]],
+    title_block:[["headline","Headline"],["subtitle","Subtitle"]],
+    glass_bio:[["content","Bio text"]],
+    avatar:[["catchphrase","Caption"],["image_url","Image URL (optional)"]],
+    image:[["image_url","Image URL"],["caption","Caption"],["alt_text","Alt text"]],
+    video:[["video_url","MP4 video URL"]],
+    qr:[["url","QR image URL"]]
+  };
+  var MC_LISTS={
+    features:["items",[["title","Title"],["description","Description"]]],
+    lead_form:["fields",[["name","Field name"],["label","Label"],["field_type","Input type"],["required","Required"]]],
+    socials:["items",[["platform","Platform"],["url","URL"]]],
+    buttons:["items",[["label","Label"],["url","URL"]]],
+    link_list:["items",[["label","Label"],["url","URL"],["icon","Icon (optional)"]]]
+  };
+  function mcCanon(b){var t=(b&&b.type)||"";return MC_SCHEMA[t]?t:(MC_SCHEMA[MC_ALIAS[t]]?MC_ALIAS[t]:"");}
+  // A block the public page cannot draw, or a link row with no usable URL, is EXACTLY the defect
+  // this editor must not let through silently (kanban t_fc4d9e05): the owner adds a row, saves, and
+  // the row is simply absent from the live card. Returns "" when the block will appear.
+  function mcRenderWarning(b){
+    var can=mcCanon(b);
+    if(!can){
+      return "The public page has no renderer for this block type, so it will be stored but appear NOWHERE on your card.";
+    }
+    function rowIssue(it){
+      var u=(it&&(it.url||it.href||it.link))||"";
+      u=String(u).trim();
+      if(!u) return "a row has no URL";
+      if(/^(javascript|data|vbscript):/i.test(u)) return "a URL uses a scheme the card refuses ("+u.split(":")[0]+":)";
+      if(!/^(https?:\/\/|mailto:|tel:|sms:|\/|#)/i.test(u) && !/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}([\/?#]|$)/i.test(u)){
+        return "a URL does not look like a web address ("+u+")";
+      }
+      return "";
+    }
+    if(can==="link"){
+      var one=rowIssue({url:b.url||b.href});
+      if(one) return "This link will NOT appear on your page: "+one+".";
+    }
+    if(can==="link_list"||can==="buttons"||can==="socials"||can==="features"){
+      var arrK=(MC_LISTS[can]||["items"])[0];
+      var rows=Array.isArray(b[arrK])?b[arrK]:[];
+      var bad=0;
+      rows.forEach(function(it){ if(can!=="features" && rowIssue(it)) bad++; });
+      if(bad) return bad+" row(s) will NOT appear on your page — every row needs a real URL.";
+      if(!rows.length) return "This block has no rows yet, so it will not appear on your page.";
+    }
+    return "";
+  }
+  function mcTypeLabel(b){
+    var t=(b&&b.type)||"(no type)";
+    for(var i=0;i<MC_BLOCK_TYPES.length;i++) if(MC_BLOCK_TYPES[i][0]===t) return MC_BLOCK_TYPES[i][1];
+    return t+" (no editor fields — kept exactly as stored)";
+  }
+  var mcPrevT=null;
+  function mcQueuePreview(){ if(mcPrevT) clearTimeout(mcPrevT); mcPrevT=setTimeout(mcPreviewBlocks,350); }
+  function mcBlocksChanged(){ mcRenderList(); mcQueuePreview(); }
+
+  function mcField(b,key,label,multi){
+    var val=(b[key]===undefined||b[key]===null)?"":String(b[key]);
+    var el=multi?El("textarea",{rows:"2"}):El("input",{type:"text"});
+    el.value=val;
+    el.style.cssText="width:100%;padding:4px 6px;font-size:11px;border:1px solid #e2e8f0;border-radius:5px;box-sizing:border-box";
+    el.addEventListener("input",function(){ b[key]=el.value; mcQueuePreview(); });
+    var w=El("div",{style:"margin:3px 0"});
+    w.appendChild(El("label",{style:"font-size:9px;font-weight:600;color:#64748b;display:block"},label));
+    w.appendChild(el);
+    return w;
+  }
+  function mcListEditor(b,spec){
+    var arrK=spec[0], cols=spec[1];
+    if(!Array.isArray(b[arrK])) b[arrK]=[];
+    var wrap=El("div",{style:"margin:4px 0 6px"});
+    wrap.appendChild(El("label",{style:"font-size:9px;font-weight:600;color:#64748b;display:block"},arrK));
+    b[arrK].forEach(function(item,idx){
+      var rowEl=El("div",{style:"display:flex;gap:4px;align-items:center;margin:3px 0"});
+      cols.forEach(function(col){
+        var ck=col[0];
+        var inp=El("input",{type:"text",placeholder:col[1],style:"flex:1;min-width:0;padding:3px 5px;font-size:10px;border:1px solid #e2e8f0;border-radius:4px;box-sizing:border-box"});
+        inp.value=(item[ck]===undefined||item[ck]===null)?"":String(item[ck]);
+        inp.addEventListener("input",function(){
+          // `required` is a BOOLEAN in the renderer (`f.get("required").and_then(as_bool)`), so the
+          // text box is coerced — storing the string "true" would silently render nothing required.
+          if(ck==="required") item[ck]=/^(true|1|yes|on)$/i.test(inp.value.trim()); else item[ck]=inp.value;
+          mcQueuePreview();
+        });
+        rowEl.appendChild(inp);
+      });
+      var del=El("button",{"class":"btn btn-sm",type:"button",style:"font-size:10px;padding:2px 6px"},"\u2715");
+      del.onclick=function(){ b[arrK].splice(idx,1); mcBlocksChanged(); };
+      rowEl.appendChild(del);
+      wrap.appendChild(rowEl);
+    });
+    var add=El("button",{"class":"btn btn-sm",type:"button",style:"font-size:10px;padding:2px 6px"},"+ field");
+    add.onclick=function(){ var o={}; cols.forEach(function(col){o[col[0]]="";}); b[arrK].push(o); mcBlocksChanged(); };
+    wrap.appendChild(add);
+    return wrap;
+  }
+  function mcBlockRow(b,i){
+    var row=El("div",{style:"border:1px solid #e2e8f0;border-radius:8px;margin-bottom:6px;padding:6px 8px"});
+    var head=El("div",{style:"display:flex;align-items:center;gap:4px;margin-bottom:2px"});
+    head.appendChild(El("span",{style:"flex:1;font-size:11px;font-weight:700;color:#334155;word-break:break-word"},(i+1)+". "+mcTypeLabel(b)));
+    function mbtn(label,fn,title){
+      var el=El("button",{"class":"btn btn-sm",type:"button",title:title||"",style:"font-size:10px;padding:2px 5px"},label);
+      el.onclick=fn; return el;
+    }
+    head.appendChild(mbtn("\u2191",function(){ if(i>0){ var t=mcBlocks[i-1]; mcBlocks[i-1]=mcBlocks[i]; mcBlocks[i]=t; mcBlocksChanged(); } },"Move up"));
+    head.appendChild(mbtn("\u2193",function(){ if(i<mcBlocks.length-1){ var t=mcBlocks[i+1]; mcBlocks[i+1]=mcBlocks[i]; mcBlocks[i]=t; mcBlocksChanged(); } },"Move down"));
+    head.appendChild(mbtn("\u2715",function(){ mcBlocks.splice(i,1); mcBlocksChanged(); },"Remove this block"));
+    row.appendChild(head);
+    // Type — every vocabulary value, plus the block's own value when it is one the editor does not
+    // list, so an unknown type can never be silently rewritten just by opening the editor.
+    var sel=El("select",{style:"width:100%;padding:3px 5px;font-size:10px;border:1px solid #e2e8f0;border-radius:4px;box-sizing:border-box;margin-bottom:3px"});
+    MC_BLOCK_TYPES.forEach(function(o){ sel.appendChild(El("option",{value:o[0],selected:o[0]===b.type?"selected":null},o[1])); });
+    if(!MC_BLOCK_TYPES.some(function(o){return o[0]===b.type;})) sel.appendChild(El("option",{value:b.type||"",selected:"selected"},(b.type||"(none)")+" — kept as stored"));
+    sel.addEventListener("change",function(){ b.type=sel.value; mcBlocksChanged(); });
+    row.appendChild(sel);
+    var can=mcCanon(b);
+    (MC_SCHEMA[can]||[]).forEach(function(f){
+      row.appendChild(mcField(b,f[0],f[1],(f[0]==="bio"||f[0]==="biography"||f[0]==="message")));
+    });
+    if(MC_LISTS[can]) row.appendChild(mcListEditor(b,MC_LISTS[can]));
+    // The live-render check: says out loud what the public page will do with this block.
+    var warnEl=El("p",{style:"font-size:10px;color:#b91c1c;margin:4px 0 0;font-weight:600;line-height:1.35;display:none"});
+    function updWarn(){var w=mcRenderWarning(b);warnEl.textContent=w?("\u26a0 "+w):"";warnEl.style.display=w?"block":"none";}
+    row.addEventListener("input",updWarn);
+    row.addEventListener("change",updWarn);
+    row.appendChild(warnEl);
+    updWarn();
+    var det=El("details",{style:"margin-top:4px"});
+    det.appendChild(El("summary",{style:"font-size:10px;color:#4f46e5;cursor:pointer"},"Advanced (JSON)"));
+    var jt=El("textarea",{rows:"4",style:"width:100%;font-family:monospace;font-size:10px;border:1px solid #e2e8f0;border-radius:5px;box-sizing:border-box;margin-top:3px"});
+    jt.value=JSON.stringify(b,null,1);
+    var jmsg=El("span",{style:"font-size:9px;color:#64748b;display:block"});
+    var jbtn=El("button",{"class":"btn btn-sm",type:"button",style:"font-size:10px;padding:3px 8px;margin-top:3px"},"Apply JSON");
+    jbtn.onclick=function(){
+      var parsed; try{ parsed=JSON.parse(jt.value); }catch(e){ jmsg.style.color="#dc2626"; jmsg.textContent="Invalid JSON — nothing applied."; return; }
+      if(!parsed||Object.prototype.toString.call(parsed)!=="[object Object]"){ jmsg.style.color="#dc2626"; jmsg.textContent="A block must be a JSON object."; return; }
+      mcBlocks[i]=parsed; jmsg.style.color="#16a34a"; jmsg.textContent="Applied \u2713"; mcBlocksChanged();
+    };
+    det.appendChild(jt); det.appendChild(jbtn); det.appendChild(jmsg);
+    row.appendChild(det);
+    return row;
+  }
+  function mcRenderList(){
+    var list=$("mc-blk-list"); if(!list) return;
+    list.innerHTML="";
+    if(!mcBlocks.length){
+      list.appendChild(El("p",{style:"font-size:11px;color:#94a3b8;margin:4px 0;line-height:1.4"},"No blocks yet. Everything you add here is stored in the card's layout_blocks and rendered on your public card page, in this order."));
+      return;
+    }
+    mcBlocks.forEach(function(b,i){ list.appendChild(mcBlockRow(b,i)); });
+  }
+  // ════════════════════════════════════════════════════════════════════════════════════════════
+
+  // Make modal wider for split-pane
+  document.querySelector(".modal").style.width="900px";
+
+  // Split pane container
+  var split=El("div",{style:"display:flex;gap:16px;min-height:420px"});
+
+  // LEFT: Editor tabs (380px)
+  var left=El("div",{style:"flex:0 0 380px;overflow-y:auto;max-height:70vh"});
+
+  // RIGHT: Live Preview (flexible)
+  var right=El("div",{style:"flex:1;position:sticky;top:0;align-self:flex-start"});
+  var previewBox=El("div",{id:"mc-preview",style:"border-radius:8px;overflow:hidden;min-height:300px;text-align:center"});
+
+  right.appendChild(El("p",{style:"font-size:11px;color:#94a3b8;margin-bottom:6px;font-weight:600;text-transform:uppercase;letter-spacing:.05em"},"Live Preview"));
+  right.appendChild(previewBox);
+  right.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin-top:6px;text-align:center"},(c.title||"Untitled")+" at kntcrd.com/"+(c.slug||"your-slug")));
+  // The block preview is the SAME server renderer the public page uses (POST /api/v1/kinetic/preview-blocks),
+  // on the blocks currently in the editor — so a block change can be seen BEFORE it is public. The old
+  // preview here was the template-gallery wireframe, which drew a lead form as a grey bar.
+  right.appendChild(El("p",{style:"font-size:11px;color:#94a3b8;margin:10px 0 6px;font-weight:600;text-transform:uppercase;letter-spacing:.05em"},"Block preview"));
+  var blkPrev=El("div",{id:"mc-blk-preview",style:"border:1px dashed #cbd5e1;border-radius:8px;min-height:60px;background:#0b1120;color:#e2e8f0;padding:4px"});
+  blkPrev.addEventListener("submit",function(ev){ev.preventDefault();},true);
+  right.appendChild(blkPrev);
+  right.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin-top:6px;text-align:center"},"Rendered by the same code as your public page. Symbols show here but not on the live card."));
+
+  split.appendChild(left);
+  split.appendChild(right);
+  mb.appendChild(split);
+
+  // Tab navigation
+  var tabBar=El("div",{style:"display:flex;gap:0;margin-bottom:14px;border-bottom:1px solid #e2e8f0"});
+  var tabStyle="padding:6px 12px;font-size:11px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;color:#64748b";
+  var tabActive="color:#4f46e5;border-bottom-color:#4f46e5";
+
+  var tabs=["Info","Look & Feel","Social","Media","Blocks"];
+  var tabEls=[];
+  tabs.forEach(function(n,i){
+    var t=El("span",{style:tabStyle+(i===0?";"+tabActive:""),onclick:function(){showTab(i);}},n);
+    tabEls.push(t);
+    tabBar.appendChild(t);
+  });
+  left.appendChild(tabBar);
+
+  function showTab(n){
+    tabEls.forEach(function(t,i){t.style.cssText=tabStyle+(i===n?";"+tabActive:"");});
+    document.querySelectorAll(".mc-tab-pane").forEach(function(el,i){el.style.display=i===n?"":"none";});
+  }
+
+  // TAB 0: Info
+  var p0=El("div",{"class":"mc-tab-pane"});
+  p0.appendChild(MF("Title","mc-title",c.title||"","My Card"));
+  /* THE CARD'S PUBLIC ADDRESS IS PART OF THE CARD (2026-11-16). Save has always sent `slug`, but the
+     field was a bare text box that never said what it becomes: the address a customer shares
+     ("/k/2cd97e26") was invisible here, and a value the public route cannot serve (a space, a slash,
+     capitals) only showed up as a broken link AFTER saving. The normaliser below mirrors the
+     server's `normalise_card_slug` exactly, so what is typed is what will be saved, and the line
+     under the box is the link that gets printed on the card. */
+  var slugWrap = MF("Card address","mc-slug",c.slug||"","my-card");
+  var slugInput = slugWrap.querySelector("input");
+  var slugHint = El("p",{id:"mc-slug-hint",style:"font-size:11px;color:#94a3b8;margin:4px 0 0"});
+  var slugBase = "https://"+(((typeof KCB!="undefined" && KCB && KCB.subdomain) ? KCB.subdomain+".kntcrd.com" : "kntcrd.com"))+"/";
+  function normSlug(v){
+    var s=String(v||"").toLowerCase(), out="";
+    for(var i=0;i<s.length;i++){
+      var ch=s.charAt(i);
+      if(/[a-z0-9]/.test(ch)) out+=ch;
+      else if(out.charAt(out.length-1)!=="-") out+="-";
+    }
+    out=out.replace(/^-+/,"").slice(0,50).replace(/-+$/,"");
+    return out;
+  }
+  function paintSlugHint(){
+    var v=normSlug(slugInput.value);
+    slugHint.innerHTML = v.length>=3
+      ? ('Published at <b>'+X(slugBase+v)+'</b> \u2014 lowercase letters, numbers and hyphens only, so the link is one you can read out loud.')
+      : 'A card address needs at least three letters or numbers \u2014 try your name.';
+  }
+  slugInput.addEventListener("input", paintSlugHint);
+  paintSlugHint();
+  slugWrap.appendChild(slugHint);
+  p0.appendChild(slugWrap);
+  var ts=El("select",{id:"mc-type"});
+  cardTemplates(c.template_type).forEach(function(o){
+    ts.appendChild(El("option",{value:o.v,selected:(c.template_type||"default")===o.v?"selected":null},o.l));
+  });
+  // ff(label, control) takes a READY-MADE control. MF(label,id,…) builds the field itself, so
+  // handing it this element made `<input id="[object HTMLSelectElement]">` and dropped the select.
+  p0.appendChild(ff("Template Type",ts));
+  p0.appendChild(MF("Bio","mc-bio",c.bio||"","Bio / about section","textarea"));
+  p0.appendChild(MF("Tagline","mc-tagline",c.tagline||"","Short headline"));
+  p0.appendChild(MF("Meta Description","mc-meta",c.meta_description||"","SEO description","textarea"));
+
+  // ── Card password (plan feature `has_card_gating`, sold on Suite/Agency) ──────
+  // Same treatment as premium themes/templates: everyone SEES the control, but a
+  // plan without the flag gets the 🔒 PRO badge and clicking Save opens the upgrade
+  // modal instead of writing. The flag comes from /api/v1/auth/me →
+  // current_plan.features.card_gating (the jsonb key has_card_gating maps to).
+  var mb_=mb;
+  var gateOn=KCGating();
+  var gateBox=El("div",{"class":gateOn?"":"kc-locked",style:"margin-top:10px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;position:relative"});
+  gateBox.appendChild(El("label",{style:"font-size:11px;font-weight:600;color:#475569;display:block;margin-bottom:6px"},"Password protect"));
+  gateBox.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin:0 0 6px;line-height:1.4"},"Visitors must enter this password before your card is shown. Leave blank and save to remove it (min 8 characters)."));
+  var gpIn=El("input",{id:"mc-gate-pw",type:"password",autocomplete:"new-password",placeholder:"At least 8 characters",style:"width:100%;padding:6px 8px;font-size:12px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box"});
+  var gpMsg=El("span",{style:"font-size:10px;margin-left:8px;color:#64748b"});
+  var gpBtn=El("button",{"class":"btn",type:"button",style:"margin-top:6px;font-size:11px;padding:5px 12px",onclick:function(){
+    if(!gateOn){KCUP("Card passwords are a Suite/Agency feature. Upgrade to password-protect your card.");return;}
+    var cid=mb_._cid;
+    if(!cid){gpMsg.style.color="#dc2626";gpMsg.textContent="Save the card first.";return;}
+    var pw=($("mc-gate-pw")||{}).value||"";
+    gpBtn.disabled=true;gpMsg.style.color="#64748b";gpMsg.textContent="Saving...";
+    api("/api/v1/kinetic/cards/"+cid+"/password",{method:"PUT",body:JSON.stringify({password:pw})}).then(function(r){
+      gpBtn.disabled=false;
+      gpMsg.style.color="#16a34a";
+      gpMsg.textContent=(r&&r.password_protected)?"Password set ✓":"Password cleared ✓";
+      if($("mc-gate-pw")) $("mc-gate-pw").value="";
+    }).catch(function(e){
+      gpBtn.disabled=false;gpMsg.style.color="#dc2626";
+      gpMsg.textContent=(e&&e.message)||"Could not save";
+    });
+  }},"Save Password");
+  gateBox.appendChild(gpIn);
+  gateBox.appendChild(El("div",{style:"margin-top:2px"},[gpBtn,gpMsg]));
+  // ── Consent + age gate — the other half of the same `has_card_gating` feature ──
+  // Same treatment as the password above: everyone SEES the controls, a plan without
+  // the flag gets the 🔒 PRO badge and Save opens the upgrade modal instead of writing
+  // (server-side 402 is the real gate; `api()` already routes it to KCUP).
+  // Saved to PUT /api/v1/kinetic/cards/:id/gating. Every value is prefilled from the
+  // card payload (list_cards returns the four columns) and every value is sent, so
+  // saving never silently clears a gate the owner already configured.
+  var cg=El("div",{style:"margin-top:10px;border-top:1px dashed #e2e8f0;padding-top:8px"});
+  cg.appendChild(El("label",{style:"font-size:11px;font-weight:600;color:#475569;display:block;margin-bottom:6px"},"Consent & age gate"));
+  var cgRow=El("label",{style:"font-size:10px;color:#475569;display:flex;align-items:center;margin-bottom:6px"});
+  var cgConsent=El("input",{id:"mc-gate-consent",type:"checkbox",style:"margin:0 6px 0 0"});
+  cgConsent.checked=!!c.consent_required;
+  cgRow.appendChild(cgConsent);
+  cgRow.appendChild(El("span",null,"Ask visitors to accept before viewing"));
+  cg.appendChild(cgRow);
+  var cgOptions=[["none","No age gate"],["age_18","18+ only"],["age_21","21+ only"],["custom","Custom age requirement"]];
+  var cgSel=El("select",{id:"mc-gate-age",style:"width:100%;padding:6px 8px;font-size:12px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box;margin-bottom:6px"});
+  cgOptions.forEach(function(o){cgSel.appendChild(El("option",{value:o[0]},o[1]));});
+  cgSel.value=c.age_gate_type||"none";
+  cg.appendChild(cgSel);
+  cg.appendChild(El("input",{id:"mc-gate-msg",type:"text",value:c.age_gate_message||"",placeholder:"Message shown on the gate (optional)",style:"width:100%;padding:6px 8px;font-size:12px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box;margin-bottom:6px"}));
+  cg.appendChild(El("input",{id:"mc-gate-redirect",type:"text",value:c.consent_decline_redirect||"",placeholder:"Decline redirect URL (https://…)",style:"width:100%;padding:6px 8px;font-size:12px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box"}));
+  cg.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin:6px 0 0;line-height:1.4"},"Visitors must accept (and confirm their age, when set) before your card is shown. A decline sends them to the redirect URL if you set an http(s) one."));
+  var cgMsg=El("span",{style:"font-size:10px;margin-left:8px;color:#64748b"});
+  var cgBtn=El("button",{"class":"btn",type:"button",style:"margin-top:6px;font-size:11px;padding:5px 12px",onclick:function(){
+    if(!gateOn){KCUP("Consent and age gates are a Suite/Agency feature. Upgrade to gate your card.");return;}
+    var cid=mb_._cid;
+    if(!cid){cgMsg.style.color="#dc2626";cgMsg.textContent="Save the card first.";return;}
+    var gbody={
+      consent_required:!!(($("mc-gate-consent")||{}).checked),
+      age_gate_type:(($("mc-gate-age")||{}).value)||"none",
+      age_gate_message:(($("mc-gate-msg")||{}).value)||"",
+      consent_decline_redirect:(($("mc-gate-redirect")||{}).value)||""
+    };
+    cgBtn.disabled=true;cgMsg.style.color="#64748b";cgMsg.textContent="Saving...";
+    api("/api/v1/kinetic/cards/"+cid+"/gating",{method:"PUT",body:JSON.stringify(gbody)}).then(function(r){
+      cgBtn.disabled=false;cgMsg.style.color="#16a34a";cgMsg.textContent="Gate saved ✓";
+      if(r){c.consent_required=!!r.consent_required;c.age_gate_type=r.age_gate_type;
+        c.age_gate_message=r.age_gate_message;c.consent_decline_redirect=r.consent_decline_redirect;}
+    }).catch(function(e){
+      if(e&&e.message==="upgrade_required")return;
+      cgBtn.disabled=false;cgMsg.style.color="#dc2626";cgMsg.textContent=(e&&e.message)||"Could not save";
+    });
+  }},"Save Gate");
+  cg.appendChild(El("div",{style:"margin-top:2px"},[cgBtn,cgMsg]));
+  gateBox.appendChild(cg);
+  if(!gateOn) gateBox.appendChild(El("span",{"class":"kc-lock kc-tpl-lock"},"\ud83d\udd12 PRO"));
+  p0.appendChild(gateBox);
+
+  // ── CTA buttons — GET/POST /api/v1/kinetic/cards/:id/buttons, DELETE /kinetic/buttons/:id
+  //    kanban t_4cc3f695: both handlers are real (kinetic_buttons table) and had no caller
+  //    in any shipped shell, so the only way to get a button onto a card was SQL.
+  var kcBtnBox=El("div",{style:"margin-top:10px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px"});
+  kcBtnBox.appendChild(El("label",{style:"font-size:11px;font-weight:600;color:#475569;display:block;margin-bottom:6px"},"CTA buttons"));
+  var kcBtnList=El("div",{id:"mc-btn-list",style:"font-size:12px;color:#64748b;margin-bottom:6px"});
+  kcBtnBox.appendChild(kcBtnList);
+  var kcBtnLabel=El("input",{id:"mc-btn-label",placeholder:"Label",style:"width:46%;padding:6px 8px;font-size:12px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box;margin-right:4px"});
+  var kcBtnUrl=El("input",{id:"mc-btn-url",placeholder:"https://...",style:"width:46%;padding:6px 8px;font-size:12px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box"});
+  var kcBtnMsg=El("span",{style:"font-size:10px;margin-left:8px;color:#64748b"});
+  function kcLoadButtons(){
+    var cid=mb._cid;
+    if(!cid){kcBtnList.textContent="Save the card first, then add buttons.";return;}
+    api("/api/v1/kinetic/cards/"+cid+"/buttons").then(function(rows){
+      rows=Array.isArray(rows)?rows:[];
+      kcBtnList.innerHTML="";
+      if(!rows.length){kcBtnList.textContent="No buttons yet.";return;}
+      rows.forEach(function(b){
+        var row=El("div",{style:"display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid #f1f5f9"});
+        row.appendChild(El("span",{style:"flex:1"},(b.label||"(no label)")+" \u2192 "+(b.url||"")));
+        var del=El("button",{"class":"btn btn-sm",type:"button"},"Delete");
+        del.onclick=function(){
+          if(!confirm("Delete button \""+(b.label||"")+"\"?"))return;
+          api("/api/v1/kinetic/buttons/"+b.id,{method:"DELETE"}).then(function(){kcLoadButtons();})
+            .catch(function(e){kcBtnMsg.style.color="#dc2626";kcBtnMsg.textContent=(e&&e.message)||"Delete failed";});
+        };
+        row.appendChild(del);
+        kcBtnList.appendChild(row);
+      });
+    }).catch(function(e){kcBtnList.textContent=(e&&e.message)||"Could not load buttons";});
+  }
+  var kcBtnAdd=El("button",{"class":"btn",type:"button",style:"margin-top:6px;font-size:11px;padding:5px 12px"},"Add Button");
+  kcBtnAdd.onclick=function(){
+    var cid=mb._cid;
+    if(!cid){kcBtnMsg.style.color="#dc2626";kcBtnMsg.textContent="Save the card first.";return;}
+    var label=($("mc-btn-label")||{}).value||"", url=($("mc-btn-url")||{}).value||"";
+    if(!label.trim()||!url.trim()){kcBtnMsg.style.color="#dc2626";kcBtnMsg.textContent="Label and URL are required.";return;}
+    kcBtnMsg.style.color="#64748b";kcBtnMsg.textContent="Saving...";
+    api("/api/v1/kinetic/cards/"+cid+"/buttons",{method:"POST",body:JSON.stringify({label:label.trim(),url:url.trim()})})
+      .then(function(){
+        kcBtnMsg.style.color="#16a34a";kcBtnMsg.textContent="Button added \u2713";
+        if($("mc-btn-label"))$("mc-btn-label").value="";
+        if($("mc-btn-url"))$("mc-btn-url").value="";
+        kcLoadButtons();
+      }).catch(function(e){kcBtnMsg.style.color="#dc2626";kcBtnMsg.textContent=(e&&e.message)||"Could not add button";});
+  };
+  kcBtnBox.appendChild(kcBtnLabel);
+  kcBtnBox.appendChild(kcBtnUrl);
+  kcBtnBox.appendChild(El("div",{style:"margin-top:2px"},[kcBtnAdd,kcBtnMsg]));
+  kcLoadButtons();
+  p0.appendChild(kcBtnBox);
+  left.appendChild(p0);
+
+  // TAB 1: Look & Feel
+  var p1=El("div",{"class":"mc-tab-pane",style:"display:none"});
+  p1.appendChild(MF("Accent Color","mc-accent",c.accent_color||"#8b5cf6","","color"));
+  p1.appendChild(MF("Background","mc-bg",c.bg_color||"#0f172a","","color"));
+  p1.appendChild(MF("Text Color","mc-tc",c.text_color||"#ffffff","","color"));
+  p1.appendChild(MF("Button BG","mc-bbg",c.button_bg_color||"#1e293b","","color"));
+  p1.appendChild(MF("Button Text","mc-btc",c.button_text_color||"#ffffff","","color"));
+  // Theme presets
+  var themeDiv=El("div",{style:"margin-top:8px"});
+  themeDiv.appendChild(El("label",{style:"font-size:11px;font-weight:600;color:#475569;display:block;margin-bottom:6px"},"Theme Presets"));
+  var tg=El("div",{style:"display:grid;grid-template-columns:repeat(3,1fr);gap:6px"});
+  KCB.themes.forEach(function(th){
+    var isActive=false;
+    var thLocked=KCPremium(th);
+    var thBtn=El("div",{className:"mc-theme-btn"+(thLocked?" kc-locked":""),style:"position:relative;padding:6px;border-radius:8px;cursor:pointer;text-align:center;border:2px solid #e2e8f0;font-size:9px;transition:all .15s",onclick:function(){
+      // A locked theme is visible but never applied — it opens the upgrade prompt instead.
+      if(thLocked){KCUP("The \u201c"+X(th.name||"")+"\u201d theme is a premium theme. Upgrade to unlock it.");return;}
+      if(th.colors){
+        // Use the gradient as a background style token
+        var bk=th.colors.background||th.gradient||"#0f172a";
+        var ac=th.colors.accent||th.primary||"#4f46e5";
+        var tx=th.colors.text||"#ffffff";
+        var bb=th.colors.button_bg||"rgba(255,255,255,0.15)";
+        var bt=th.colors.button_text||"#ffffff";
+        $("mc-bg").value=th.bg_color||th.colors.background||"#0f172a";
+        $("mc-accent").value=ac;
+        $("mc-tc").value=tx;
+        $("mc-bbg").value=bb;
+        $("mc-btc").value=bt;
+        // Store the full gradient separately
+        mb.setAttribute("data-theme-gradient",bk);
+        updatePreview();
+      }
+      document.querySelectorAll(".mc-theme-btn").forEach(function(el){el.style.borderColor="#e2e8f0";el.style.boxShadow="";});
+      thBtn.style.borderColor="#4f46e5";
+      thBtn.style.boxShadow="0 0 0 3px rgba(99,102,241,0.15)";
+    }});
+    var bgStr=th.colors?th.colors.background:(th.gradient||"linear-gradient(135deg,#000,#fff)");
+    var btm=th.colors?th.colors.accent:(th.accent||"#fff");
+    thBtn.innerHTML='<div style="height:24px;border-radius:4px;margin-bottom:4px;background:'+bgStr+';box-shadow:inset 0 0 0 1px rgba(255,255,255,0.1)"></div><span style="font-size:9px;color:#475569;font-weight:600">'+X(th.name||"")+'</span>';
+    if(thLocked) thBtn.appendChild(El("span",{"class":"kc-lock kc-tpl-lock"},"\ud83d\udd12 PRO"));
+    tg.appendChild(thBtn);
+  });
+  themeDiv.appendChild(tg);
+  p1.appendChild(themeDiv);
+  left.appendChild(p1);
+
+  // TAB 2: Social
+  var p2=El("div",{"class":"mc-tab-pane",style:"display:none"});
+  p2.appendChild(MF("LinkedIn","mc-linkedin",c.linkedin_url||"","https://linkedin.com/in/..."));
+  p2.appendChild(MF("Twitter/X","mc-twitter",c.twitter_url||"","https://twitter.com/..."));
+  p2.appendChild(MF("Instagram","mc-instagram",c.instagram_url||"","https://instagram.com/..."));
+  p2.appendChild(MF("TikTok","mc-tiktok",c.tiktok_url||"","https://tiktok.com/@..."));
+  p2.appendChild(MF("YouTube","mc-youtube",c.youtube_url||"","https://youtube.com/@..."));
+  p2.appendChild(MF("Facebook","mc-facebook",c.facebook_url||"","https://facebook.com/..."));
+  left.appendChild(p2);
+
+  // TAB 3: Media
+  var p3=El("div",{"class":"mc-tab-pane",style:"display:none"});
+  p3.appendChild(MF("Avatar/Logo URL","mc-avatar",c.avatar_url||c.logo_url||"","https://..."));
+  var vp=El("select",{id:"mc-vp"});
+  videoProviders(c.video_provider).forEach(function(o){
+    vp.appendChild(El("option",{value:o.v,selected:(c.video_provider||"")===o.v?"selected":null},o.l));
+  });
+  p3.appendChild(ff("Video Provider",vp));
+  p3.appendChild(MF("Video ID/URL","mc-vid",c.video_id||"","Video ID or URL"));
+  left.appendChild(p3);
+
+  // TAB 4: Blocks — author the card's layout_blocks (see the block comment above `mcBlocks`).
+  var p4=El("div",{"class":"mc-tab-pane",style:"display:none"});
+  p4.appendChild(El("p",{style:"font-size:10px;color:#64748b;margin:0 0 8px;line-height:1.4"},"Your card's own content blocks, in the order they appear on the public page. Blocks are saved with the card; anything this editor has no fields for is kept exactly as stored."));
+  p4.appendChild(El("div",{id:"mc-blk-list",style:"margin-bottom:8px"}));
+  var mcAddSel=El("select",{id:"mc-blk-new",style:"width:100%;padding:4px 6px;font-size:11px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box;margin-bottom:4px"});
+  MC_BLOCK_TYPES.forEach(function(o){ mcAddSel.appendChild(El("option",{value:o[0]},o[1])); });
+  p4.appendChild(mcAddSel);
+  var mcAddMsg=El("span",{style:"font-size:10px;margin-left:8px;color:#64748b"});
+  var mcAddBtn=El("button",{"class":"btn",type:"button",style:"font-size:11px;padding:5px 12px"},"Add Block");
+  mcAddBtn.onclick=function(){
+    var t=(($("mc-blk-new")||{}).value)||"hero";
+    var seed={type:t};
+    if(t==="lead_form"){ seed.form_title="Get in touch"; seed.button_text="Send";
+      seed.fields=[{name:"name",label:"Name",field_type:"text",required:true},
+                   {name:"email",label:"Email",field_type:"email",required:true}]; }
+    if(t==="socials"||t==="buttons") seed.items=[];
+    if(t==="link_list") seed.items=[{label:"",url:"",icon:""}];
+    if(t==="features") seed.items=[{title:"",description:""}];
+    mcBlocks.push(seed);
+    mcAddMsg.style.color="#16a34a"; mcAddMsg.textContent="Block added — Save to publish it.";
+    mcBlocksChanged();
+  };
+  p4.appendChild(El("div",{style:"margin-top:2px"},[mcAddBtn,mcAddMsg]));
+  p4.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin:6px 0 0;line-height:1.4"},"Tip: a Lead Form block captures submissions on the card itself; the QR Code block takes a URL to a QR image — press QR on a card, then paste that image link here."));
+  // → POST /api/v1/kinetic/preview-blocks : the served renderer, on the UNSAVED blocks.
+  function mcPreviewBlocks(){
+    var box=$("mc-blk-preview"); if(!box) return;
+    if(!mcBlocks.length){ box.innerHTML='<p style="font-size:11px;color:#94a3b8;padding:8px;margin:0">No blocks yet — the page shows only your title, bio, avatar and CTA.</p>'; return; }
+    var body={blocks:mcBlocks,accent:getVal("mc-accent")||"#4f46e5"};
+    if(mb._cid) body.card_id=mb._cid;
+    var sl=(getVal("mc-slug")||mb._slug_orig||"").trim();
+    if(sl) body.slug=sl;
+    api("/api/v1/kinetic/preview-blocks",{method:"POST",body:JSON.stringify(body)}).then(function(r){
+      var old=$("mc-blk-css"); if(old&&old.parentNode) old.parentNode.removeChild(old);
+      var st=document.createElement("style"); st.id="mc-blk-css"; st.textContent=(r&&r.css)||"";
+      document.head.appendChild(st);
+      box.innerHTML=(r&&r.html)?r.html:'<p style="font-size:11px;color:#94a3b8;padding:8px;margin:0">These blocks render nothing on the public page yet (a block with no renderer, or empty values).</p>';
+    }).catch(function(e){ box.innerHTML='<p style="font-size:11px;color:#dc2626;padding:8px;margin:0">Preview failed: '+X((e&&e.message)||"")+'</p>'; });
+  }
+  left.appendChild(p4);
+  // AFTER the append: mcRenderList looks the list up by id, and a node that is not in the document
+  // yet is not found — rendering before the append left the tab blank until something else redrew it.
+  mcRenderList();
+
+  // Live Preview update function
+  // Live Preview update function — 4-layer kinetic rendering
+  function updatePreview(){
+    var t=getVal("mc-title")||"Untitled";
+    var bio=getVal("mc-bio")||"";
+    var tag=getVal("mc-tagline")||"";
+    var bg=getVal("mc-bg")||"#0f172a";
+    var ac=getVal("mc-accent")||"#8b5cf6";
+    var tc=getVal("mc-tc")||"#ffffff";
+    var bbg=getVal("mc-bbg")||"#1e293b";
+    var btc=getVal("mc-btc")||"#ffffff";
+    var av=getVal("mc-avatar");
+    // The archetype below matches the STORED value directly: `#mc-type` holds a canonical card type
+    // from CARD_TYPES (t_747b4dd6), so no underscore→hyphen bridging happens here any more.
+    var cardType=getVal("mc-type")||"default";
+    var li=getVal("mc-linkedin"), tw=getVal("mc-twitter"), ig=getVal("mc-instagram");
+    var tt=getVal("mc-tiktok"), yt=getVal("mc-youtube"), fb=getVal("mc-facebook");
+    var socials=[];
+    if(li) socials.push({icon:"in",label:"LinkedIn",color:"#0077B5"});
+    if(tw) socials.push({icon:"𝕏",label:"X",color:"#000"});
+    if(ig) socials.push({icon:"📷",label:"IG",color:"#E4405F"});
+    if(tt) socials.push({icon:"♪",label:"TikTok",color:"#000"});
+    if(yt) socials.push({icon:"▶",label:"YouTube",color:"#FF0000"});
+    if(fb) socials.push({icon:"f",label:"Facebook",color:"#1877F2"});
+
+    var pb=$("mc-preview");
+    pb.style.background="";
+    pb.style.color=tc;
+    pb.style.padding="0";
+    pb.style.borderRadius="12px";
+    pb.style.overflow="hidden";
+    pb.style.minHeight="380px";
+
+    // === LAYER 1: Background Canvas ===
+    var gradBg=bg;
+    if(ac && ac !== bg) gradBg="linear-gradient(135deg, "+bg+" 0%, "+ac+" 80%)";
+    
+    var h='';
+    // Background with noise overlay for depth
+    h+='<div style="position:relative;min-height:380px;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:36px 24px;';
+
+    // Choose background based on card type archetype (canonical ids from CARD_TYPES, t_747b4dd6)
+    if(cardType.indexOf("business_card")>=0){
+      h+='background:radial-gradient(circle at 50% 25%, '+ac+'33 0%, '+bg+' 70%);';
+    }else if(cardType.indexOf("funnel")>=0){
+      h+='background:'+gradBg+';';
+      h+='box-shadow:inset 0 0 80px rgba(0,0,0,0.4);';
+    }else if(cardType.indexOf("hero")>=0){
+      h+='background:radial-gradient(ellipse at top, '+ac+'44 0%, '+bg+' 60%);';
+    }else{
+      h+='background:'+gradBg+';';
+    }
+    
+    // === LAYER 2: Kinetic effects — noise + glow ===
+    h+='background-image:url(\'data:image/svg+xml,%3Csvg viewBox=%220 0 200 200%22 xmlns=%22http://www.w3.org/2000/svg%22%3E%3Cfilter id=%22n%22%3E%3CfeTurbulence type=%22fractalNoise%22 baseFrequency=%220.7%22 numOctaves=%223%22 stitchTiles=%22stitch%22/%3E%3C/filter%3E%3Crect width=%22100%25%22 height=%22100%25%22 filter=%22url(%23n)%22 opacity=%220.04%22/%3E%3C/svg%3E\')';
+    h+='">';
+    
+    // Accent glow behind content
+    h+='<div style="position:absolute;top:40%;left:50%;transform:translate(-50%,-50%);width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,'+ac+'44 0%,transparent 70%);pointer-events:none"></div>';
+
+    // === LAYER 3: Structured Content (archetype-driven) ===
+    h+='<div style="position:relative;z-index:2;width:100%;max-width:320px;text-align:center">';
+
+    if(av && av.trim()){
+      h+='<img src="'+X(av)+'" alt="The picture on your card" style="width:72px;height:72px;border-radius:50%;object-fit:cover;margin:0 auto 16px;display:block;box-shadow:0 0 0 3px '+ac+', 0 0 20px '+ac+'44;animation:pulse-glow 2s ease-in-out infinite" onerror="this.style.display=\'none\'">';
+    }else{
+      // Avatar placeholder with gradient circle
+      h+='<div style="width:72px;height:72px;border-radius:50%;margin:0 auto 16px;display:flex;align-items:center;justify-content:center;background:'+ac+';box-shadow:0 0 0 3px '+ac+', 0 0 20px '+ac+'44;font-size:28px;font-weight:800;color:'+tc+'">'+t[0].toUpperCase()+'</div>';
+    }
+
+    h+='<h2 style="font-size:22px;font-weight:800;margin:0 0 4px;color:'+tc+';text-shadow:0 2px 8px rgba(0,0,0,0.3)">'+X(t)+'</h2>';
+    if(tag) h+='<p style="font-size:13px;color:'+ac+';margin:0 0 16px;font-weight:600;letter-spacing:0.5px">'+X(tag)+'</p>';
+    if(bio) h+='<p style="font-size:13px;line-height:1.6;margin:0 0 20px;color:'+tc+';opacity:0.85">'+X(bio)+'</p>';
+
+    // === LAYER 4: Action / Interactive layer ===
+    // Glassmorphic CTA button
+    h+='<div style="margin-bottom:10px"><span style="display:inline-block;padding:12px 32px;background:'+ac+';color:'+btc+';border-radius:12px;font-size:14px;font-weight:700;box-shadow:0 4px 15px '+ac+'44;transform:translateY(0);transition:all .2s">Contact Me</span></div>';
+
+    // Socials — glass pills
+    if(socials.length){
+      h+='<div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:8px">';
+      socials.forEach(function(s){
+        h+='<span style="display:inline-flex;align-items:center;gap:4px;padding:6px 14px;background:rgba(255,255,255,0.1);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,0.15);border-radius:20px;font-size:11px;color:'+tc+'">'+s.icon+' '+X(s.label)+'</span>';
+      });
+      h+='</div>';
+    }
+
+    h+='</div></div>';
+
+    pb.innerHTML=h;
+
+    // Inject animation keyframes if not already present
+    if(!document.getElementById("kc-anim")){
+      var style=document.createElement("style");style.id="kc-anim";
+      style.textContent="@keyframes pulse-glow{0%,100%{box-shadow:0 0 0 3px "+ac+",0 0 20px "+ac+"44}50%{box-shadow:0 0 0 4px "+ac+",0 0 30px "+ac+"66}}";
+      document.head.appendChild(style);
+    }
+  }
+
+  // Bind all inputs to updatePreview
+  setTimeout(function(){
+    document.querySelectorAll("#mb input, #mb textarea, #mb select").forEach(function(el){
+      el.addEventListener("input", updatePreview);
+      el.addEventListener("change", updatePreview);
+    });
+    updatePreview();
+    // The block preview is rendered by the SERVER (same function as the public page), so it is
+    // asked for once the modal is up rather than drawn client-side.
+    mcPreviewBlocks();
+  }, 100);
+
+  // Footer
+  $("mf").appendChild(El("button",{"class":"btn btn-o",onclick:function(){document.querySelector(".modal").style.width="600px";C();}},"Cancel"));
+  $("mf").appendChild(El("button",{"class":"btn",onclick:function(){SC2(mb._cid);}},(card?"Save":"Create")));
+}
+
+// Helper: create labeled form field
+function MF(label, id, value, placeholder, type){
+  var d=El("div",{"class":"fld"});
+  d.appendChild(El("label",null,label));
+  if(type==="textarea"){
+    var ta=El("textarea",{id:id,rows:"3",placeholder:placeholder||""}); ta.textContent=value||"";
+    d.appendChild(ta);
+  }else if(type==="color"){
+    d.appendChild(El("input",{id:id,type:"color",value:value||"#000000"}));
+  }else if(type==="select"){
+    // pass through — value is already a select element
+    d.appendChild(value);
+  }else{
+    d.appendChild(El("input",{id:id,type:type||"text",value:value||"",placeholder:placeholder||""}));
+  }
+  return d;
+}
+
+function getVal(id){
+  var el=$(id); return el?el.value:"";
+}
+
+function SC2(id){
+  var d={
+    title:getVal("mc-title"), slug:getVal("mc-slug"),
+    template_type:getVal("mc-type")||"default",
+    bio:getVal("mc-bio"), tagline:getVal("mc-tagline"),
+    meta_description:getVal("mc-meta"),
+    accent_color:getVal("mc-accent")||"#8b5cf6",
+    bg_color:getVal("mc-bg")||"#0f172a",
+    text_color:getVal("mc-tc")||"#ffffff",
+    button_bg_color:getVal("mc-bbg")||"#1e293b",
+    button_text_color:getVal("mc-btc")||"#ffffff",
+    linkedin_url:getVal("mc-linkedin"), twitter_url:getVal("mc-twitter"),
+    instagram_url:getVal("mc-instagram"), tiktok_url:getVal("mc-tiktok"),
+    youtube_url:getVal("mc-youtube"), facebook_url:getVal("mc-facebook"),
+    avatar_url:getVal("mc-avatar"),
+    video_provider:getVal("mc-vp")||null, video_id:getVal("mc-vid")||null,
+    // kanban t_114b706b: the block array is sent WHOLE under the honest key (`layout_blocks`) — the
+    // same key `create_card`/`update_card` now read. Blocks the editor has no fields for are carried
+    // through untouched, so a save can never silently drop one.
+    layout_blocks:mcBlocks
+  };
+  if(!d.title.trim()){showMsg("Title is required","me");return;}
+  if(!d.slug.trim()){showMsg("Slug is required","me");return;}
+
+  var mu=id?"PUT":"POST", u=id?"/api/v1/kinetic/cards/"+id:"/api/v1/kinetic/cards";
+  showMsg("Saving...","mi");
+  api(u,{method:mu,body:JSON.stringify(d)}).then(function(r){
+    document.querySelector(".modal").style.width="600px";
+    // A NEW card can land on a different address than the one the editor derived from the title:
+    // /k/<slug> is unique, so the server reserves the first free one (`my-links`, `my-links-2`, …).
+    // Say so out loud — the tile below then shows that address — instead of rewriting a customer's
+    // page link in silence (measured live 2026-11-15: the second card titled the same used to answer
+    // 500, so it never got an address at all).
+    if(!id && r && r.slug && String(r.slug) !== String(d.slug))
+      showMsg("That page address was already taken, so your card was published at /"+r.slug+".","mi");
+    /* An EDIT says which address the card now answers on (2026-11-16). The server returns the slug
+       the row actually holds after its own normalising, so the confirmation quotes the saved link
+       rather than the text that was typed over it. */
+    else if(id && r && r.slug)
+      /* A RENAME KEEPS THE OLD ADDRESS ALIVE (2026-11-16): the server records the address the card
+         used to answer on and redirects it to this one, so a printed business card, a QR code or a
+         post already out in the world still lands on the card. Said here because the customer is
+         looking at the address change and needs to know their old link did not die with it. */
+      showMsg("Saved \u2014 your card is published at /"+r.slug+". Links to your old address still reach it.","mk");
+    C(); KCB.tab="my"; S("cards");
+  }).catch(function(e){showMsg(e.message||"Save failed","me")});
+}
+
+
+function DC(id){
+  if(confirm("Delete card permanently?"))
+    api("/api/v1/kinetic/cards/"+id,{method:"DELETE"}).then(function(){KCB.tab="my";S("cards")});
+}
+
+function LCSD(){
+  var m=$("lc-dm");
+  if(!m) return;
+  m.className="msg mi"; m.textContent="Saving...";
+  api("/api/v1/kinetic/custom-domain",{method:"PUT",body:JSON.stringify({custom_domain:($("lc-cd")||{}).value||""})})
+  .then(function(){
+    KCB.custom_domain=($("lc-cd")||{}).value||"";
+    m.className="msg mk"; m.textContent="Custom domain saved!";
+    setTimeout(function(){m.className="msg"},4000);
+  }).catch(function(e){m.className="msg me";m.textContent=e.message;});
+}
+
+
+/* Save the tenant's own kntcrd.com subdomain (was display-only/LOCKED and the API 500'd) */
+function LCSV(){
+  var m=$("lc-dm"), f=$("lc-sub");
+  if(!m||!f) return;
+  var v=(f.value||"").trim().toLowerCase();
+  if(!/^[a-z0-9]([a-z0-9-]{1,61})[a-z0-9]$/.test(v)){
+    m.className="msg me"; m.textContent="3-63 characters: lowercase letters, numbers, hyphens (no leading/trailing hyphen)"; return;
+  }
+  m.className="msg"; m.textContent="Saving...";
+  api("/api/v1/kinetic/subdomain",{method:"PUT",body:JSON.stringify({subdomain:v})}).then(function(d){
+    KCB.subdomain=d.subdomain||v;
+    if($("lc-sub-preview")) $("lc-sub-preview").textContent=KCB.subdomain+".kntcrd.com/your-slug";
+    m.className="msg mk"; m.textContent="Saved — your cards are served from "+KCB.subdomain+".kntcrd.com";
+    setTimeout(function(){m.className="msg"},5000);
+  }).catch(function(e){ m.className="msg me"; m.textContent=(e&&e.message)||"Could not save subdomain"; });
+}
