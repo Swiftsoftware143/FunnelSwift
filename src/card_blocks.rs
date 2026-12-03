@@ -2750,7 +2750,7 @@ mod t_fc4d9e05_link_blocks_render {
     // The defect this module was fixed for was a VOCABULARY drift: the console and the theme
     // catalogue offered block types the public renderer silently dropped. These two tests read the
     // served console source and fail the build if that ever becomes possible again.
-    const SPA: &str = include_str!("../www-app/index.html");
+    const SPA: &str = include_str!(concat!(env!("OUT_DIR"), "/console_aggregated.txt"));
 
     fn spa_block_type_ids() -> Vec<String> {
         const DECL: &str = "var MC_BLOCK_TYPES=[";

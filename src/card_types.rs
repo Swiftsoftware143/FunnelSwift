@@ -142,13 +142,13 @@ mod tests {
     use super::*;
 
     /// The ids declared by the SPA's `CARD_TYPES`, parsed out of the source that is actually served.
-    const SPA: &str = include_str!("../www-app/index.html");
+    const SPA: &str = include_str!(concat!(env!("OUT_DIR"), "/console_aggregated.txt"));
 
     fn spa_declared_ids() -> Vec<String> {
         const DECL: &str = "var CARD_TYPES=[";
         let start = SPA
             .find(DECL)
-            .expect("www-app/index.html must declare `var CARD_TYPES=[...]`")
+            .expect("the served console must declare `var CARD_TYPES=[...]`")
             + DECL.len();
         let end = SPA[start..]
             .find("];")
@@ -175,7 +175,7 @@ mod tests {
         assert_eq!(
             spa,
             CARD_TYPES.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-            "www-app/index.html's CARD_TYPES and card_types::CARD_TYPES have drifted apart"
+            "the console's CARD_TYPES and card_types::CARD_TYPES have drifted apart"
         );
     }
 

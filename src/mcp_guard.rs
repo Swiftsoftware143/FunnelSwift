@@ -19,8 +19,8 @@ mod tests {
 
     /// The door's own source, read at COMPILE time.
     const SRC: &str = include_str!("mcp.rs");
-    /// The customer console that prints the tool list.
-    const CONSOLE: &str = include_str!("../www-app/index.html");
+    /// The customer console that prints the tool list (shell + modules, assembled by build.rs).
+    const CONSOLE: &str = include_str!(concat!(env!("OUT_DIR"), "/console_aggregated.txt"));
 
     fn lazy_pool() -> sqlx::PgPool {
         sqlx::postgres::PgPoolOptions::new()

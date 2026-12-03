@@ -30,8 +30,8 @@ mod tests {
     const HANDLERS: &str = include_str!("handlers.rs");
     const GLOBAL_AUTH: &str = include_str!("global_auth.rs");
     const API_KEYS: &str = include_str!("../handlers/api_keys.rs");
-    /// The customer console (the served SPA) — its MCP screen prints the REAL tool list.
-    const SPA: &str = include_str!("../../www-app/index.html");
+    /// The customer console (the served SPA, shell + modules) — its MCP screen prints the REAL tool list.
+    const SPA: &str = include_str!(concat!(env!("OUT_DIR"), "/console_aggregated.txt"));
     /// The migration that owns the purge.
     const MIGRATION: &str = include_str!("../../migrations/141_erasure.sql");
 
