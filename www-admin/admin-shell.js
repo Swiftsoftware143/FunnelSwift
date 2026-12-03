@@ -1,5 +1,11 @@
 "use strict";
 // ── FunnelSwift Admin SPA ──
+// Fleet guide-path standard (kanban t_06354530, t_85fcd538): the served admin index carries the
+// guide door as BYTES in #console-nav-footer; this shell detaches that node once and re-adopts it
+// into the sidebar footer on every render, so a grep of index.html finds a real anchor and exactly
+// ONE link is visible after sign-in (and none on the sign-in screen, which has no sidebar).
+const GUIDE_FOOTER_NODE = document.getElementById('console-nav-footer');
+if (GUIDE_FOOTER_NODE && GUIDE_FOOTER_NODE.parentNode) GUIDE_FOOTER_NODE.parentNode.removeChild(GUIDE_FOOTER_NODE);
 const API_BASE = '/api/v1';
 let TOKEN = localStorage.getItem('ws_fs_token') || '';
 let USER = null; // { user_id, tenant_id, email, name, role, is_admin, api_key, current_plan, planObj }
@@ -342,6 +348,17 @@ function renderApp() {
     return;
   }
   app.innerHTML = renderShell();
+  /* Fleet guide-path standard (kanban t_06354530, t_85fcd538): re-adopt the served
+     #console-nav-footer node into the sidebar footer (super-admin only, as before), so the one
+     visible link is the SAME bytes the marker guard greps in index.html. The literal fallback keeps
+     the link present if an older served index.html is served against this shell. */
+  if (isSuperAdmin()) {
+    const gf = document.querySelector('.nav-footer');
+    if (gf) {
+      if (GUIDE_FOOTER_NODE) { GUIDE_FOOTER_NODE.hidden = false; gf.prepend(GUIDE_FOOTER_NODE); }
+      else gf.insertAdjacentHTML('afterbegin', '<a class="nav-guide" id="admin-guide-link" href="/admin-guide.html" target="_blank" rel="noopener" title="FunnelSwift Admin Guide - accounts, plans, template gating, system tags and bulk operations">📖 Admin Guide</a>');
+    }
+  }
   /* cron 2026-11-23 — below 768px the rail shows the glyph only, and two DIFFERENT screens share
      one (🔑 Provider Keys / API Keys, 📊 Dashboard / Card Analytics); a touch screen has no hover
      to ask. Each item gets a tooltip built from the aria-label it already carries, so the tooltip
@@ -417,7 +434,7 @@ function renderShell() {
       ${nav}
       ${wsSwitcherHtml()}
       <div class="nav-footer">
-        ${isSuperAdmin() ? '<!-- Admin Guide entry point (kanban t_ce486ac7): guide-admin.html was reachable only by typing its URL - no served page linked it. Offered on the same condition as the Super Admin block above, because the document is the Super Admin reference. --><a class="nav-guide" id="admin-guide-link" href="/admin-guide.html" target="_blank" rel="noopener" title="FunnelSwift Admin Guide - accounts, plans, template gating, system tags and bulk operations">📖 Admin Guide</a>' : ''}<a class="nav-guide" id="fsThemeToggle" onclick="fsThemeToggle()" title="${document.documentElement.getAttribute('data-theme')==='dark'?'Switch to day mode':'Switch to night mode'}" style="cursor:pointer">🌙 <span id="fsThemeLabel">${document.documentElement.getAttribute('data-theme')==='dark'?'Day mode':'Night mode'}</span></a>
+        <a class="nav-guide" id="fsThemeToggle" onclick="fsThemeToggle()" title="${document.documentElement.getAttribute('data-theme')==='dark'?'Switch to day mode':'Switch to night mode'}" style="cursor:pointer">🌙 <span id="fsThemeLabel">${document.documentElement.getAttribute('data-theme')==='dark'?'Day mode':'Night mode'}</span></a>
         <div style="display:flex;gap:12px;padding:8px 0 10px;border-top:1px solid var(--border);margin-top:8px">
           <a href="https://swiftsoftware.net/updates" target="_blank" rel="noopener" style="font-size:12px;color:var(--muted);text-decoration:none">📰 Updates</a>
           <a href="https://swiftsoftware.net/funnelswift-roadmap" target="_blank" rel="noopener" style="font-size:12px;color:var(--muted);text-decoration:none">🗺️ Roadmap</a>
