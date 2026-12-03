@@ -74,53 +74,10 @@ pub async fn create_affiliate_link(
         ),
     ))
 }
-/// NOTE: `list_conversions` -> `GET /api/v1/affiliate-conversions` was DELETED with kanban
-/// t_4c634069. It was the last reader of `affiliate_conversions`, a table nothing in the product
-/// could write (0 rows ever; no INSERT in any app's `src/`) and whose row shape duplicated the real
-/// money ledger `affiliate_commissions`. The route had zero callers fleet-wide (every app's `src/`,
-/// every served `www*` root, nginx, n8n). Migration 080 dropped the table. The POST on the same path
-/// is a different handler and stays: `track_conversion` below writes `affiliate_commissions`.
-pub async fn track_conversion(
-    auth: AuthUser,
-    State(state): State<AppState>,
-    Json(payload): Json<Value>,
-) -> AppResult<Json<Value>> {
-    let tenant_id = Uuid::parse_str(&auth.tenant_id).unwrap_or_default();
-    // Resolve the affiliate from the authenticated user (their plan-derived rate is used).
-    let (affiliate_id, rate): (String, Option<f64>) = sqlx::query_as(
-        "SELECT id, commission_rate::float8 FROM affiliates WHERE email = $1 AND tenant_id = $2",
-    )
-    .bind(&auth.email)
-    .bind(tenant_id)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Affiliate account not found".into()))?;
-
-    let amount = payload["amount"].as_f64().unwrap_or(0.0);
-    let commission = amount * rate.unwrap_or(0.0) / 100.0;
-    let lead_id = payload["lead_id"]
-        .as_str()
-        .and_then(|s| Uuid::parse_str(s).ok());
-
-    let id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO affiliate_commissions (id, affiliate_id, lead_id, amount, status) VALUES ($1, $2, $3, $4, 'pending')",
-    )
-    .bind(id)
-    .bind(&affiliate_id)
-    .bind(lead_id)
-    .bind(commission)
-    .execute(&state.pool)
-    .await?;
-
-    Ok(Json(json!({
-        "id": id.to_string(),
-        "affiliate_id": affiliate_id,
-        "sale_amount": amount,
-        "commission": commission,
-        "status": "pending",
-    })))
-}
+/// NOTE: `track_conversion` (`POST /api/v1/affiliate-conversions`) was REMOVED with kanban
+/// t_617e957b — zero callers fleet-wide, and its PARTIAL `affiliate_commissions` insert (no
+/// product_id / earned_at) duplicated the real ledger writes in `tag_logic` and the cross-app
+/// webhook. See src/api_router.rs for the route-side note.
 /// NOTE: `track_click` (GET /api/v1/track-click) was deleted with kanban t_813d51d4 — a no-op
 /// stub that answered a constant `{"tracked":true}` and wrote nothing, with zero callers
 /// fleet-wide and no reader of `affiliate_clicks` (see the note in `src/api_router.rs`).

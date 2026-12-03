@@ -657,7 +657,11 @@ mod tests {
             // affiliate's current-month cap before recording a payout). It is admin-gated in the
             // handler and sits under `/api/` on no allowlist, so it belongs in `private`: 263 mounts,
             // 263 unique, 231 on the API surface, 26 public, 3 internal, 202 private, 32 served.
-            (263, 263, 231, 26, 3, 202, 32),
+            // 2026-12-02 (kanban t_617e957b, endpoint census): −1 mounted API route, PRIVATE —
+            // `POST /api/v1/affiliate-conversions` (`track_conversion`) removed: zero callers
+            // fleet-wide and a PARTIAL `affiliate_commissions` insert. 262 mounts, 262 unique, 230
+            // on the API surface, 26 public, 3 internal, 201 private, 32 served.
+            (262, 262, 230, 26, 3, 201, 32),
             "the census in the module docs no longer matches the router"
         );
     }
