@@ -21,6 +21,7 @@ Run from the app repo root (the binary boots against ./migrations).
 """
 
 import base64
+import atexit
 import hashlib
 import hmac
 import json
@@ -235,8 +236,8 @@ def main():
     # 3. boot the freshly built release binary against the probe DB + stub.
     env = {
         "DATABASE_URL": f"postgres://swift:{pw}@localhost:5432/{probe_db}",
-        "APP_HOST": "127.0.0.1",
-        "APP_PORT": str(app_port),
+        "HOST": "127.0.0.1",
+        "PORT": str(app_port),
         "JWT_SECRET": jwt_secret,
         "PROVIDER_KEY_ENC_SECRET": enc_secret,
         "INTERNAL_SYNC_KEY": live.get("INTERNAL_SYNC_KEY", ""),
@@ -247,6 +248,22 @@ def main():
     logf = open(f"/tmp/{probe_db}.boot.log", "w")
     proc = subprocess.Popen([BIN], env=env, cwd=REPO, stdout=logf, stderr=subprocess.STDOUT)
     print(f"booted {BIN} pid={proc.pid} port={app_port} stub={stub_url}")
+
+    # Safety net: however main() exits (assert, early return, normal), tear the probe binary and the
+    # scratch database down so a red check cannot leave a live probe process or a stray database.
+    def _cleanup():
+        if proc.poll() is None:
+            proc.kill()
+        try:
+            stub.stop()
+        except Exception:
+            pass
+        try:
+            pg(["dropdb", "-U", "swift", "--if-exists", "--force", probe_db], pw)
+        except Exception:
+            pass
+
+    atexit.register(_cleanup)
 
     base = f"http://127.0.0.1:{app_port}"
 
@@ -433,10 +450,19 @@ def main():
     # Mint an api_keys row directly (auth only reads key_hash + revoked_at + live creator).
     apitok = "fs_" + "a" * 64
     key_hash = hashlib.sha256(apitok.encode()).hexdigest()
+    # One LIVE key per tenant (partial unique index `idx_api_keys_tenant_live_unique`), so retire the
+    # probe tenant's existing live key in the SCRATCH copy before inserting ours.
     psql(probe_db,
-         f"INSERT INTO api_keys (id, tenant_id, name, key_prefix, key_hash, created_by) "
+         f"UPDATE api_keys SET revoked_at = now() "
+         f"WHERE tenant_id='{PROBE_TENANT}' AND revoked_at IS NULL", pw)
+    # key_sealed is NOT NULL and CHECK-constrained to the `enc:v1:` envelope; it is only read by the
+    # reveal door, never by auth, so a placeholder envelope is enough for this reachability proof.
+    psql(probe_db,
+         f"INSERT INTO api_keys (id, tenant_id, name, key_prefix, key_hash, key_sealed, created_by) "
          f"VALUES (gen_random_uuid(), '{PROBE_TENANT}', 'verify', '{apitok[:12]}', "
-         f"'{key_hash}', '{PROBE_USER}')", pw)
+         f"'{key_hash}', 'enc:v1:verify-only', '{PROBE_USER}')", pw)
+    assert psql(probe_db, f"SELECT count(*) FROM api_keys WHERE key_hash='{key_hash}'", pw) == "1", \
+        "api_keys probe row did not insert"
     # Restore the two rules so the API-key read has something to show.
     put_mappings([
         {"lead_tag": "Driver Applicant", "coreswift_list_id": list_a,
@@ -448,15 +474,55 @@ def main():
     check("f: mappings reachable by API key", code == 200 and len(got.get("mappings", [])) == 2,
           f"code={code} n={len(got.get('mappings', []))}")
 
+    # ── f (part 2): reachable by MCP ──
+    def mcp_tool(name, args=None):
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": name, "arguments": args or {}}}).encode()
+        req = urllib.request.Request(f"{base}/mcp", data=body,
+                                     headers={"Content-Type": "application/json",
+                                              "Authorization": f"Bearer {apitok}"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            resp = json.load(r)
+        if "error" in resp:
+            return False, resp["error"]
+        result = resp.get("result", {})
+        if result.get("isError"):
+            return False, result
+        text = (result.get("content") or [{}])[0].get("text", "")
+        try:
+            return True, json.loads(text)
+        except json.JSONDecodeError:
+            return True, text
+
+    ok, data = mcp_tool("get_coreswift_mappings")
+    check("f: MCP get_coreswift_mappings reads the set",
+          ok and isinstance(data, dict) and len(data.get("mappings", [])) == 2,
+          f"ok={ok} data={data}")
+    ok, _ = mcp_tool("set_coreswift_mappings", {
+        "mappings": [{"lead_tag": "Attorney", "coreswift_list_id": list_b,
+                      "coreswift_tags": [], "enabled": True}],
+    })
+    check("f: MCP set_coreswift_mappings replaces", ok, f"ok={ok}")
+    ok, data = mcp_tool("get_coreswift_mappings")
+    check("f: MCP write is visible to the read",
+          ok and isinstance(data, dict) and len(data.get("mappings", [])) == 1
+          and data["mappings"][0]["lead_tag"] == "Attorney",
+          f"ok={ok} data={data}")
+
     # ── teardown ──
     proc.send_signal(signal.SIGTERM)
     try:
         proc.wait(timeout=15)
     except subprocess.TimeoutExpired:
         proc.kill()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
     stub.stop()
     logf.close()
-    pg(["dropdb", "-U", "swift", "--if-exists", probe_db], pw)
+    # FORCE tears down any lingering pool connection so the drop never fails with "in use".
+    pg(["dropdb", "-U", "swift", "--if-exists", "--force", probe_db], pw)
     print(f"teardown: binary stopped, scratch db {probe_db} dropped")
 
     fails = [n for n, ok, _ in results if not ok]
