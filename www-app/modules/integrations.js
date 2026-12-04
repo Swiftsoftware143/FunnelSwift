@@ -339,10 +339,13 @@ function csSyncCard(root){
     // button that explains nothing.
     return api("/api/v1/integrations/coreswift/lists");
   }).then(function(ls){
-    var arr=Array.isArray(ls)?ls:(ls&&ls.data?ls.data:[]);
+    var arr = Array.isArray(ls) ? ls
+            : (ls && ls.lists && Array.isArray(ls.lists.items)) ? ls.lists.items
+            : (ls && ls.items) ? ls.items
+            : (ls && Array.isArray(ls.data)) ? ls.data : [];
     arr.forEach(function(l){
       var o=document.createElement("option");
-      o.value=l.id; o.textContent=l.name+(l.contact_count!=null?" ("+l.contact_count+")":"");
+      o.value=l.id; o.textContent=l.name+(l.member_count!=null?" ("+l.member_count+")":"");
       $("cs-list").appendChild(o);
     });
     if(storedList){
