@@ -1382,10 +1382,12 @@ pub(crate) async fn notify_plan_change(
         return PlanNotice::plain(false, "unchanged");
     }
     // The workspace's own admin is the person to tell: the tier change is about their allowances.
+    // `role = 'admin'` is the PLATFORM OPERATOR, never a customer's recipient (2026-12-04): exclude
+    // him so the operator's own workspace can never receive a customer's plan-change notice.
     let who: Option<(String, Option<String>)> = sqlx::query_as(
         "SELECT email, COALESCE(NULLIF(first_name, ''), NULLIF(name, '')) FROM users \
-          WHERE tenant_id = $1 AND email <> '' AND is_active \
-          ORDER BY (role = 'admin') DESC, created_at ASC LIMIT 1",
+          WHERE tenant_id = $1 AND email <> '' AND is_active AND role IS DISTINCT FROM 'admin' \
+          ORDER BY (role = 'company_admin') DESC, created_at ASC LIMIT 1",
     )
     .bind(tenant_id)
     .fetch_optional(pool)

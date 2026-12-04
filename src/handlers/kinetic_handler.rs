@@ -2759,10 +2759,14 @@ pub async fn submit_lead(
             true
         }
     };
+    // A PLATFORM OPERATOR MUST NEVER BE A CARD-NOTIFICATION RECIPIENT (2026-12-04). Same rule as the
+    // funnel arm: `role = 'admin'` is the platform operator, and the operator's own workspace has him
+    // as its only admin, so the old ordering mailed him every card lead his provisioning captured.
+    // `role IS DISTINCT FROM 'admin'` excludes exactly the operator (a NULL role stays eligible).
     let card_owner: Option<(String, String)> = match sqlx::query_as(
         "SELECT COALESCE(name,''), email FROM users \
-          WHERE tenant_id = $1 AND is_active AND email <> '' AND $2 \
-          ORDER BY CASE WHEN role IN ('admin','company_admin') THEN 0 ELSE 1 END, created_at \
+          WHERE tenant_id = $1 AND is_active AND email <> '' AND role IS DISTINCT FROM 'admin' AND $2 \
+          ORDER BY CASE WHEN role = 'company_admin' THEN 0 ELSE 1 END, created_at \
           LIMIT 1",
     )
     .bind(tenant_id)
@@ -2779,33 +2783,62 @@ pub async fn submit_lead(
             None
         }
     };
-    if let Some((owner_name, owner_email)) = card_owner {
-        let owner_name = if owner_name.trim().is_empty() {
-            "there".to_string()
-        } else {
-            owner_name
-        };
-        // The template's own sentence is "Someone just filled in {funnel_name}", so the door is
-        // named the way a person reads it: your card "My Links".
-        let door = if card_title.trim().is_empty() {
-            "your card".to_string()
-        } else {
-            format!("your card \"{}\"", card_title.trim())
-        };
-        if let Err(e) = crate::email::send_new_lead_email(
-            &state.pool,
-            tenant_id,
-            &owner_email,
-            &owner_name,
-            &name,
-            email.as_deref().unwrap_or(""),
-            phone.as_deref(),
-            &door,
-        )
-        .await
-        {
-            tracing::warn!(tenant = %tenant_id, "card new-lead notification not sent: {e}");
+    match card_owner {
+        Some((owner_name, owner_email)) => {
+            let owner_name = if owner_name.trim().is_empty() {
+                "there".to_string()
+            } else {
+                owner_name
+            };
+            // The template's own sentence is "Someone just filled in {funnel_name}", so the door is
+            // named the way a person reads it: your card "My Links".
+            let door = if card_title.trim().is_empty() {
+                "your card".to_string()
+            } else {
+                format!("your card \"{}\"", card_title.trim())
+            };
+            if let Err(e) = crate::email::send_new_lead_email(
+                &state.pool,
+                tenant_id,
+                &owner_email,
+                &owner_name,
+                &name,
+                email.as_deref().unwrap_or(""),
+                phone.as_deref(),
+                &door,
+            )
+            .await
+            {
+                tracing::warn!(tenant = %tenant_id, "card new-lead notification not sent: {e}");
+            }
         }
+        // SILENCE IS CORRECT, MAILING THE OPERATOR IS NOT (2026-12-04): the same suppression arm as
+        // the funnel route — when the operator exclusion leaves no recipient, send nothing and log
+        // one line naming it. Gated on `notifications_on`, whose off state means "turned off", not
+        // "excluded".
+        None if notifications_on => {
+            let operator: Option<String> = sqlx::query_scalar(
+                "SELECT email FROM users \
+                  WHERE tenant_id = $1 AND is_active AND email <> '' AND role = 'admin' \
+                  LIMIT 1",
+            )
+            .bind(tenant_id)
+            .fetch_optional(&state.pool)
+            .await
+            .unwrap_or(None);
+            match operator {
+                Some(op) => tracing::info!(
+                    tenant = %tenant_id,
+                    operator = %op,
+                    "card new-lead notification suppressed — the only eligible recipient is the platform operator"
+                ),
+                None => tracing::info!(
+                    tenant = %tenant_id,
+                    "card new-lead notification suppressed — no eligible (non-operator) recipient in the workspace"
+                ),
+            }
+        }
+        None => {}
     }
 
     // INBOUND CoreSwift push (fleet standard 2026-09-20 §R2): every captured opt-in must be able

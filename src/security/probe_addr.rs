@@ -298,8 +298,12 @@ pub const SYNTHETIC_REQUESTER_DOMAINS: &[&str] = &[
     "swiftsoftware.com",
 ];
 
-/// Local parts a harness mints. `bounce+` is the shape a deliverability probe uses.
-pub const SYNTHETIC_LOCAL_PREFIXES: &[&str] = &["probe-", "canary-", "bounce+", "verify"];
+/// Local parts a harness mints. `bounce+` is the shape a deliverability probe uses. `nobody-sink`
+/// is the fleet's own delivery sink at the portfolio domain (`nobody-sink+fs-nopick…@xridedrivers.com`,
+/// measured 2026-12-04): a local part that starts with it is fleet machinery by construction and
+/// must never page a person, whatever the domain carries.
+pub const SYNTHETIC_LOCAL_PREFIXES: &[&str] =
+    &["probe-", "canary-", "bounce+", "verify", "nobody-sink"];
 
 /// Workspace/account name fragments that name fleet machinery in words.
 pub const SYNTHETIC_NAME_FRAGMENTS: &[&str] =
@@ -477,5 +481,29 @@ mod synthetic_requester_tests {
         );
         // ...but a lookalike is a real customer, never a match.
         assert_eq!(synthetic_requester("x@notmaxxspace.com", ""), None);
+    }
+
+    /// The fleet's own delivery sink is a probe by construction (measured 2026-12-04): the audit
+    /// harness addresses its throwaway leads at `nobody-sink+…@xridedrivers.com` — a REAL portfolio
+    /// domain, so no domain arm catches it — and the tell is the LOCAL part. It must never page a
+    /// person, while a real customer at the same domain is untouched.
+    #[test]
+    fn the_delivery_sink_never_pages_a_person() {
+        assert_eq!(
+            synthetic_requester("nobody-sink+fs-nopick21796400469@xridedrivers.com", ""),
+            Some("nobody-sink")
+        );
+        assert_eq!(
+            synthetic_requester("nobody-sink@xridedrivers.com", ""),
+            Some("nobody-sink")
+        );
+        // Case and whitespace normalise like every other arm.
+        assert_eq!(
+            synthetic_requester(" Nobody-Sink+fs-x@XRideDrivers.COM ", ""),
+            Some("nobody-sink")
+        );
+        // A real customer at the same portfolio domain is untouched — the tell is the local part.
+        assert_eq!(synthetic_requester("dispatch@xridedrivers.com", ""), None);
+        assert_eq!(synthetic_requester("nobody@someother.com", ""), None);
     }
 }

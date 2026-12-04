@@ -1398,10 +1398,16 @@ pub async fn submit_funnel_lead(
         }
     };
 
+    // A PLATFORM OPERATOR MUST NEVER BE A LEAD-NOTIFICATION RECIPIENT (2026-12-04). `users.role =
+    // 'admin'` is the platform operator (PLATFORM_ADMIN_ROLE), and the operator's own workspace
+    // ("Swift Admin's Workspace") has him as its only admin — so the old ordering made him the
+    // recipient and mailed him every lead his provisioning captured. `role IS DISTINCT FROM 'admin'`
+    // excludes exactly the operator (a NULL role stays eligible, so a normal customer is unchanged);
+    // the workspace's own `company_admin` is still preferred, then anyone by age.
     let owner: Option<(String, String)> = match sqlx::query_as(
         "SELECT COALESCE(name,''), email FROM users \
-          WHERE tenant_id = $1 AND is_active AND email <> '' AND $2 \
-          ORDER BY CASE WHEN role IN ('admin','company_admin') THEN 0 ELSE 1 END, created_at \
+          WHERE tenant_id = $1 AND is_active AND email <> '' AND role IS DISTINCT FROM 'admin' AND $2 \
+          ORDER BY CASE WHEN role = 'company_admin' THEN 0 ELSE 1 END, created_at \
           LIMIT 1",
     )
     .bind(tenant_id)
@@ -1415,26 +1421,55 @@ pub async fn submit_funnel_lead(
             None
         }
     };
-    if let Some((owner_name, owner_email)) = owner {
-        let owner_name = if owner_name.trim().is_empty() {
-            "there".to_string()
-        } else {
-            owner_name
-        };
-        if let Err(e) = crate::email::send_new_lead_email(
-            &state.pool,
-            tenant_id,
-            &owner_email,
-            &owner_name,
-            &name,
-            email.as_deref().unwrap_or(""),
-            phone.as_deref(),
-            &funnel_name,
-        )
-        .await
-        {
-            tracing::warn!(tenant = %tenant_id, "new-lead notification not sent: {e}");
+    match owner {
+        Some((owner_name, owner_email)) => {
+            let owner_name = if owner_name.trim().is_empty() {
+                "there".to_string()
+            } else {
+                owner_name
+            };
+            if let Err(e) = crate::email::send_new_lead_email(
+                &state.pool,
+                tenant_id,
+                &owner_email,
+                &owner_name,
+                &name,
+                email.as_deref().unwrap_or(""),
+                phone.as_deref(),
+                &funnel_name,
+            )
+            .await
+            {
+                tracing::warn!(tenant = %tenant_id, "new-lead notification not sent: {e}");
+            }
         }
+        // SILENCE IS CORRECT, MAILING THE OPERATOR IS NOT (2026-12-04). When the operator exclusion
+        // leaves no recipient, send nothing and log ONE line naming the suppression. The log is gated
+        // on `notifications_on`: when the setting is off the empty result means "turned off", not
+        // "excluded", and that is not this arm's business.
+        None if notifications_on => {
+            let operator: Option<String> = sqlx::query_scalar(
+                "SELECT email FROM users \
+                  WHERE tenant_id = $1 AND is_active AND email <> '' AND role = 'admin' \
+                  LIMIT 1",
+            )
+            .bind(tenant_id)
+            .fetch_optional(&state.pool)
+            .await
+            .unwrap_or(None);
+            match operator {
+                Some(op) => tracing::info!(
+                    tenant = %tenant_id,
+                    operator = %op,
+                    "new-lead notification suppressed — the only eligible recipient is the platform operator"
+                ),
+                None => tracing::info!(
+                    tenant = %tenant_id,
+                    "new-lead notification suppressed — no eligible (non-operator) recipient in the workspace"
+                ),
+            }
+        }
+        None => {}
     }
 
     Ok((StatusCode::CREATED, Json(json!({ "status": "ok" }))))

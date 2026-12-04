@@ -1945,11 +1945,13 @@ pub async fn notify_owner_of_public_ceiling(
 ) -> Result<(), String> {
     // The account holder is the one who can buy the fix. `users.role` is free text on this app
     // (measured: company_admin / admin / user), so order with a CASE rather than binding a word
-    // that may not be in the vocabulary.
+    // that may not be in the vocabulary. The PLATFORM OPERATOR (`role = 'admin'`) is never a
+    // customer-event recipient (2026-12-04): exclude him so the operator's own workspace can never
+    // receive its own ceiling notice; `company_admin` is still preferred, then anyone by age.
     let owner: Option<(String, Option<String>)> = sqlx::query_as(
         "SELECT email, name FROM users \
-          WHERE tenant_id = $1 AND is_active = true \
-          ORDER BY CASE role WHEN 'company_admin' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, created_at \
+          WHERE tenant_id = $1 AND is_active = true AND role IS DISTINCT FROM 'admin' \
+          ORDER BY CASE role WHEN 'company_admin' THEN 0 ELSE 1 END, created_at \
           LIMIT 1",
     )
     .bind(tenant_id)
