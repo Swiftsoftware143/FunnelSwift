@@ -16,6 +16,36 @@ fn tenant_of(auth: &AuthUser) -> Uuid {
     Uuid::parse_str(&auth.tenant_id).unwrap_or_default()
 }
 
+/// The software products a lead-capture page may let a prospect choose (David, 2026-12-04).
+///
+/// The value stored is the product's NAME, because that is what the CoreSwift campaign triggers
+/// are named after (`<Product> Prospect`). The picker accepts the canonical name or the lowercase
+/// slug, and anything else falls back to the funnel's own product — never a made-up tag.
+const PRODUCT_CHOICES: [(&str, &str); 5] = [
+    ("CoreSwift", "CoreSwift — the CRM"),
+    (
+        "FunnelSwift",
+        "FunnelSwift — landing pages and lead capture",
+    ),
+    ("IncentiveSwift", "IncentiveSwift — loyalty and rewards"),
+    ("WorkflowSwift", "WorkflowSwift — automations"),
+    ("MissedCall", "MissedCall — the AI receptionist"),
+];
+
+/// Canonical product name for a value typed into a link or posted by the picker.
+fn canonical_product(raw: &str) -> Option<&'static str> {
+    let wanted = raw.trim().to_ascii_lowercase().replace([' ', '-', '_'], "");
+    PRODUCT_CHOICES
+        .iter()
+        .map(|(name, _)| *name)
+        .find(|name| name.to_ascii_lowercase() == wanted)
+}
+
+/// The CoreSwift tag a product pick applies. No pick = no tag = no campaign enrolment.
+fn product_tag(product: &str) -> String {
+    format!("{product} Prospect")
+}
+
 pub async fn list_funnels(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<Value>> {
     let tenant_id = tenant_of(&auth);
     // The four page strings ship with the LIST because the console's page editor prefills from the
@@ -577,6 +607,7 @@ fn looks_like_link_preview(headers: &HeaderMap) -> bool {
 pub async fn render_funnel(
     axum::extract::Path(slug): axum::extract::Path<String>,
     axum::extract::Host(host): axum::extract::Host,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> axum::response::Response {
@@ -855,6 +886,48 @@ pub async fn render_funnel(
     } else {
         ""
     };
+    // WHICH PRODUCT? (David, 2026-12-04). A capture page can let the prospect choose the software,
+    // and the choice becomes the CoreSwift tag that starts that product's onboarding campaign.
+    //
+    // Two ways a page says what it sells, neither of which needs a customer-facing setting:
+    //   * `/funnel/<slug>?pick=1`        -> show a picker of the five products;
+    //   * `/funnel/<slug>?product=CoreSwift` -> no picker, a hidden field: the funnel's OWN product.
+    // A plain link carries neither, so an existing page is byte-for-byte unchanged and an untagged
+    // lead is never enrolled anywhere.
+    let link_product = params.get("product").and_then(|raw| canonical_product(raw));
+    let show_product_picker = params
+        .get("pick")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let product_field = if paused {
+        String::new()
+    } else if show_product_picker {
+        let mut options = String::new();
+        for (name, label) in PRODUCT_CHOICES {
+            options.push_str(&format!(
+                "<option value=\"{}\"{}>{}</option>",
+                html_escape(name),
+                if link_product == Some(name) {
+                    " selected"
+                } else {
+                    ""
+                },
+                html_escape(label)
+            ));
+        }
+        format!(
+            "<label for=\"fn-product\">Which product are you interested in?</label>\
+             <select id=\"fn-product\" name=\"product\">{options}</select>"
+        )
+    } else if let Some(product) = link_product {
+        format!(
+            "<input type=\"hidden\" name=\"product\" value=\"{}\">",
+            html_escape(product)
+        )
+    } else {
+        String::new()
+    };
+
     let form_block = if paused {
         "<p class=\"sub\" id=\"fn-closed\">This form is closed and is no longer accepting responses.</p>"
             .to_string()
@@ -866,12 +939,14 @@ pub async fn render_funnel(
 <input id=\"fn-name-input\" name=\"name\" autocomplete=\"name\" maxlength=\"120\" placeholder=\"Alex Doe\">\n\
 <label for=\"fn-email-input\">Email</label>\n\
 <input id=\"fn-email-input\" name=\"email\" type=\"email\" autocomplete=\"email\" maxlength=\"200\" placeholder=\"alex@example.com\" required>\n\
+{product_field}\
 {phone_field}\
 <button id=\"fn-send\" type=\"submit\">{cta_label}</button>\n\
 <div class=\"err\" id=\"fn-err\"></div>\n\
 </form>",
             cta_label = cta_label,
-            phone_field = phone_field
+            phone_field = phone_field,
+            product_field = product_field
         )
     };
 
@@ -892,7 +967,7 @@ body{{font-family:'Plus Jakarta Sans','Inter',system-ui,-apple-system,sans-serif
 h1{{font-size:30px;line-height:1.22;margin-bottom:10px}}
 p.sub{{color:#c7d2fe;font-size:16px;margin-bottom:22px}}
 label{{display:block;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#a5b4fc;margin:12px 0 6px}}
-input{{width:100%;padding:12px 14px;border-radius:9px;border:1px solid rgba(255,255,255,.18);background:rgba(15,23,42,.55);color:#fff;font-size:15px}}
+input,select{{width:100%;padding:12px 14px;border-radius:9px;border:1px solid rgba(255,255,255,.18);background:rgba(15,23,42,.55);color:#fff;font-size:15px}}
 input:focus{{outline:2px solid #818cf8;border-color:transparent}}
 button{{width:100%;margin-top:18px;padding:13px 16px;border:0;border-radius:9px;background:{accent};color:#fff;font-size:15px;font-weight:600;cursor:pointer}}
 button:disabled{{opacity:.6;cursor:default}}
@@ -922,6 +997,8 @@ button:disabled{{opacity:.6;cursor:default}}
     var email = document.getElementById('fn-email-input').value.trim();
     var phoneEl = document.getElementById('fn-phone-input');
     var phone = phoneEl ? phoneEl.value.trim() : '';
+    var productEl = document.getElementById('fn-product');
+    var product = productEl ? productEl.value : '';
     err.textContent = '';
     // A visitor on a CUSTOMER's public funnel is not our user: they get a plain sentence, never the
     // server's validation string. This page used to check only for an '@', send, and print the API's
@@ -937,7 +1014,7 @@ button:disabled{{opacity:.6;cursor:default}}
     fetch('/funnel/' + encodeURIComponent(slug) + '/submit', {{
       method: 'POST',
       headers: {{ 'Content-Type': 'application/json' }},
-      body: JSON.stringify({{ name: name, email: email, phone: phone, website: (document.getElementById('fn-website') || {{}}).value || '' }})
+      body: JSON.stringify({{ name: name, email: email, phone: phone, product: product, website: (document.getElementById('fn-website') || {{}}).value || '' }})
     }}).then(function(r){{
       return r.json().then(function(j){{ return {{ ok: r.ok, j: j }}; }});
     }}).then(function(o){{
@@ -982,6 +1059,7 @@ button:disabled{{opacity:.6;cursor:default}}
 /// The form answers the workspace stored (`custom_fields`: funnel id + slug) are mapped into the
 /// hub's `fields`, which is what turns them into columns on the contact instead of being lost —
 /// the Zapier property the owner asked for.
+#[allow(clippy::too_many_arguments)] // the arguments are the capture's own fields; a struct would be one call-site's noise
 fn push_public_funnel_lead(
     state: &AppState,
     tenant_id: Uuid,
@@ -990,6 +1068,7 @@ fn push_public_funnel_lead(
     email: Option<String>,
     phone: Option<String>,
     custom_fields: Value,
+    tags: Vec<String>,
 ) {
     crate::coreswift::spawn_lead_push(
         state.pool.clone(),
@@ -1000,6 +1079,9 @@ fn push_public_funnel_lead(
             phone,
             name: Some(name),
             source: Some("funnel".to_string()),
+            // The product pick, so the hub applies `<Product> Prospect` and its tag trigger starts
+            // the onboarding campaign. An un-picked capture sends no tag and enrols nobody.
+            tags,
             fields: custom_fields
                 .as_object()
                 .map(|o| {
@@ -1130,9 +1212,15 @@ pub async fn submit_funnel_lead(
         phone.as_deref(),
         crate::security::lead_fields::PHONE_CHARS,
     );
+    let picked_product = public_field(&body, "product")
+        .as_deref()
+        .and_then(canonical_product);
+    let picked_tag = picked_product.map(product_tag);
+
     let custom_fields = json!({
         "funnel_id": funnel_id.to_string(),
         "funnel_slug": slug,
+        "product": picked_product,
     });
 
     // ONE LEAD PER PERSON PER FUNNEL PAGE (2026-11-21). A visitor who presses the button twice, or a
@@ -1156,13 +1244,24 @@ pub async fn submit_funnel_lead(
     .await?;
 
     if let Some(existing_id) = existing_lead {
+        // A returning picker keeps their earlier tags and gains this product's tag once.
+        let tag_json = picked_tag.as_ref().map(|t| json!([t]));
         sqlx::query(
-            "UPDATE leads SET name = $2, phone = COALESCE($3, phone), updated_at = NOW() \
+            "UPDATE leads SET name = $2, phone = COALESCE($3, phone),
+                    tags = CASE
+                             WHEN $4::jsonb IS NULL THEN tags
+                             WHEN coalesce(tags, '[]'::jsonb) @> $4::jsonb THEN tags
+                             ELSE coalesce(tags, '[]'::jsonb) || $4::jsonb
+                           END,
+                    custom_fields = $5,
+                    updated_at = NOW()
               WHERE id = $1",
         )
         .bind(existing_id)
         .bind(&name)
         .bind(&phone)
+        .bind(&tag_json)
+        .bind(&custom_fields)
         .execute(&state.pool)
         .await?;
         tracing::info!(
@@ -1181,6 +1280,7 @@ pub async fn submit_funnel_lead(
             email.clone(),
             phone.clone(),
             custom_fields.clone(),
+            picked_tag.clone().into_iter().collect(),
         );
         return Ok((StatusCode::CREATED, Json(json!({ "status": "ok" }))));
     }
@@ -1195,15 +1295,24 @@ pub async fn submit_funnel_lead(
     crate::features::enforce_public_lead_limit(&state, tenant_id, "max_leads").await?;
 
     let lead_id = Uuid::new_v4();
+    // The product pick travels with the lead as a tag, so every later reader (the console, the
+    // CoreSwift push, a campaign trigger) sees the same fact written once.
+    let tag_names: Vec<String> = picked_tag.clone().into_iter().collect();
+    let tag_json = if tag_names.is_empty() {
+        Value::Null
+    } else {
+        json!(tag_names)
+    };
     sqlx::query(
-        r#"INSERT INTO leads (id, tenant_id, name, email, phone, source, status, custom_fields)
-           VALUES ($1, $2, $3, $4, $5, 'funnel', 'new', $6)"#,
+        r#"INSERT INTO leads (id, tenant_id, name, email, phone, source, status, tags, custom_fields)
+           VALUES ($1, $2, $3, $4, $5, 'funnel', 'new', $6, $7)"#,
     )
     .bind(lead_id)
     .bind(tenant_id)
     .bind(&name)
     .bind(&email)
     .bind(&phone)
+    .bind(&tag_json)
     .bind(&custom_fields)
     .execute(&state.pool)
     .await?;
@@ -1221,7 +1330,7 @@ pub async fn submit_funnel_lead(
             phone.as_deref(),
             None,
             Some("funnel"),
-            &[],
+            &tag_names,
         ),
     );
 
@@ -1250,6 +1359,7 @@ pub async fn submit_funnel_lead(
         email.clone(),
         phone.clone(),
         custom_fields.clone(),
+        tag_names,
     );
 
     // TELL THE OWNER (2026-11-01). The lead is written and the webhook has fired; without this the

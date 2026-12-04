@@ -145,6 +145,7 @@ function fnEdit(f){
        PUBLIC page and the number lands in the lead's own Phone column. */
     +'<label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#334155;margin:0 0 12px;cursor:pointer">'
       +'<input type="checkbox" id="fn-askphone" '+(f.ask_phone?'checked':'')+'> Ask visitors for a phone number</label>'
+    +'<p style="color:#64748b;font-size:12px;margin:0 0 10px">Add <code>?pick=1</code> to the link to let a visitor choose the software, or <code>?product=CoreSwift</code> to fix it to one &mdash; the choice becomes the lead&rsquo;s &ldquo;CoreSwift Prospect&rdquo; tag for CoreSwift. A plain link tags nothing.</p>'
     +'<button class="btn btn-p" id="fn-save">Save page</button> '
     +'<button class="btn" id="fn-close">Close</button>'
     +'<div id="fn-edit-msg" style="font-size:13px;margin-top:8px"></div></div>';
