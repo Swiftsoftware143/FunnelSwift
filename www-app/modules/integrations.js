@@ -308,6 +308,12 @@ function csSyncCard(root){
    +'<option value="field:"></datalist>'
    +'<div id="cs-map"></div>'
    +'<button id="cs-map-add" class="btn" style="margin-top:6px">+ Add mapping</button></div>'
+   +'<div style="margin:12px 0 4px;border-top:1px solid #e2e8f0;padding-top:10px">'
+   +'<label style="font-size:13px;font-weight:600">Tag-to-list routing</label>'
+   +'<div style="font-size:12px;opacity:.7;margin:2px 0 6px">Send different kinds of leads to different CoreSwift lists by their tag. When a lead\u2019s own tag matches a rule below, it goes to that list (with those extra tags) instead of the default list above. Rules are checked top to bottom and the first enabled match wins &mdash; use <strong>Move up / Move down</strong> to set the order. A lead that matches no rule keeps the default list above.</div>'
+   +'<div id="cs-route"></div>'
+   +'<button id="cs-route-add" class="btn" style="margin-top:6px">+ Add routing rule</button>'
+   +'<button id="cs-route-save" class="btn" style="margin-top:6px">Save routing</button> <span id="cs-route-msg" style="font-size:13px;margin-left:8px"></span></div>'
    +'<button id="cs-save" class="btn">Save</button> <span id="cs-msg" style="font-size:13px;margin-left:8px"></span>';
   root.appendChild(wrap);
   var storedList="";
@@ -323,6 +329,76 @@ function csSyncCard(root){
     $("cs-map").appendChild(row);
   }
   $("cs-map-add").onclick=function(){mapRow("","");};
+  // Tag-to-list routing (kanban t_83b97e41): a per-workspace ordered set of {lead_tag -> CoreSwift
+  // list} rules. `listOptions` is the same list picker data the single-list select above uses, so a
+  // rule's destination is chosen from the workspace's real CoreSwift lists by name.
+  var listOptions=[];
+  function listOpts(sel){
+    listOptions.forEach(function(l){
+      var o=document.createElement("option");
+      o.value=l.id; o.textContent=l.name+(l.member_count!=null?" ("+l.member_count+")":"");
+      sel.appendChild(o);
+    });
+  }
+  function routeRow(rule){
+    rule=rule||{lead_tag:"",coreswift_list_id:"",coreswift_tags:[],enabled:true};
+    var row=document.createElement("div");
+    row.className="cs-route-row";
+    row.style.cssText="border:1px solid #e2e8f0;border-radius:8px;padding:8px;margin:6px 0;background:#fff";
+    row.innerHTML='<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'
+      +'<label style="font-size:12px;display:flex;align-items:center;gap:4px"><input class="r-en" type="checkbox" '+(rule.enabled!==false?"checked":"")+'> on</label>'
+      +'<input class="r-tag" placeholder="Lead tag, e.g. Attorney" style="flex:1;min-width:150px" value="'+String(rule.lead_tag||"").replace(/"/g,"&quot;")+'">'
+      +'</div>'
+      +'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px">'
+      +'<span style="font-size:12px;opacity:.7">\u2192 list</span>'
+      +'<select class="r-list" style="flex:1;min-width:150px"><option value="">\u2014 no list \u2014</option></select>'
+      +'<input class="r-tags" placeholder="Extra tags for this list (comma separated)" style="flex:1.5;min-width:150px" value="'+String((rule.coreswift_tags||[]).join(", ")).replace(/"/g,"&quot;")+'">'
+      +'</div>'
+      +'<div style="display:flex;gap:6px;margin-top:6px">'
+      +'<button class="btn btn-sm btn-o r-up" title="Move up">\u2191</button>'
+      +'<button class="btn btn-sm btn-o r-down" title="Move down">\u2193</button>'
+      +'<button class="btn btn-sm btn-r r-del" title="Remove">\u2715</button>'
+      +'</div>';
+    var sel=row.querySelector(".r-list");
+    listOpts(sel);
+    if(rule.coreswift_list_id){
+      var known=Array.prototype.some.call(sel.options,function(o){return o.value===rule.coreswift_list_id;});
+      if(!known){var o2=document.createElement("option");o2.value=rule.coreswift_list_id;o2.textContent=rule.coreswift_list_id;o2.selected=true;sel.appendChild(o2);}
+      sel.value=rule.coreswift_list_id;
+    }
+    row.querySelector(".r-del").onclick=function(){row.remove();};
+    row.querySelector(".r-up").onclick=function(){
+      var p=row.previousElementSibling;
+      if(p&&p.className==="cs-route-row") row.parentNode.insertBefore(row,p);
+    };
+    row.querySelector(".r-down").onclick=function(){
+      var n=row.nextElementSibling;
+      if(n&&n.className==="cs-route-row") row.parentNode.insertBefore(n,row);
+    };
+    $("cs-route").appendChild(row);
+  }
+  $("cs-route-add").onclick=function(){routeRow(null);};
+  $("cs-route-save").onclick=function(){
+    var mappings=[];
+    Array.prototype.forEach.call(document.querySelectorAll("#cs-route .cs-route-row"),function(row){
+      var tag=row.querySelector(".r-tag").value.trim();
+      var list=row.querySelector(".r-list").value||"";
+      var tags=row.querySelector(".r-tags").value.split(",").map(function(x){return x.trim();}).filter(Boolean);
+      var enabled=row.querySelector(".r-en").checked;
+      if(tag) mappings.push({lead_tag:tag,coreswift_list_id:list,coreswift_tags:tags,enabled:enabled});
+    });
+    $("cs-route-msg").textContent="Saving\u2026";
+    api("/api/v1/integrations/coreswift/mappings",{method:"PUT",body:JSON.stringify({mappings:mappings})}).then(function(r){
+      var n=(r&&r.mappings)?r.mappings.length:0;
+      $("cs-route-msg").textContent="Saved \u2014 "+n+" routing rule"+(n===1?"":"s")+".";
+      // Re-render from the server's normalised answer, so the shown order is the canonical priority.
+      var rows=document.querySelectorAll("#cs-route .cs-route-row");
+      for(var i=rows.length-1;i>=0;i--) rows[i].remove();
+      ((r&&r.mappings)||[]).forEach(routeRow);
+    }).catch(function(e){
+      $("cs-route-msg").textContent="Could not save: "+((e&&(e.error||e.message))||"error");
+    });
+  };
   api("/api/v1/integrations/coreswift/status").then(function(st){
     var sy=(st&&st.sync)||{};
     $("cs-en").checked=!!sy.enabled;
@@ -343,6 +419,7 @@ function csSyncCard(root){
             : (ls && ls.lists && Array.isArray(ls.lists.items)) ? ls.lists.items
             : (ls && ls.items) ? ls.items
             : (ls && Array.isArray(ls.data)) ? ls.data : [];
+    listOptions=arr;
     arr.forEach(function(l){
       var o=document.createElement("option");
       o.value=l.id; o.textContent=l.name+(l.member_count!=null?" ("+l.member_count+")":"");
@@ -353,6 +430,13 @@ function csSyncCard(root){
       if(!known){var o2=document.createElement("option");o2.value=storedList;o2.textContent=storedList;o2.selected=true;$("cs-list").appendChild(o2);}
       $("cs-list").value=storedList;
     }
+    // Tag-to-list routing rules, loaded once the list picker data is in hand (kanban t_83b97e41).
+    api("/api/v1/integrations/coreswift/mappings").then(function(m){
+      ((m&&m.mappings)||[]).forEach(routeRow);
+    }).catch(function(e){
+      var el=$("cs-route-msg");
+      if(el) el.textContent="Routing rules could not be loaded: "+((e&&(e.error||e.message))||"error");
+    });
   }).catch(function(e){
     // The status read and the list read share one chain, so a refused LIST lookup (no key yet, or
     // CoreSwift unreachable) used to overwrite the connection sentence with "Could not read the
@@ -508,6 +592,7 @@ var MCP_SPECS=[
   ["list_email_domains","your sending domains and whether they are verified"],
   ["list_invoices","your invoices — amount, status, due and paid dates"],
   ["list_affiliate_products","affiliate products you can promote, and your commission"],
+  ["get_coreswift_mappings","CoreSwift tag-to-list routing rules — which tag lands in which list"],
   ["create_funnel","make a funnel — name required, page copy optional"],
   ["update_funnel","change a funnel's name, copy, phone prompt or pause switch"],
   ["archive_funnel","pause a funnel's public page without deleting it"],
@@ -537,7 +622,8 @@ var MCP_SPECS=[
   ["archive_webhook","switch a webhook off so nothing is delivered to it"],
   ["create_qr_code","make a QR code for a landing page or funnel page"],
   ["update_qr_code","rename a QR code or switch it on/off"],
-  ["archive_qr_code","switch a QR code off; the code and its history are kept"]
+  ["archive_qr_code","switch a QR code off; the code and its history are kept"],
+  ["set_coreswift_mappings","replace the CoreSwift tag-to-list routing rules"]
 ];
 var MCP_ENDPOINT='https://app.funnelswift.net/mcp';
 var MCP_CONFIG_TEXT='{\n'

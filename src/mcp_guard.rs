@@ -1,12 +1,12 @@
-//! Guard: the MCP door exposes EXACTLY the eleven reads plus the thirty write tools (fleet standard
-//! §9 core + §10 parity families), each tenant-scoped in its own statement or by calling the app's
-//! own handler, and prints
+//! Guard: the MCP door exposes EXACTLY the twelve reads plus the thirty-one write tools (fleet
+//! standard §9 core + §10 parity families), each tenant-scoped in its own statement or by calling
+//! the app's own handler, and prints
 //! the same list on the customer console (kanban t_aeefb4fb, t_03af3510).
 //!
 //! These are source-level checks in the style of `tenant_decode_guard` — no database, no network —
 //! so a later change cannot quietly widen the surface:
 //!
-//! * a tool that is neither a read nor one of the twelve named writes fails;
+//! * a tool that is neither a read nor one of the thirty-one named writes fails;
 //! * a read tool annotated writable (or a write tool annotated read-only) fails;
 //! * only `archive_tag` may be annotated destructive;
 //! * a statement that lost the bound `tenant_id` predicate fails;
@@ -54,9 +54,10 @@ mod tests {
             .to_json()
     }
 
-    /// The twelve writes §9 adds: one create, one update and one archive per top-level entity the
-    /// product owns (funnels, pages, leads, tags). Any other write tool is a surface change.
-    const WRITE_TOOLS: [&str; 30] = [
+    /// The writes §9 adds: one create, one update and one archive per top-level entity the product
+    /// owns (funnels, pages, leads, tags), plus the CoreSwift-mappings setter (kanban t_83b97e41).
+    /// Any other write tool is a surface change.
+    const WRITE_TOOLS: [&str; 31] = [
         "create_funnel",
         "update_funnel",
         "archive_funnel",
@@ -87,6 +88,7 @@ mod tests {
         "create_qr_code",
         "update_qr_code",
         "archive_qr_code",
+        "set_coreswift_mappings",
     ];
 
     #[tokio::test]
@@ -107,8 +109,8 @@ mod tests {
         assert_eq!(names, expected, "the exposed tool set changed");
         assert_eq!(
             names.len(),
-            41,
-            "eleven reads plus thirty writes (§9 core + §10 parity families)"
+            43,
+            "twelve reads plus thirty-one writes (§9 core + §10 parity families)"
         );
 
         for name in &names {
@@ -267,7 +269,7 @@ mod tests {
     async fn the_door_builds_and_refuses_a_bad_registry() {
         // A real build validates names, descriptions, schemas, annotations and the config.
         let door = super::super::mcp::build_door(test_state()).expect("the door builds");
-        assert_eq!(door.registry().len(), 41);
+        assert_eq!(door.registry().len(), 43);
         assert_eq!(door.config().path, "/mcp");
         assert_eq!(door.config().server_name, "funnelswift");
     }

@@ -1061,6 +1061,15 @@ pub fn create_router(
             "/api/v1/integrations/coreswift/connect",
             post(coreswift_integration_handler::coreswift_connect),
         )
+        // Tag→list routing (kanban t_83b97e41): one workspace, two populations. A lead's own tag
+        // picks which CoreSwift list it lands in — the enabled rules are evaluated in array order
+        // and the FIRST match wins. GET reads the set, PUT replaces it atomically, on the route the
+        // Integration Center's Mappings module calls.
+        .route(
+            "/api/v1/integrations/coreswift/mappings",
+            get(coreswift_integration_handler::coreswift_mappings_get)
+                .put(coreswift_integration_handler::coreswift_mappings_put),
+        )
         // Payment provider & checkout management
         .route(
             "/api/v1/payment-providers",

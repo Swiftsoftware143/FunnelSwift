@@ -661,7 +661,12 @@ mod tests {
             // `POST /api/v1/affiliate-conversions` (`track_conversion`) removed: zero callers
             // fleet-wide and a PARTIAL `affiliate_commissions` insert. 262 mounts, 262 unique, 230
             // on the API surface, 26 public, 3 internal, 201 private, 32 served.
-            (262, 262, 230, 26, 3, 201, 32),
+            // 2026-12-04 (kanban t_83b97e41, tag→list routing): +1 mounted API route, PRIVATE —
+            // `GET|PUT /api/v1/integrations/coreswift/mappings` (one `.route` with two methods).
+            // Session-scoped like its sibling `sync` door: it reads and replaces only the caller's
+            // own workspace routing document. 263 mounts, 263 unique, 231 on the API surface, 26
+            // public, 3 internal, 202 private, 32 served.
+            (263, 263, 231, 26, 3, 202, 32),
             "the census in the module docs no longer matches the router"
         );
     }

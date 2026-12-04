@@ -200,6 +200,59 @@ pub async fn coreswift_sync_put(
     })))
 }
 
+/// GET /api/v1/integrations/coreswift/mappings — the workspace's tag→list routing rules.
+///
+/// One workspace can feed two populations that must not share a nurture list (kanban t_83b97e41):
+/// a lead tagged "Driver Applicant" lands in one CoreSwift list, a lead tagged "Attorney" in
+/// another. The response is `{"mappings":[{lead_tag, coreswift_list_id, coreswift_tags, enabled,
+/// priority}]}` in priority order (array index + 1). No list ids are exposed here beyond what the
+/// workspace already stored.
+pub async fn coreswift_mappings_get(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Value>> {
+    let tenant_id = tenant_of(&auth)?;
+    let rules = coreswift::load_tag_routing(&state.pool, tenant_id).await;
+    Ok(Json(coreswift::tag_routing_to_value(&rules)))
+}
+
+/// PUT /api/v1/integrations/coreswift/mappings — replace the routing set ATOMICALLY. The payload is
+/// `{"mappings":[{lead_tag, coreswift_list_id, coreswift_tags, enabled}]}`; array order IS the
+/// priority order (first match wins). A list id that is not a uuid is refused in words, so a writer
+/// can never believe a rule landed when the CRM would ignore its list. Same tenant_settings family
+/// as `coreswift_sync`, key `coreswift_mappings`.
+pub async fn coreswift_mappings_put(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> AppResult<Json<Value>> {
+    let tenant_id = tenant_of(&auth)?;
+    let rules = coreswift::validate_mappings_doc(&body).map_err(AppError::BadRequest)?;
+    // Stored as a bare array (the canonical document); the surface wraps it in {"mappings": ...}.
+    let stored = json!(rules
+        .iter()
+        .map(|r| json!({
+            "lead_tag": r.lead_tag,
+            "coreswift_list_id": r.coreswift_list_id,
+            "coreswift_tags": r.coreswift_tags,
+            "enabled": r.enabled,
+        }))
+        .collect::<Vec<_>>());
+    sqlx::query(
+        "INSERT INTO tenant_settings (id, tenant_id, key, value) \
+         VALUES (gen_random_uuid(), $1, $2, $3) \
+         ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+    )
+    .bind(tenant_id)
+    .bind(coreswift::MAPPINGS_SETTINGS_KEY)
+    .bind(&stored)
+    .execute(&state.pool)
+    .await?;
+
+    tracing::info!(%tenant_id, count = rules.len(), "coreswift tag routing written");
+    Ok(Json(coreswift::tag_routing_to_value(&rules)))
+}
+
 /// GET /api/v1/integrations/coreswift/lists — proxy for the hub's list picker.
 pub async fn coreswift_lists(
     auth: AuthUser,

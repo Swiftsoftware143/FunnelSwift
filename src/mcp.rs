@@ -8,9 +8,10 @@
 //!   (`revoked_at IS NULL`), whose workspace must still exist and be `active`, and whose minting
 //!   user (`created_by`) must still be a live row. A key therefore dies on the next call after a
 //!   revoke, a workspace cancellation, or a deleted creator — no signature is trusted as a claim.
-//! * **the reads** — ELEVEN read tools, each a fixed statement with the caller's workspace ids
-//!   bound as a `text[]` and compared in the WHERE clause. The token is the tenancy boundary: no
-//!   tool takes a workspace argument, so there is nothing for a caller to spoof.
+//! * **the reads** — TWELVE read tools, each a fixed statement with the caller's workspace ids
+//!   bound as a `text[]` and compared in the WHERE clause (the CoreSwift-mappings read resolves the
+//!   workspace through the key and the app's own handler instead). The token is the tenancy
+//!   boundary: no tool takes a workspace argument, so there is nothing for a caller to spoof.
 //!
 //! What is never projected: `kinetic_cards.password_hash`, the `kinetic_cards.layout_blocks` blob
 //! (only its block COUNT), `api_keys`, `webhooks.secret`, `provider_keys`,
@@ -40,8 +41,9 @@ use crate::activity;
 use crate::auth::middleware::AuthUser;
 use crate::error::AppError;
 use crate::handlers::{
-    campaigns_handler, funnel_handler, kinetic_handler, lead_handler, qr_handler,
-    tag_group_handler, tag_handler, tag_rule_handler, web_to_lead_handler, webhook_handler,
+    campaigns_handler, coreswift_integration_handler, funnel_handler, kinetic_handler,
+    lead_handler, qr_handler, tag_group_handler, tag_handler, tag_rule_handler,
+    web_to_lead_handler, webhook_handler,
 };
 use crate::models::lead::{CreateLeadRequest, LeadStatusRequest, UpdateLeadRequest};
 use crate::models::tag::{CreateTagRequest, UpdateTagRequest};
@@ -380,6 +382,23 @@ fn spec_list_affiliate_products() -> ToolSpec {
     .schema(json!({
         "type": "object",
         "properties": { "limit": { "type": "integer", "description": "1-200, default 50" } },
+        "additionalProperties": false
+    }))
+}
+
+fn spec_get_coreswift_mappings() -> ToolSpec {
+    ToolSpec::read(
+        "get_coreswift_mappings",
+        "Read this workspace's CoreSwift tag-to-list routing rules. Returns { mappings: [{lead_tag, \
+         coreswift_list_id, coreswift_tags, enabled, priority}] } in priority order (first match \
+         wins). A lead whose own tags carry a rule's lead_tag is pushed to that rule's CoreSwift \
+         list with its extra tags. Read-only and workspace-scoped; another workspace's rules are \
+         never returned.",
+    )
+    .title("CoreSwift mappings")
+    .schema(json!({
+        "type": "object",
+        "properties": {},
         "additionalProperties": false
     }))
 }
@@ -1312,6 +1331,39 @@ fn spec_archive_qr_code() -> ToolSpec {
         "type": "object",
         "properties": { "id": { "type": "string" } },
         "required": ["id"],
+        "additionalProperties": false
+    }))
+}
+
+fn spec_set_coreswift_mappings() -> ToolSpec {
+    ToolSpec::write(
+        "set_coreswift_mappings",
+        "Replace this workspace's CoreSwift tag-to-list routing rules atomically. Pass { mappings: \
+         [{lead_tag, coreswift_list_id, coreswift_tags, enabled}] }; ARRAY ORDER IS THE PRIORITY \
+         ORDER (first enabled match wins). `coreswift_list_id` must be a CoreSwift list id (a \
+         uuid) — anything else is refused. A lead with no matching tag keeps the workspace's \
+         single default list. Audited with the key id.",
+    )
+    .title("Set CoreSwift mappings")
+    .schema(json!({
+        "type": "object",
+        "properties": {
+            "mappings": {
+                "type": "array",
+                "description": "Ordered routing rules; first match wins",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "lead_tag": { "type": "string" },
+                        "coreswift_list_id": { "type": "string" },
+                        "coreswift_tags": { "type": "array", "items": { "type": "string" } },
+                        "enabled": { "type": "boolean" }
+                    },
+                    "required": ["lead_tag", "coreswift_list_id"]
+                }
+            }
+        },
+        "required": ["mappings"],
         "additionalProperties": false
     }))
 }
@@ -2818,6 +2870,53 @@ pub fn registry(state: AppState) -> Registry {
         })
     };
 
+    // Tag→list routing (kanban t_83b97e41): reads/writes the SAME document the REST door serves, via
+    // the app's own handler, so validation and atomicity cannot drift between the two surfaces.
+    let st = state.clone();
+    let get_coreswift_mappings =
+        move |ctx: mcp_door::Ctx, _args: Value| -> mcp_door::tool::BoxFut {
+            let st = st.clone();
+            Box::pin(async move {
+                let actor = key_actor(&st, &ctx).await?;
+                coreswift_integration_handler::coreswift_mappings_get(actor.auth, State(st.clone()))
+                    .await
+                    .map(|Json(v)| v)
+                    .map_err(tool_err)
+            })
+        };
+
+    let st = state.clone();
+    let set_coreswift_mappings = move |ctx: mcp_door::Ctx, args: Value| -> mcp_door::tool::BoxFut {
+        let st = st.clone();
+        Box::pin(async move {
+            let actor = key_actor(&st, &ctx).await?;
+            let KeyActor {
+                auth,
+                key_id,
+                tenant,
+            } = actor;
+            let out = coreswift_integration_handler::coreswift_mappings_put(
+                auth,
+                State(st.clone()),
+                Json(args),
+            )
+            .await
+            .map(|Json(v)| v)
+            .map_err(tool_err);
+            audit_write(
+                &st,
+                tenant,
+                key_id,
+                "coreswift_mappings.set",
+                "coreswift_mappings",
+                None,
+                &out,
+            )
+            .await;
+            out
+        })
+    };
+
     Registry::new()
         .with_fn(spec_list_funnels(), list_funnels)
         .with_fn(spec_list_pages(), list_pages)
@@ -2830,6 +2929,7 @@ pub fn registry(state: AppState) -> Registry {
         .with_fn(spec_list_email_domains(), list_email_domains)
         .with_fn(spec_list_invoices(), list_invoices)
         .with_fn(spec_list_affiliate_products(), list_affiliate_products)
+        .with_fn(spec_get_coreswift_mappings(), get_coreswift_mappings)
         .with_fn(spec_create_funnel(), create_funnel)
         .with_fn(spec_update_funnel(), update_funnel)
         .with_fn(spec_archive_funnel(), archive_funnel)
@@ -2860,11 +2960,12 @@ pub fn registry(state: AppState) -> Registry {
         .with_fn(spec_create_qr_code(), create_qr_code)
         .with_fn(spec_update_qr_code(), update_qr_code)
         .with_fn(spec_archive_qr_code(), archive_qr_code)
+        .with_fn(spec_set_coreswift_mappings(), set_coreswift_mappings)
 }
 
 /// The tool names, in registration order. The console's MCP screen must print exactly these, and
 /// `src/mcp_guard.rs` fails the build's tests when the two drift.
-pub const TOOL_NAMES: [&str; 41] = [
+pub const TOOL_NAMES: [&str; 43] = [
     "list_funnels",
     "list_pages",
     "get_page",
@@ -2876,6 +2977,7 @@ pub const TOOL_NAMES: [&str; 41] = [
     "list_email_domains",
     "list_invoices",
     "list_affiliate_products",
+    "get_coreswift_mappings",
     "create_funnel",
     "update_funnel",
     "archive_funnel",
@@ -2906,6 +3008,7 @@ pub const TOOL_NAMES: [&str; 41] = [
     "create_qr_code",
     "update_qr_code",
     "archive_qr_code",
+    "set_coreswift_mappings",
 ];
 
 /// Build the door ONCE. A bad registry (missing description, duplicate name, non-object schema)
@@ -2923,10 +3026,11 @@ pub fn build_door(state: AppState) -> Result<Arc<Door>, DoorError> {
     .instructions(
         "FunnelSwift door: read AND write inside the ONE workspace that owns the bearer key. \
          Reads: funnels, landing pages, page statistics, leads, lead events, form submissions, \
-         tags, sending domains, invoices and affiliate products. Writes (create/update/archive): \
-         funnels, landing pages, leads, tags, campaigns, tag groups, tagging rules, web-to-lead \
-         forms, webhooks and QR codes — each runs the app's own handler, so validation, plan \
-         limits and slug rules are identical to the console. No tool takes a workspace \
+         tags, sending domains, invoices, affiliate products and CoreSwift tag-to-list mappings. \
+         Writes (create/update/archive): funnels, landing pages, leads, tags, campaigns, tag \
+         groups, tagging rules, web-to-lead forms, webhooks and QR codes, plus set_coreswift_mappings \
+         (atomic replace of the routing rules) — each runs the app's own handler, so validation, \
+         plan limits and slug rules are identical to the console. No tool takes a workspace \
          argument; another workspace's id answers not_found exactly like a missing row. Archive \
          means is_active=false (funnel, page, tagging rule, form, webhook, QR code), \
          status='archived' (lead, campaign); a tag or tag group has no archive column, so its \

@@ -310,6 +310,251 @@ pub async fn load_sync_settings(db: &PgPool, tenant_id: Uuid) -> SyncSettings {
     }
 }
 
+// ───────────────────────── tag-to-list routing (2026-12-04) ─────────────────────────
+//
+// One workspace can feed TWO populations that must NOT share a nurture list (e.g. "Driver
+// Applicant" leads vs "Attorney"/"Law Firm"/"Medical Practice"/"Pharmacy"/"B2B Account" leads).
+// `coreswift_mappings` is a per-workspace, ORDERED list of rules: a lead whose OWN tags carry a
+// rule's `lead_tag` is routed to that rule's CoreSwift list with its extra tags. The array order IS
+// the priority order and the FIRST enabled match wins. A lead no rule matches keeps the legacy
+// `coreswift_sync.list_id` behaviour unchanged.
+
+pub const MAPPINGS_SETTINGS_KEY: &str = "coreswift_mappings";
+pub const MAPPINGS_MAX_RULES: usize = 50;
+pub const MAPPINGS_MAX_TAGS: usize = 25;
+pub const MAPPINGS_MAX_TAG_CHARS: usize = 100;
+
+/// One tag→list routing rule. `priority` is the 1-based position in the stored array — it is
+/// derived from array order, never read from a payload, so reordering the array IS re-prioritising.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TagRoutingRule {
+    pub lead_tag: String,
+    pub coreswift_list_id: String,
+    pub coreswift_tags: Vec<String>,
+    pub enabled: bool,
+    pub priority: i32,
+}
+
+/// Read a stored `coreswift_mappings` document (a bare array, or `{"mappings":[...]}`) into ordered
+/// rules. Invalid rules are dropped here rather than shipped: a half-written row must never route a
+/// lead somewhere the workspace did not intend.
+pub fn tag_routing_from_value(v: &Value) -> Vec<TagRoutingRule> {
+    let arr = v
+        .as_array()
+        .or_else(|| v.get("mappings").and_then(|m| m.as_array()));
+    let Some(arr) = arr else {
+        return Vec::new();
+    };
+    let mut out: Vec<TagRoutingRule> = Vec::new();
+    for (idx, rule) in arr.iter().enumerate() {
+        let lead_tag = rule
+            .get("lead_tag")
+            .and_then(|s| s.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(MAPPINGS_MAX_TAG_CHARS).collect::<String>());
+        let list_id = rule
+            .get("coreswift_list_id")
+            .and_then(|s| s.as_str())
+            .map(str::trim)
+            .filter(|s| Uuid::parse_str(s).is_ok())
+            .map(str::to_string);
+        let (Some(lead_tag), Some(list_id)) = (lead_tag, list_id) else {
+            continue;
+        };
+        let enabled = rule
+            .get("enabled")
+            .and_then(|e| e.as_bool())
+            .unwrap_or(true);
+        let mut tags: Vec<String> = Vec::new();
+        if let Some(tarr) = rule.get("coreswift_tags").and_then(|t| t.as_array()) {
+            for tag in tarr {
+                let Some(tag) = tag.as_str().map(str::trim).filter(|t| !t.is_empty()) else {
+                    continue;
+                };
+                let tag = tag.chars().take(MAPPINGS_MAX_TAG_CHARS).collect::<String>();
+                if !tags.contains(&tag) {
+                    tags.push(tag);
+                }
+                if tags.len() >= MAPPINGS_MAX_TAGS {
+                    break;
+                }
+            }
+        }
+        out.push(TagRoutingRule {
+            lead_tag,
+            coreswift_list_id: list_id,
+            coreswift_tags: tags,
+            enabled,
+            priority: (idx + 1) as i32,
+        });
+        if out.len() >= MAPPINGS_MAX_RULES {
+            break;
+        }
+    }
+    out
+}
+
+/// Load a workspace's tag→list routing rules. Empty when unset; unreadable is treated as empty and
+/// logged, because a routing rule that cannot be read must never ship leads anywhere.
+pub async fn load_tag_routing(db: &PgPool, tenant_id: Uuid) -> Vec<TagRoutingRule> {
+    let stored: Result<Option<Value>, sqlx::Error> =
+        sqlx::query_scalar("SELECT value FROM tenant_settings WHERE tenant_id = $1 AND key = $2")
+            .bind(tenant_id)
+            .bind(MAPPINGS_SETTINGS_KEY)
+            .fetch_optional(db)
+            .await;
+    match stored {
+        Ok(Some(v)) => tag_routing_from_value(&v),
+        Ok(None) => Vec::new(),
+        Err(e) => {
+            tracing::warn!(%tenant_id, "coreswift mappings unreadable, treating as empty: {e}");
+            Vec::new()
+        }
+    }
+}
+
+/// Validate a `PUT .../mappings` payload and normalise it into ordered rules. A rule whose list id
+/// is not a CoreSwift list id (a uuid) is REFUSED in words, never silently dropped, so a writer
+/// cannot believe a rule landed when the CRM would ignore its list.
+pub fn validate_mappings_doc(body: &Value) -> Result<Vec<TagRoutingRule>, String> {
+    let Some(arr) = body.get("mappings").and_then(|m| m.as_array()) else {
+        return Err(
+            "expected {\"mappings\": [{\"lead_tag\": \"...\", \"coreswift_list_id\": \"<uuid>\", \
+             \"coreswift_tags\": [...], \"enabled\": true}]}"
+                .to_string(),
+        );
+    };
+    if arr.len() > MAPPINGS_MAX_RULES {
+        return Err(format!(
+            "at most {MAPPINGS_MAX_RULES} routing rules are allowed"
+        ));
+    }
+    let mut out: Vec<TagRoutingRule> = Vec::new();
+    for (idx, rule) in arr.iter().enumerate() {
+        let lead_tag = rule
+            .get("lead_tag")
+            .and_then(|s| s.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("mapping #{idx}: `lead_tag` is required"))?;
+        if lead_tag.chars().count() > MAPPINGS_MAX_TAG_CHARS {
+            return Err(format!(
+                "mapping #{idx}: `lead_tag` is too long (max {MAPPINGS_MAX_TAG_CHARS} chars)"
+            ));
+        }
+        let raw_list = rule
+            .get("coreswift_list_id")
+            .and_then(|s| s.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("mapping #{idx}: `coreswift_list_id` is required"))?;
+        if Uuid::parse_str(raw_list).is_err() {
+            return Err(format!(
+                "mapping #{idx}: `coreswift_list_id` must be a CoreSwift list id (a uuid), not \"{raw_list}\""
+            ));
+        }
+        let enabled = rule
+            .get("enabled")
+            .and_then(|e| e.as_bool())
+            .unwrap_or(true);
+        let mut tags: Vec<String> = Vec::new();
+        if let Some(tarr) = rule.get("coreswift_tags").and_then(|t| t.as_array()) {
+            if tarr.len() > MAPPINGS_MAX_TAGS {
+                return Err(format!(
+                    "mapping #{idx}: at most {MAPPINGS_MAX_TAGS} tags per rule"
+                ));
+            }
+            for tag in tarr {
+                let Some(tag) = tag.as_str().map(str::trim).filter(|t| !t.is_empty()) else {
+                    return Err(format!(
+                        "mapping #{idx}: `coreswift_tags` entries must be non-empty strings"
+                    ));
+                };
+                if tag.chars().count() > MAPPINGS_MAX_TAG_CHARS {
+                    return Err(format!(
+                        "mapping #{idx}: a tag is too long (max {MAPPINGS_MAX_TAG_CHARS} chars)"
+                    ));
+                }
+                if !tags.contains(&tag.to_string()) {
+                    tags.push(tag.to_string());
+                }
+            }
+        }
+        out.push(TagRoutingRule {
+            lead_tag: lead_tag.to_string(),
+            coreswift_list_id: raw_list.to_string(),
+            coreswift_tags: tags,
+            enabled,
+            priority: (idx + 1) as i32,
+        });
+    }
+    Ok(out)
+}
+
+/// The GET/PUT response shape: one rule per element, array order carried as `priority`.
+pub fn tag_routing_to_value(rules: &[TagRoutingRule]) -> Value {
+    json!({
+        "mappings": rules
+            .iter()
+            .map(|r| json!({
+                "lead_tag": r.lead_tag,
+                "coreswift_list_id": r.coreswift_list_id,
+                "coreswift_tags": r.coreswift_tags,
+                "enabled": r.enabled,
+                "priority": r.priority,
+            }))
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// First ENABLED rule whose `lead_tag` is among the lead's own tags. The array is already in
+/// priority order (priority 1 first), so the first match IS the highest-priority match.
+pub fn resolve_tag_route<'a>(
+    rules: &'a [TagRoutingRule],
+    lead_tags: &[String],
+) -> Option<&'a TagRoutingRule> {
+    rules
+        .iter()
+        .filter(|r| r.enabled && !r.lead_tag.is_empty())
+        .find(|r| lead_tags.iter().any(|t| t.trim() == r.lead_tag.as_str()))
+}
+
+/// The routing outcome a person reads on the lead row: the matched tag and the list it chose.
+fn route_note(route: Option<&TagRoutingRule>) -> Option<String> {
+    route.map(|r| {
+        format!(
+            "tag '{}' -> CoreSwift list {} (rule priority {})",
+            r.lead_tag, r.coreswift_list_id, r.priority
+        )
+    })
+}
+
+/// Fold a matched routing rule into the body: the rule's list OVERRIDES whatever the caller or the
+/// sync settings named, and its tags are added (never duplicated).
+fn apply_tag_route(body: &mut Value, route: Option<&TagRoutingRule>) {
+    let Some(rule) = route else {
+        return;
+    };
+    let Some(obj) = body.as_object_mut() else {
+        return;
+    };
+    obj.insert("list_id".to_string(), json!(rule.coreswift_list_id));
+    if !rule.coreswift_tags.is_empty() {
+        let mut merged: Vec<Value> = obj
+            .get("tags")
+            .and_then(|t| t.as_array())
+            .cloned()
+            .unwrap_or_default();
+        for tag in &rule.coreswift_tags {
+            if !merged.iter().any(|t| t.as_str() == Some(tag.as_str())) {
+                merged.push(json!(tag));
+            }
+        }
+        obj.insert("tags".to_string(), Value::Array(merged));
+    }
+}
+
 /// Fold the workspace's list + extra tags into a hub contact body. A list the CALLER named wins
 /// (the manual push and the panel's per-lead push both send one).
 fn apply_sync_settings(body: &mut Value, settings: &SyncSettings) {
@@ -734,6 +979,12 @@ pub fn spawn_lead_push(db: PgPool, tenant_id: Uuid, lead_id: Option<Uuid>, lead:
             tracing::debug!(%tenant_id, "coreswift sync off for this workspace; capture stays local");
             return;
         }
+        // Tag→list routing (kanban t_83b97e41): the lead's OWN tags pick the destination list when
+        // a rule matches; otherwise the workspace's single list below still applies. The matched
+        // rule is resolved before the push and recorded on the row, so the choice is provable from
+        // the lead itself rather than a log line.
+        let routing = load_tag_routing(&db, tenant_id).await;
+        let route = resolve_tag_route(&routing, &lead.tags);
         let Some(mut body) = pushable_body(&lead) else {
             record_sync(
                 &db,
@@ -745,8 +996,10 @@ pub fn spawn_lead_push(db: PgPool, tenant_id: Uuid, lead_id: Option<Uuid>, lead:
             return;
         };
         apply_sync_settings(&mut body, &settings);
+        apply_tag_route(&mut body, route);
+        let note = route_note(route);
         match push_body_to_coreswift(&db, tenant_id, &body).await {
-            Ok(true) => record_sync(&db, lead_id, "pushed", None).await,
+            Ok(true) => record_sync(&db, lead_id, "pushed", note.as_deref()).await,
             Ok(false) => {
                 record_sync(
                     &db,
@@ -796,6 +1049,9 @@ pub fn spawn_leads_push(db: PgPool, tenant_id: Uuid, leads: Vec<(Uuid, LeadPaylo
             tracing::debug!(%tenant_id, "coreswift sync off; {} imported leads stay local", leads.len());
             return;
         }
+        // Tag→list routing is loaded once for the whole batch and resolved PER ROW, since each
+        // imported lead carries its own tags.
+        let routing = load_tag_routing(&db, tenant_id).await;
         let mut consecutive_failures = 0usize;
         for (lead_id, lead) in leads {
             let Some(mut body) = pushable_body(&lead) else {
@@ -808,7 +1064,10 @@ pub fn spawn_leads_push(db: PgPool, tenant_id: Uuid, leads: Vec<(Uuid, LeadPaylo
                 .await;
                 continue;
             };
+            let route = resolve_tag_route(&routing, &lead.tags);
             apply_sync_settings(&mut body, &settings);
+            apply_tag_route(&mut body, route);
+            let note = route_note(route);
             if consecutive_failures >= PUSH_BATCH_FAILURE_LIMIT {
                 enqueue_push(
                     &db,
@@ -832,7 +1091,7 @@ pub fn spawn_leads_push(db: PgPool, tenant_id: Uuid, leads: Vec<(Uuid, LeadPaylo
             match push_body_to_coreswift(&db, tenant_id, &body).await {
                 Ok(true) => {
                     consecutive_failures = 0;
-                    record_sync(&db, Some(lead_id), "pushed", None).await;
+                    record_sync(&db, Some(lead_id), "pushed", note.as_deref()).await;
                 }
                 Ok(false) => {
                     record_sync(
