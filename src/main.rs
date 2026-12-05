@@ -26,6 +26,7 @@ mod body_rejection;
 mod branding;
 mod card_blocks;
 mod card_types;
+mod color_scheme;
 mod commission;
 mod commission_cap;
 // Email compliance: the do-not-mail list + the public one-click opt-out (kanban B214).

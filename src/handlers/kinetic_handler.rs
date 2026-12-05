@@ -567,11 +567,11 @@ pub async fn create_card(
     let button_bg_color = body["button_bg_color"]
         .as_str()
         .or_else(|| body["sub_color"].as_str())
-        .unwrap_or("#94a3b8");
+        .unwrap_or("#1e293b");
     let button_text_color = body["button_text_color"]
         .as_str()
         .or_else(|| body["btn_color"].as_str())
-        .unwrap_or("#6366f1");
+        .unwrap_or("#ffffff");
     let card_kind = body["type"].as_str().or(body["card_type"].as_str());
     // kanban t_747b4dd6 — ONE value space for `kinetic_cards.template_type`: the card TYPE, spelled
     // in the editor's underscore ids (`crate::card_types::CARD_TYPES`). The hyphenated card kinds
@@ -615,6 +615,42 @@ pub async fn create_card(
     let video_provider = body["video_provider"].as_str();
     let video_id = body["video_id"].as_str();
 
+    // ── Colour-scheme model + surface treatments (David 2026-12-05) ──
+    // `scheme` + `base_color` record HOW the five colours above were derived (monochromatic or
+    // analogous, from one base colour); the derived colours ride in the existing columns. The
+    // gradient is a two-stop blended background; the pattern is one curated, low-opacity texture.
+    let scheme = crate::color_scheme::normalise_scheme(body["scheme"].as_str().unwrap_or(""));
+    let base_color = body["base_color"].as_str().unwrap_or("");
+    let gradient_type =
+        crate::color_scheme::normalise_gradient(body["gradient_type"].as_str().unwrap_or(""));
+    let gradient_from = body["gradient_from"].as_str().unwrap_or("");
+    let gradient_to = body["gradient_to"].as_str().unwrap_or("");
+    let pattern = crate::color_scheme::normalise_pattern(body["pattern"].as_str().unwrap_or(""));
+    // A non-empty design colour must be a real hex colour.
+    for (field, value) in [
+        ("base_color", base_color),
+        ("gradient_from", gradient_from),
+        ("gradient_to", gradient_to),
+    ] {
+        if !value.is_empty() && !crate::color_scheme::valid_hex(value) {
+            return Err(AppError::UnprocessableEntity(format!(
+                "{} must be a colour like #1f2937, not \u{201c}{}\u{201d}.",
+                field.replace('_', " "),
+                value
+            )));
+        }
+    }
+    // Refuse an unreadable card before it is written — a deliberately clashing combination is
+    // answered with the pair that fails, in words, and no row is left broken.
+    crate::color_scheme::check_readable(
+        bg_color,
+        text_color,
+        accent_color,
+        button_bg_color,
+        button_text_color,
+    )
+    .map_err(AppError::UnprocessableEntity)?;
+
     // Plan gate: premium themes + premium catalogue templates require the
     // `premium_themes` feature. Free themes (midnight/ocean/rose) and free
     // templates (bio_*) pass through untouched, as do plain card types.
@@ -655,9 +691,10 @@ pub async fn create_card(
     let mut outcome: Option<(StatusCode, Value)> = None;
     let mut last_err: Option<sqlx::Error> = None;
     for _attempt in 0..3u32 {
-        let insert = sqlx::query("INSERT INTO kinetic_cards (id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, is_active) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,true)")
+        let insert = sqlx::query("INSERT INTO kinetic_cards (id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, is_active) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,true)")
             .bind(id).bind(tenant_id).bind(id).bind(title).bind(&attempt_slug).bind(&bio).bind(bg_color).bind(accent_color).bind(text_color).bind(button_bg_color).bind(button_text_color).bind(&template_type).bind(&tagline).bind(&meta_desc).bind(avatar).bind(&blocks).bind(theme).bind(video_provider).bind(video_id)
             .bind(&socials[0]).bind(&socials[1]).bind(&socials[2]).bind(&socials[3]).bind(&socials[4]).bind(&socials[5])
+            .bind(scheme).bind(base_color).bind(gradient_type).bind(gradient_from).bind(gradient_to).bind(pattern)
             .execute(&state.pool)
             .await;
         match insert {

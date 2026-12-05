@@ -942,6 +942,7 @@ function MFC(data){
   p1.appendChild(MF("Text Color","mc-tc",c.text_color||"#ffffff","","color"));
   p1.appendChild(MF("Button BG","mc-bbg",c.button_bg_color||"#1e293b","","color"));
   p1.appendChild(MF("Button Text","mc-btc",c.button_text_color||"#ffffff","","color"));
+  setTimeout(function(){ if(window.KCScheme) window.KCScheme(); },0);
   // Theme presets
   var themeDiv=El("div",{style:"margin-top:8px"});
   themeDiv.appendChild(El("label",{style:"font-size:11px;font-weight:600;color:#475569;display:block;margin-bottom:6px"},"Theme Presets"));
