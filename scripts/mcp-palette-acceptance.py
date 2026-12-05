@@ -75,6 +75,7 @@ class Mcp:
             headers={
                 "Content-Type": "application/json",
                 "Authorization": "Bearer " + self.key,
+                "User-Agent": "funnelswift-palette-acceptance/1",
             },
         )
         self.next_id += 1
@@ -99,7 +100,12 @@ class Mcp:
 
 def http(base: str, method: str, path: str, key: str, body=None):
     data = None if body is None else json.dumps(body).encode()
-    headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
+    headers = {
+        "Authorization": "Bearer " + key,
+        "Content-Type": "application/json",
+        # The edge answers a python-urllib User-Agent with 403; a named client is allowed.
+        "User-Agent": "funnelswift-palette-acceptance/1",
+    }
     request = urllib.request.Request(
         base.rstrip("/") + path, data=data, headers=headers, method=method
     )
