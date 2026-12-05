@@ -1119,6 +1119,131 @@ pub struct PreviewBlocksBody {
     pub slug: Option<String>,
 }
 
+/// `POST /api/v1/kinetic/cards/:id/palette` — derive a complete colour scheme from ONE base colour
+/// and SAVE it (David's four-gate rule, 2026-12-05: every endpoint is on the UI, the API and MCP).
+///
+/// The editor used to derive monochromatic/analogous palettes client-side only, so the choice was
+/// worth nothing to an API or MCP caller and could not be replayed. Here the SAME derivation runs
+/// on the server (`crate::color_scheme::derive_palette`), the readback is what the public page
+/// renders, and the existing contrast guard decides — an unreadable result is refused in words
+/// (422) with NO partial write.
+///
+/// Body: `{ "base": "#6366f1", "mode": "monochromatic" | "analogous",
+///          "gradient_type": "linear" | "radial" (optional, default linear),
+///          "bg_color" | "text_color" | "accent_color" | "button_bg_color" | "button_text_color"
+///          (optional overrides, validated by the same guard) }`.
+///
+/// Scoped like every other card write: the tenant comes from the credential, and another
+/// workspace's card answers 404 exactly like a missing row.
+pub async fn apply_palette(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> AppResult<Json<Value>> {
+    let tenant_id: Uuid = auth
+        .tenant_id
+        .parse()
+        .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
+    let base = body["base"].as_str().map(str::trim).unwrap_or("");
+    if base.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Choose a base colour to derive the scheme from.".into(),
+        ));
+    }
+    if !crate::color_scheme::valid_hex(base) {
+        return Err(AppError::UnprocessableEntity(format!(
+            "Base colour must be a colour like #1f2937, not \u{201c}{base}\u{201d}."
+        )));
+    }
+    let mode = body["mode"].as_str().map(str::trim).unwrap_or("");
+    let palette = crate::color_scheme::derive_palette(base, mode).ok_or_else(|| {
+        AppError::UnprocessableEntity("Choose a scheme: monochromatic or analogous.".to_string())
+    })?;
+    // A caller may pin one colour on top of the derived palette (API/MCP): the derivation is a
+    // starting point, the contrast guard is the rule. Anything pinned is validated with the rest.
+    let pinned = |key: &str, derived: &str| -> String {
+        body[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .unwrap_or(derived)
+            .to_string()
+    };
+    let bg = pinned("bg_color", &palette.bg_color);
+    let accent = pinned("accent_color", &palette.accent_color);
+    let text = pinned("text_color", &palette.text_color);
+    let button_bg = pinned("button_bg_color", &palette.button_bg_color);
+    let button_text = pinned("button_text_color", &palette.button_text_color);
+    crate::color_scheme::check_readable(&bg, &text, &accent, &button_bg, &button_text)
+        .map_err(AppError::UnprocessableEntity)?;
+    let gradient_type = match body["gradient_type"].as_str().map(str::trim) {
+        Some("radial") => "radial",
+        _ => "linear",
+    };
+    // The stops follow the FINAL accent/background, so a pinned colour cannot leave a gradient
+    // blending into a colour that is no longer on the card.
+    let row: Option<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+    )> = sqlx::query_as(
+        "UPDATE kinetic_cards SET bg_color = $3, accent_color = $4, text_color = $5, \
+             button_bg_color = $6, button_text_color = $7, scheme = $8, base_color = $9, \
+             gradient_type = $10, gradient_from = $4, gradient_to = $3 \
+           WHERE id = $1 AND tenant_id = $2 \
+           RETURNING bg_color, accent_color, text_color, button_bg_color, button_text_color, \
+                     scheme, base_color, gradient_type, gradient_from, gradient_to",
+    )
+    .bind(id)
+    .bind(tenant_id)
+    .bind(&bg)
+    .bind(&accent)
+    .bind(&text)
+    .bind(&button_bg)
+    .bind(&button_text)
+    .bind(mode)
+    .bind(base)
+    .bind(gradient_type)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(r) = row else {
+        return Err(AppError::NotFound("Card not found".into()));
+    };
+    let ratio = |a: &str, b: &str| {
+        crate::color_scheme::contrast_ratio(a, b)
+            .map(|v| (v * 10.0).round() / 10.0)
+            .unwrap_or(0.0)
+    };
+    Ok(Json(json!({
+        "card_id": id,
+        "scheme": r.5,
+        "base_color": r.6,
+        "gradient_type": r.7,
+        "gradient_from": r.8,
+        "gradient_to": r.9,
+        "bg_color": r.0,
+        "accent_color": r.1,
+        "text_color": r.2,
+        "button_bg_color": r.3,
+        "button_text_color": r.4,
+        "contrast": {
+            "text_on_bg": ratio(&r.2, &r.0),
+            "button_text_on_button": ratio(&r.4, &r.3),
+            "text_on_accent": ratio(&r.2, &r.1),
+            "accent_on_bg": ratio(&r.1, &r.0),
+        },
+        "message": "Colour scheme applied and saved."
+    })))
+}
+
 /// `POST /api/v1/kinetic/preview-blocks` — render the blocks the card editor is CURRENTLY holding
 /// with the SAME renderer the public page uses (kanban t_114b706b).
 ///

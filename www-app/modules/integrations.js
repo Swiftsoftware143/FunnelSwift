@@ -623,7 +623,8 @@ var MCP_SPECS=[
   ["create_qr_code","make a QR code for a landing page or funnel page"],
   ["update_qr_code","rename a QR code or switch it on/off"],
   ["archive_qr_code","switch a QR code off; the code and its history are kept"],
-  ["set_coreswift_mappings","replace the CoreSwift tag-to-list routing rules"]
+  ["set_coreswift_mappings","replace the CoreSwift tag-to-list routing rules"],
+  ["apply_card_palette","derive and save a readable card palette (monochromatic or analogous) from one base colour"]
 ];
 var MCP_ENDPOINT='https://app.funnelswift.net/mcp';
 var MCP_CONFIG_TEXT='{\n'

@@ -666,7 +666,13 @@ mod tests {
             // Session-scoped like its sibling `sync` door: it reads and replaces only the caller's
             // own workspace routing document. 263 mounts, 263 unique, 231 on the API surface, 26
             // public, 3 internal, 202 private, 32 served.
-            (263, 263, 231, 26, 3, 202, 32),
+            // 2026-12-05 (kanban t_c7844ec9, kinetic palette): +1 mounted API route, PRIVATE —
+            // `POST /api/v1/kinetic/cards/:id/palette` (derive + save a readable palette from one
+            // base colour, so the editor's scheme model is also an API and an MCP tool). It takes
+            // the tenant from the credential and scopes the UPDATE by `tenant_id`, so `private`:
+            // 264 mounts, 264 unique, 232 on the API surface, 26 public, 3 internal, 203 private,
+            // 32 served.
+            (264, 264, 232, 26, 3, 203, 32),
             "the census in the module docs no longer matches the router"
         );
     }

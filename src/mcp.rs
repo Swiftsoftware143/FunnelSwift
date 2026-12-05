@@ -386,6 +386,39 @@ fn spec_list_affiliate_products() -> ToolSpec {
     }))
 }
 
+fn spec_apply_card_palette() -> ToolSpec {
+    ToolSpec::write(
+        "apply_card_palette",
+        "Derive a complete, readable colour palette for one of this workspace's Kinetic cards from \
+         ONE base colour and SAVE it, then return the applied colours. `mode` is `monochromatic` \
+         (one hue stepped in lightness) or `analogous` (neighbouring hues). The server places the \
+         background, accent and button at legible luminances and checks WCAG contrast, so an \
+         unreadable result — or any colour you pin with the optional `bg_color`/`text_color`/\
+         `accent_color`/`button_bg_color`/`button_text_color` overrides — is refused in words and \
+         NOTHING is written. `gradient_type` (`linear` default, or `radial`) sets the two-stop \
+         background, whose stops follow the final accent and background. A card id belonging to \
+         another workspace answers not_found. Audited.",
+    )
+    .title("Apply card palette")
+    .idempotent()
+    .schema(json!({
+        "type": "object",
+        "properties": {
+            "id": { "type": "string", "description": "The Kinetic card's uuid." },
+            "base": { "type": "string", "description": "The base colour, e.g. #6366f1." },
+            "mode": { "type": "string", "enum": ["monochromatic", "analogous"] },
+            "gradient_type": { "type": "string", "enum": ["linear", "radial"] },
+            "bg_color": { "type": "string", "description": "Optional override, #rrggbb." },
+            "text_color": { "type": "string", "description": "Optional override, #rrggbb." },
+            "accent_color": { "type": "string", "description": "Optional override, #rrggbb." },
+            "button_bg_color": { "type": "string", "description": "Optional override, #rrggbb." },
+            "button_text_color": { "type": "string", "description": "Optional override, #rrggbb." }
+        },
+        "required": ["id", "base", "mode"],
+        "additionalProperties": false
+    }))
+}
+
 fn spec_get_coreswift_mappings() -> ToolSpec {
     ToolSpec::read(
         "get_coreswift_mappings",
@@ -2917,6 +2950,44 @@ pub fn registry(state: AppState) -> Registry {
         })
     };
 
+    // Kinetic card palette (David's four-gate rule, 2026-12-05). The tool runs the SAME handler the
+    // REST door mounts, so the derivation, the contrast refusal and the tenant scope are one
+    // implementation — an MCP caller cannot get a different palette than an API caller.
+    let st = state.clone();
+    let apply_card_palette = move |ctx: mcp_door::Ctx, args: Value| -> mcp_door::tool::BoxFut {
+        let st = st.clone();
+        Box::pin(async move {
+            let target = require_id(&args)?;
+            refuse_unknown_args(
+                "apply_card_palette",
+                &args,
+                &spec_apply_card_palette().input_schema,
+            )?;
+            let actor = key_actor(&st, &ctx).await?;
+            let KeyActor {
+                auth,
+                key_id,
+                tenant,
+            } = actor;
+            let out =
+                kinetic_handler::apply_palette(auth, State(st.clone()), Path(target), Json(args))
+                    .await
+                    .map(|Json(v)| v)
+                    .map_err(tool_err);
+            audit_write(
+                &st,
+                tenant,
+                key_id,
+                "card.palette_applied",
+                "kinetic_card",
+                Some(target),
+                &out,
+            )
+            .await;
+            out
+        })
+    };
+
     Registry::new()
         .with_fn(spec_list_funnels(), list_funnels)
         .with_fn(spec_list_pages(), list_pages)
@@ -2961,11 +3032,12 @@ pub fn registry(state: AppState) -> Registry {
         .with_fn(spec_update_qr_code(), update_qr_code)
         .with_fn(spec_archive_qr_code(), archive_qr_code)
         .with_fn(spec_set_coreswift_mappings(), set_coreswift_mappings)
+        .with_fn(spec_apply_card_palette(), apply_card_palette)
 }
 
 /// The tool names, in registration order. The console's MCP screen must print exactly these, and
 /// `src/mcp_guard.rs` fails the build's tests when the two drift.
-pub const TOOL_NAMES: [&str; 43] = [
+pub const TOOL_NAMES: [&str; 44] = [
     "list_funnels",
     "list_pages",
     "get_page",
@@ -3009,6 +3081,7 @@ pub const TOOL_NAMES: [&str; 43] = [
     "update_qr_code",
     "archive_qr_code",
     "set_coreswift_mappings",
+    "apply_card_palette",
 ];
 
 /// Build the door ONCE. A bad registry (missing description, duplicate name, non-object schema)
@@ -3028,7 +3101,9 @@ pub fn build_door(state: AppState) -> Result<Arc<Door>, DoorError> {
          Reads: funnels, landing pages, page statistics, leads, lead events, form submissions, \
          tags, sending domains, invoices, affiliate products and CoreSwift tag-to-list mappings. \
          Writes (create/update/archive): funnels, landing pages, leads, tags, campaigns, tag \
-         groups, tagging rules, web-to-lead forms, webhooks and QR codes, plus set_coreswift_mappings \
+         groups, tagging rules, web-to-lead forms, webhooks, QR codes and a Kinetic card's colour \
+         palette (apply_card_palette: one readable monochromatic/analogous palette from a base \
+         colour, refused in words when unreadable), plus set_coreswift_mappings \
          (atomic replace of the routing rules) — each runs the app's own handler, so validation, \
          plan limits and slug rules are identical to the console. No tool takes a workspace \
          argument; another workspace's id answers not_found exactly like a missing row. Archive \

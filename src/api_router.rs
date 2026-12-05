@@ -1359,6 +1359,13 @@ pub fn create_router(
             "/api/v1/kinetic/cards/:id",
             put(kinetic_handler::update_card).delete(kinetic_handler::delete_card),
         )
+        // Derive a whole readable palette (monochromatic | analogous) from one base colour and SAVE
+        // it (David 2026-12-05). Same credential boundary as the card itself: the tenant is the
+        // caller's, and the route is therefore API-key reachable like every other card write.
+        .route(
+            "/api/v1/kinetic/cards/:id/palette",
+            post(kinetic_handler::apply_palette),
+        )
         .route(
             "/api/v1/kinetic/cards/:id/buttons",
             get(kinetic_handler::list_buttons).post(kinetic_handler::create_button),

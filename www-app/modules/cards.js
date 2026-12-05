@@ -484,6 +484,9 @@ function videoProviders(cur){
 function MFC(data){
   var card=data&&data.id?data:null;
   var tpl=data&&data.template?data.template:null;
+  // The card this editor is working on. `Apply scheme` on an EXISTING card calls the server's own
+  // palette endpoint (it derives AND saves), so the button needs the id the modal is editing.
+  window.__mcCardId = card ? card.id : "";
 
   var c=card||{card_type:"bio",accent_color:"#8b5cf6",bg_color:"#0f172a",text_color:"#ffffff",button_bg_color:"#1e293b",button_text_color:"#ffffff",template_type:"default",slug:"",title:""};
   if(tpl){
@@ -1317,22 +1320,38 @@ function kcReadableMsg(bg,text,accent,bbg,btc){
   }
   return null;
 }
+/* Place a colour at a target LUMINANCE instead of a guessed lightness. The same background
+   lightness on a green hue is far brighter than on a blue one, so a fixed ladder failed the
+   contrast guard for a third of the wheel; luminance targeting derives a readable palette for
+   EVERY base colour. This is the exact maths the server runs (`src/color_scheme.rs`
+   derive_palette) — the preview and the saved card can never disagree. */
+function kcLFor(h,s,target){
+  var lo=0, hi=1;
+  for(var i=0;i<40;i++){
+    var mid=(lo+hi)/2;
+    if(kcLum(kcHslToHex(h,s,mid))<target) lo=mid; else hi=mid;
+  }
+  return (lo+hi)/2;
+}
+var KC_BG_LUM=0.008, KC_ACCENT_LUM=0.22, KC_BUTTON_LUM=0.06;
 function kcDeriveScheme(baseHex, scheme){
   var hsl=kcHexToHsl(baseHex), h=hsl[0], s=hsl[1];
-  var out={};
+  var out={}, bgH, accH, btnH, bgS=Math.min(s,0.55);
   if(scheme==="monochromatic"){
-    // ONE hue, stepped lightness: bg dark, accent mid, button mid-dark, text near-white.
-    out.bg=kcHslToHex(h, Math.min(s,0.6), 0.12);
-    out.accent=kcHslToHex(h, s, 0.55);
+    // ONE hue: dark page, accent at a legible luminance, mid-dark button, near-white text.
+    bgH=h; accH=h; btnH=h;
+    out.bg=kcHslToHex(bgH, bgS, kcLFor(bgH,bgS,KC_BG_LUM));
+    out.accent=kcHslToHex(accH, s, kcLFor(accH,s,KC_ACCENT_LUM));
     out.text=kcHslToHex(h, Math.min(s*0.2,0.12), 0.96);
-    out.button_bg=kcHslToHex(h, Math.min(s,0.6), 0.22);
+    out.button_bg=kcHslToHex(btnH, bgS, kcLFor(btnH,bgS,KC_BUTTON_LUM));
     out.button_text=kcHslToHex(h, Math.min(s*0.1,0.06), 0.98);
   }else{
-    // ANALOGOUS: neighbouring hues; the accent moves off the base hue and stays legible.
-    out.bg=kcHslToHex(kcWrap(h-30), s, 0.13);
-    out.accent=kcHslToHex(kcWrap(h+30), s, 0.55);
+    // ANALOGOUS: neighbouring hues; accent 30° forward, surfaces 15-30° back.
+    bgH=kcWrap(h-30); accH=kcWrap(h+30); btnH=kcWrap(h-15);
+    out.bg=kcHslToHex(bgH, bgS, kcLFor(bgH,bgS,KC_BG_LUM));
+    out.accent=kcHslToHex(accH, s, kcLFor(accH,s,KC_ACCENT_LUM));
     out.text="#ffffff";
-    out.button_bg=kcHslToHex(kcWrap(h-15), s, 0.20);
+    out.button_bg=kcHslToHex(btnH, bgS, kcLFor(btnH,bgS,KC_BUTTON_LUM));
     out.button_text="#ffffff";
   }
   out.gradient_from=out.accent;
@@ -1340,16 +1359,37 @@ function kcDeriveScheme(baseHex, scheme){
   return out;
 }
 window.KCScheme = function(){ if(window.KCContrast) window.KCContrast(); };
+/* Apply the chosen scheme. On an EXISTING card this calls the server's palette endpoint, which
+   derives the SAME palette and SAVES it (David's four-gate rule: the control, the API and the MCP
+   tool are one operation). A card that has not been created yet has nothing to save onto, so the
+   palette is derived locally and goes out with Create — the server re-checks it either way. */
 window.KCApplyScheme = function(){
   var scheme=getVal("mc-scheme")||"";
   var base=getVal("mc-base")||"#6366f1";
   if(!scheme){ showMsg("Choose a scheme first (Monochromatic or Analogous).","me"); return; }
-  var d=kcDeriveScheme(base,scheme);
-  $("mc-bg").value=d.bg; $("mc-accent").value=d.accent; $("mc-tc").value=d.text;
-  $("mc-bbg").value=d.button_bg; $("mc-btc").value=d.button_text;
-  $("mc-grad-type").value="linear"; $("mc-grad-from").value=d.gradient_from; $("mc-grad-to").value=d.gradient_to;
-  if(window.updatePreview) window.updatePreview();
-  showMsg("Scheme applied \u2014 colours and gradient derived from \u201c"+base+"\u201d.","mk");
+  function fill(d){
+    $("mc-bg").value=d.bg_color||d.bg; $("mc-accent").value=d.accent_color||d.accent;
+    $("mc-tc").value=d.text_color||d.text;
+    $("mc-bbg").value=d.button_bg_color||d.button_bg; $("mc-btc").value=d.button_text_color||d.button_text;
+    $("mc-grad-type").value=d.gradient_type||"linear";
+    $("mc-grad-from").value=d.gradient_from; $("mc-grad-to").value=d.gradient_to;
+    if(window.updatePreview) window.updatePreview();
+    if(window.KCContrast) window.KCContrast();
+  }
+  var id=window.__mcCardId||"";
+  if(!id){
+    fill(kcDeriveScheme(base,scheme));
+    showMsg("Scheme applied \u2014 the palette is saved when you press Create.","mk");
+    return;
+  }
+  showMsg("Applying scheme\u2026","mi");
+  api("/api/v1/kinetic/cards/"+id+"/palette",{method:"POST",body:JSON.stringify({base:base,mode:scheme})})
+  .then(function(r){
+    fill(r);
+    var c=r.contrast||{};
+    showMsg("Scheme applied and saved \u2014 body text "+c.text_on_bg+":1, accent "+c.accent_on_bg+":1 on the background.","mk");
+  })
+  .catch(function(e){ showMsg((e&&e.message)||"That palette could not be applied.","me"); });
 };
 window.KCContrast = function(){
   var el=$("mc-contrast"); if(!el) return null;

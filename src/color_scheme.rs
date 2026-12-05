@@ -9,7 +9,8 @@
 //!   2. a hex/contrast guard that refuses an unreadable card *before* it is written, and
 //!   3. the gradient/pattern surface the public renderer turns into CSS.
 //!
-//! Derivation itself lives in the editor (www-app/modules/cards.js): it is a picker, not a write.
+//! Derivation is server-side ([`derive_palette`]) and the editor's preview mirrors the SAME maths
+//! (www-app/modules/cards.js), so what the customer sees is what the endpoint stores.
 
 /// The one scheme the picker can name. `""` means "no scheme" (hand-picked colours).
 pub const SCHEMES: [&str; 3] = ["", "monochromatic", "analogous"];
@@ -243,5 +244,255 @@ pub fn pattern_css(pattern: &str) -> (String, &'static str) {
             ".05",
         ),
         _ => (String::new(), "0"),
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// The palette derivation (David 2026-12-05). ONE base colour in, a complete readable palette out.
+//
+// The maths is a straight port of the editor's helpers, and the two sides MUST stay identical:
+// `src/color_scheme.rs` is what the endpoint stores, `www-app/modules/cards.js` is what the
+// customer sees before pressing Apply. Change one, change the other (the unit tests here pin the
+// values both sides are cross-checked against).
+//
+// Readability is designed in rather than checked afterwards: the background, the accent and the
+// button are each placed at a target LUMINANCE (not a guessed lightness), so the same palette is
+// legible for every hue — a yellow base and a blue base both come out readable. Without that, a
+// green background at 13% lightness is far brighter than a blue one at the same lightness and the
+// accent/brand pair failed the contrast guard for a third of the wheel.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/// A hue/0-360, saturation/0-1, lightness/0-1 triple.
+#[derive(Debug, Clone, Copy)]
+pub struct Hsl {
+    pub h: f64,
+    pub s: f64,
+    pub l: f64,
+}
+
+/// The five stored colours plus the two gradient stops, as derived from one base colour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Palette {
+    pub bg_color: String,
+    pub accent_color: String,
+    pub text_color: String,
+    pub button_bg_color: String,
+    pub button_text_color: String,
+    pub gradient_from: String,
+    pub gradient_to: String,
+}
+
+/// `#rrggbb` → HSL. `None` for anything that is not a hex colour.
+pub fn hex_to_hsl(hex: &str) -> Option<Hsl> {
+    let (r, g, b) = parse_hex(hex)?;
+    let (r, g, b) = (
+        f64::from(r) / 255.0,
+        f64::from(g) / 255.0,
+        f64::from(b) / 255.0,
+    );
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    if d == 0.0 {
+        return Some(Hsl { h: 0.0, s: 0.0, l });
+    }
+    let s = d / (1.0 - (2.0 * l - 1.0).abs());
+    let mut h = if max == r {
+        ((g - b) / d) % 6.0
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    } * 60.0;
+    if h < 0.0 {
+        h += 360.0;
+    }
+    Some(Hsl { h, s, l })
+}
+
+/// HSL → `#rrggbb`. Channels are rounded exactly like the editor's `Math.round(v * 255)`.
+pub fn hsl_to_hex(h: f64, s: f64, l: f64) -> String {
+    let h = wrap_hue(h);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = if h < 60.0 {
+        (c, x, 0.0)
+    } else if h < 120.0 {
+        (x, c, 0.0)
+    } else if h < 180.0 {
+        (0.0, c, x)
+    } else if h < 240.0 {
+        (0.0, x, c)
+    } else if h < 300.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    let ch = |v: f64| format!("{:02x}", ((v + m) * 255.0).round() as i64);
+    format!("#{}{}{}", ch(r), ch(g), ch(b))
+}
+
+fn wrap_hue(h: f64) -> f64 {
+    ((h % 360.0) + 360.0) % 360.0
+}
+
+/// The lightness at which `hue`/`sat` reaches `target` relative luminance.
+///
+/// Luminance rises monotonically with lightness at a fixed hue and saturation, so a bounded
+/// bisection is exact enough and deterministic — the editor runs the identical bisection.
+fn lightness_for_luminance(hue: f64, sat: f64, target: f64) -> f64 {
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..40 {
+        let mid = (lo + hi) / 2.0;
+        let lum = parse_hex(&hsl_to_hex(hue, sat, mid))
+            .map(relative_luminance)
+            .unwrap_or(0.0);
+        if lum < target {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    (lo + hi) / 2.0
+}
+
+/// Target luminance of the page background, so a card is always dark enough for white-ish text.
+const BG_LUMINANCE: f64 = 0.008;
+/// Target luminance of the accent (tagline text + button fill): ≥4.5:1 on the background and
+/// ≥3.5:1 under the body text.
+const ACCENT_LUMINANCE: f64 = 0.22;
+/// Target luminance of the button fill: legible under the button label without vanishing.
+const BUTTON_LUMINANCE: f64 = 0.06;
+
+/// Derive a complete palette from ONE base colour.
+///
+/// `scheme` must be `"monochromatic"` or `"analogous"`; anything else is `None` (the caller
+/// refuses it in words). Monochromatic steps the base hue's own lightness ladder; analogous moves
+/// the accent 30° forward and the surfaces 15-30° back, so the page carries neighbouring hues.
+pub fn derive_palette(base: &str, scheme: &str) -> Option<Palette> {
+    let base = hex_to_hsl(base)?;
+    let h = base.h;
+    let s = base.s;
+    let (bg_hue, accent_hue, button_hue, bg_sat) = match scheme {
+        "monochromatic" => (h, h, h, s.min(0.55)),
+        "analogous" => (
+            wrap_hue(h - 30.0),
+            wrap_hue(h + 30.0),
+            wrap_hue(h - 15.0),
+            s.min(0.55),
+        ),
+        _ => return None,
+    };
+    let bg = hsl_to_hex(
+        bg_hue,
+        bg_sat,
+        lightness_for_luminance(bg_hue, bg_sat, BG_LUMINANCE),
+    );
+    let accent = hsl_to_hex(
+        accent_hue,
+        s,
+        lightness_for_luminance(accent_hue, s, ACCENT_LUMINANCE),
+    );
+    let button_bg = hsl_to_hex(
+        button_hue,
+        bg_sat,
+        lightness_for_luminance(button_hue, bg_sat, BUTTON_LUMINANCE),
+    );
+    let (text, button_text) = if scheme == "monochromatic" {
+        (
+            hsl_to_hex(h, (s * 0.2).min(0.12), 0.96),
+            hsl_to_hex(h, (s * 0.1).min(0.06), 0.98),
+        )
+    } else {
+        ("#ffffff".to_string(), "#ffffff".to_string())
+    };
+    Some(Palette {
+        gradient_from: accent.clone(),
+        gradient_to: bg.clone(),
+        bg_color: bg,
+        accent_color: accent,
+        text_color: text,
+        button_bg_color: button_bg,
+        button_text_color: button_text,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The port must agree with the editor's own helpers, to the byte. These are the values the
+    /// JS side produces for the same input (checked against the module while shipping this).
+    #[test]
+    fn the_port_matches_the_editor_maths() {
+        let mono = derive_palette("#6366f1", "monochromatic").expect("a valid base derives");
+        assert_eq!(mono.bg_color, "#101139");
+        assert_eq!(mono.accent_color, "#7072f2");
+        assert_eq!(mono.text_color, "#f4f4f6");
+        assert_eq!(mono.button_bg_color, "#3134aa");
+        assert_eq!(mono.button_text_color, "#fafafa");
+        assert_eq!(mono.gradient_from, "#7072f2");
+        assert_eq!(mono.gradient_to, "#101139");
+
+        let analog = derive_palette("#6366f1", "analogous").expect("a valid base derives");
+        assert_eq!(analog.bg_color, "#0a1724");
+        assert_eq!(analog.accent_color, "#a45df0");
+        assert_eq!(analog.text_color, "#ffffff");
+        assert_eq!(analog.button_bg_color, "#274288");
+        assert_eq!(analog.gradient_from, "#a45df0");
+    }
+
+    /// Round-tripping a hex through HSL returns the same colour.
+    #[test]
+    fn hsl_round_trip_is_lossless() {
+        for hex in [
+            "#6366f1", "#0f172a", "#eab308", "#22c55e", "#7f7f7f", "#ffffff",
+        ] {
+            let hsl = hex_to_hsl(hex).expect("valid hex parses");
+            assert_eq!(hsl_to_hex(hsl.h, hsl.s, hsl.l), hex);
+        }
+    }
+
+    /// Every hue and saturation derives a palette that PASSES the same guard the save path
+    /// enforces — the endpoint's happy path can never emit a card the app would refuse.
+    #[test]
+    fn every_base_colour_derives_a_readable_palette() {
+        for hue in (0..360).step_by(15) {
+            for sat in [0.0, 0.3, 0.7, 1.0] {
+                let base = hsl_to_hex(f64::from(hue), sat, 0.5);
+                for scheme in ["monochromatic", "analogous"] {
+                    let p = derive_palette(&base, scheme)
+                        .unwrap_or_else(|| panic!("{base} {scheme} failed to derive"));
+                    check_readable(
+                        &p.bg_color,
+                        &p.text_color,
+                        &p.accent_color,
+                        &p.button_bg_color,
+                        &p.button_text_color,
+                    )
+                    .unwrap_or_else(|e| panic!("{base} {scheme}: {e}"));
+                }
+            }
+        }
+    }
+
+    /// The refusal arm is real: an unreadable pair is refused with the pair named.
+    #[test]
+    fn an_unreadable_pair_is_refused_in_words() {
+        let err = check_readable("#101139", "#121218", "#7072f2", "#3134aa", "#fafafa")
+            .expect_err("near-black text on a near-black background is unreadable");
+        assert!(err.contains("body text against the background"), "{err}");
+        assert!(err.contains(":1"), "{err}");
+    }
+
+    /// Unknown scheme / bad base are not silently guessed.
+    #[test]
+    fn unknown_inputs_derive_nothing() {
+        assert!(derive_palette("#6366f1", "complementary").is_none());
+        assert!(derive_palette("#6366f1", "").is_none());
+        assert!(derive_palette("indigo", "monochromatic").is_none());
+        assert!(derive_palette("#fff", "monochromatic").is_none());
     }
 }
