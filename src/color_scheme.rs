@@ -24,9 +24,7 @@ pub const PATTERNS: [&str; 6] = ["", "dots", "grid", "diagonal", "crosshatch", "
 /// A `#rrggbb` (case-insensitive). Anything else is refused, never stored.
 pub fn valid_hex(s: &str) -> bool {
     let b = s.as_bytes();
-    b.len() == 7
-        && b[0] == b'#'
-        && b[1..].iter().all(|c| c.is_ascii_hexdigit())
+    b.len() == 7 && b[0] == b'#' && b[1..].iter().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Parse `#rrggbb` into its channel tuple. Returns `None` for anything else.
@@ -53,13 +51,16 @@ pub fn relative_luminance((r, g, b): (u8, u8, u8)) -> f64 {
 
 /// WCAG contrast ratio between two hex colours. `None` if either is not `#rrggbb`.
 pub fn contrast_ratio(a: &str, b: &str) -> Option<f64> {
-    let (la, lb) = (relative_luminance(parse_hex(a)?), relative_luminance(parse_hex(b)?));
+    let (la, lb) = (
+        relative_luminance(parse_hex(a)?),
+        relative_luminance(parse_hex(b)?),
+    );
     let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
     Some((hi + 0.05) / (lo + 0.05))
 }
 
 /// A name a customer can act on, for the field that carried a bad colour.
-const fn field_label(field: &str) -> &str {
+fn field_label(field: &str) -> &str {
     match field {
         "bg_color" => "Background",
         "text_color" => "Text",
@@ -104,21 +105,44 @@ pub fn check_readable(
 
     let pairs: [(&str, &str, &str, f64); 4] = [
         // (fg, bg, what, min ratio)
-        ("text_color", "bg_color", "body text against the background", 4.5),
-        ("button_text_color", "button_bg_color", "button text against the button", 3.0),
-        ("text_color", "accent_color", "text against the accent (button/tagline)", 3.0),
-        ("accent_color", "bg_color", "accent against the background", 3.0),
+        (
+            "text_color",
+            "bg_color",
+            "body text against the background",
+            4.5,
+        ),
+        (
+            "button_text_color",
+            "button_bg_color",
+            "button text against the button",
+            3.0,
+        ),
+        (
+            "text_color",
+            "accent_color",
+            "text against the accent (button/tagline)",
+            3.0,
+        ),
+        (
+            "accent_color",
+            "bg_color",
+            "accent against the background",
+            3.0,
+        ),
     ];
     for (fg_field, bg_field, what, min) in pairs {
-        let (fg, bg) = (match fg_field {
-            "text_color" => text,
-            "accent_color" => accent,
-            _ => button_text,
-        }, match bg_field {
-            "bg_color" => bg,
-            "accent_color" => accent,
-            _ => button_bg,
-        });
+        let (fg, bg) = (
+            match fg_field {
+                "text_color" => text,
+                "accent_color" => accent,
+                _ => button_text,
+            },
+            match bg_field {
+                "bg_color" => bg,
+                "accent_color" => accent,
+                _ => button_bg,
+            },
+        );
         if fg.is_empty() || bg.is_empty() {
             continue;
         }
@@ -178,11 +202,17 @@ pub fn background_css(gradient_type: &str, from: &str, to: &str, accent: &str, b
     if !gradient_type.is_empty() && valid_hex(from) && valid_hex(to) {
         return match gradient_type {
             "linear" => format!("linear-gradient(135deg, {} 0%, {} 100%)", from, to),
-            "radial" => format!("radial-gradient(circle at 50% 0%, {} 0%, {} 100%)", from, to),
+            "radial" => format!(
+                "radial-gradient(circle at 50% 0%, {} 0%, {} 100%)",
+                from, to
+            ),
             _ => String::new(),
         };
     }
-    format!("radial-gradient(circle at 50% 25%, {}44 0%, {} 70%)", accent, bg)
+    format!(
+        "radial-gradient(circle at 50% 25%, {}44 0%, {} 70%)",
+        accent, bg
+    )
 }
 
 /// The pattern overlay `background-image:` value (plus the low, fixed opacity the treatment uses).

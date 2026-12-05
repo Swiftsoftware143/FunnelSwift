@@ -942,6 +942,53 @@ function MFC(data){
   p1.appendChild(MF("Text Color","mc-tc",c.text_color||"#ffffff","","color"));
   p1.appendChild(MF("Button BG","mc-bbg",c.button_bg_color||"#1e293b","","color"));
   p1.appendChild(MF("Button Text","mc-btc",c.button_text_color||"#ffffff","","color"));
+  // ── Colour-scheme model (David 2026-12-05): pick ONE base colour, derive a monochromatic or
+  // analogous ramp across the five colour fields; a hand edit to any field AFTER that is an
+  // override and wins. `scheme` + `base_color` are stored so the choice round-trips. ──
+  var schemeSec=El("div",{style:"margin-top:6px"});
+  var schemeSel=El("select",{id:"mc-scheme"});
+  [["","None (hand-picked)"],["monochromatic","Monochromatic — one hue, stepped lightness"],["analogous","Analogous — neighbouring hues"]].forEach(function(o){
+    schemeSel.appendChild(El("option",{value:o[0],selected:(c.scheme||"")===o[0]?"selected":null},o[1]));
+  });
+  schemeSec.appendChild(ff("Scheme",schemeSel));
+  var schemeRow=El("div",{style:"display:flex;gap:6px;align-items:flex-end;margin-top:6px"});
+  var baseFld=MF("Base Colour","mc-base",c.base_color||"#6366f1","","color");
+  baseFld.style.flex="1";
+  schemeRow.appendChild(baseFld);
+  schemeRow.appendChild(El("button",{type:"button","class":"btn",style:"font-size:11px;padding:6px 10px;flex-shrink:0",onclick:function(){window.KCApplyScheme&&window.KCApplyScheme();}},"Apply scheme"));
+  schemeSec.appendChild(schemeRow);
+  schemeSec.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin:6px 0 0;line-height:1.4"},"Apply generates the five colours above from the base colour. Change any field afterwards to override it."));
+  p1.appendChild(schemeSec);
+
+  // ── Gradient (blended background, two stops) ──
+  var gradSec=El("div",{style:"margin-top:12px"});
+  gradSec.appendChild(El("label",{style:"font-size:11px;font-weight:600;color:#475569;display:block;margin-bottom:6px"},"Background Gradient"));
+  var gradSel=El("select",{id:"mc-grad-type"});
+  [["","None"],["linear","Linear"],["radial","Radial"]].forEach(function(o){
+    gradSel.appendChild(El("option",{value:o[0],selected:(c.gradient_type||"")===o[0]?"selected":null},o[1]));
+  });
+  gradSec.appendChild(ff("Shape",gradSel));
+  var gradRow=El("div",{style:"display:flex;gap:6px;margin-top:6px"});
+  var gf=MF("From","mc-grad-from",c.gradient_from||"","","color"); gf.style.flex="1"; gradRow.appendChild(gf);
+  var gt=MF("To","mc-grad-to",c.gradient_to||"","","color"); gt.style.flex="1"; gradRow.appendChild(gt);
+  gradSec.appendChild(gradRow);
+  p1.appendChild(gradSec);
+
+  // ── Pattern / texture (one curated, low-opacity surface treatment) ──
+  var patSec=El("div",{style:"margin-top:12px"});
+  patSec.appendChild(El("label",{style:"font-size:11px;font-weight:600;color:#475569;display:block;margin-bottom:6px"},"Pattern / Texture"));
+  var patSel=El("select",{id:"mc-pattern"});
+  [["","None"],["dots","Dots"],["grid","Grid"],["diagonal","Diagonal lines"],["crosshatch","Crosshatch"],["noise","Grain (noise)"]].forEach(function(o){
+    patSel.appendChild(El("option",{value:o[0],selected:(c.pattern||"")===o[0]?"selected":null},o[1]));
+  });
+  patSec.appendChild(patSel);
+  patSec.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin:6px 0 0;line-height:1.4"},"Patterns stay faint so they never fight your text."));
+  p1.appendChild(patSec);
+
+  // ── Live readability guard (mirrors the server's refusal) ──
+  var cw=El("div",{id:"mc-contrast",style:"font-size:10px;line-height:1.4;margin-top:8px;color:#94a3b8"});
+  p1.appendChild(cw);
+
   setTimeout(function(){ if(window.KCScheme) window.KCScheme(); },0);
   // Theme presets
   var themeDiv=El("div",{style:"margin-top:8px"});
@@ -1083,7 +1130,16 @@ function MFC(data){
 
     // === LAYER 1: Background Canvas ===
     var gradBg=bg;
-    if(ac && ac !== bg) gradBg="linear-gradient(135deg, "+bg+" 0%, "+ac+" 80%)";
+    var gType=getVal("mc-grad-type")||"";
+    var gFrom=getVal("mc-grad-from")||"";
+    var gTo=getVal("mc-grad-to")||"";
+    if(gType && gFrom && gTo){
+      gradBg=(gType==="radial"
+        ? "radial-gradient(circle at 50% 0%, "+gFrom+" 0%, "+gTo+" 100%)"
+        : "linear-gradient(135deg, "+gFrom+" 0%, "+gTo+" 100%)");
+    }else if(ac && ac !== bg){
+      gradBg="linear-gradient(135deg, "+bg+" 0%, "+ac+" 80%)";
+    }
     
     var h='';
     // Background with noise overlay for depth
@@ -1107,6 +1163,20 @@ function MFC(data){
     
     // Accent glow behind content
     h+='<div style="position:absolute;top:40%;left:50%;transform:translate(-50%,-50%);width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,'+ac+'44 0%,transparent 70%);pointer-events:none"></div>';
+
+    // Pattern overlay (one curated, low-opacity texture)
+    var pat=getVal("mc-pattern")||"";
+    var PATS={
+      dots:"url(\"data:image/svg+xml,%3Csvg width='20' height='20' xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle cx='3' cy='3' r='1.2' fill='white'/%3E%3C/svg%3E\")",
+      grid:"url(\"data:image/svg+xml,%3Csvg width='24' height='24' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M24 0H0V24' fill='none' stroke='white' stroke-width='0.6'/%3E%3C/svg%3E\")",
+      diagonal:"url(\"data:image/svg+xml,%3Csvg width='24' height='24' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M-1 1l2-2M0 24L24 0M23 25l2-2' stroke='white' stroke-width='0.7'/%3E%3C/svg%3E\")",
+      crosshatch:"url(\"data:image/svg+xml,%3Csvg width='24' height='24' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M24 0H0V24M0 0L24 24M0 24L24 0' fill='none' stroke='white' stroke-width='0.5'/%3E%3C/svg%3E\")",
+      noise:"url(\"data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E\")"
+    };
+    var PATO={dots:".08",grid:".06",diagonal:".07",crosshatch:".06",noise:".05"};
+    if(pat && PATS[pat]){
+      h+='<div style="position:absolute;inset:0;opacity:'+PATO[pat]+';background-image:'+PATS[pat]+';background-size:24px 24px;pointer-events:none;z-index:0"></div>';
+    }
 
     // === LAYER 3: Structured Content (archetype-driven) ===
     h+='<div style="position:relative;z-index:2;width:100%;max-width:320px;text-align:center">';
@@ -1145,7 +1215,9 @@ function MFC(data){
       style.textContent="@keyframes pulse-glow{0%,100%{box-shadow:0 0 0 3px "+ac+",0 0 20px "+ac+"44}50%{box-shadow:0 0 0 4px "+ac+",0 0 30px "+ac+"66}}";
       document.head.appendChild(style);
     }
+    if(window.KCContrast) window.KCContrast();
   }
+  window.updatePreview = updatePreview;
 
   // Bind all inputs to updatePreview
   setTimeout(function(){
@@ -1186,6 +1258,107 @@ function getVal(id){
   var el=$(id); return el?el.value:"";
 }
 
+/* ── Colour-scheme model helpers (David 2026-12-05) ─────────────────────────────
+   The editor derives a whole palette from ONE base colour (monochromatic = one hue stepped in
+   lightness; analogous = neighbouring hues), then writes the five resulting colours into the
+   existing colour fields. The server stores them and re-checks readability; these helpers mirror
+   the server's vocabulary and contrast guardrails so the customer sees the refusal before saving. */
+
+function kcHexToHsl(hex){
+  var h=String(hex||"").replace("#","");
+  if(h.length===3) h=h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+  if(h.length!==6) return [0,0,0.5];
+  var r=parseInt(h.substr(0,2),16)/255, g=parseInt(h.substr(2,2),16)/255, b=parseInt(h.substr(4,2),16)/255;
+  var max=Math.max(r,g,b), min=Math.min(r,g,b), l=(max+min)/2, d=max-min;
+  if(d===0) return [0,0,l];
+  var s=d/(1-Math.abs(2*l-1)), hh;
+  if(max===r) hh=((g-b)/d)%6; else if(max===g) hh=(b-r)/d+2; else hh=(r-g)/d+4;
+  hh*=60; if(hh<0) hh+=360;
+  return [hh,s,l];
+}
+function kcHslToHex(h,s,l){
+  h=((h%360)+360)%360;
+  var c=(1-Math.abs(2*l-1))*s, x=c*(1-Math.abs((h/60)%2-1)), m=l-c/2, r=0,g=0,b=0;
+  if(h<60){r=c;g=x;} else if(h<120){r=x;g=c;} else if(h<180){g=c;b=x;}
+  else if(h<240){g=x;b=c;} else if(h<300){r=x;b=c;} else {r=c;b=x;}
+  function ch(v){return ("0"+Math.round((v+m)*255).toString(16)).slice(-2);}
+  return "#"+ch(r)+ch(g)+ch(b);
+}
+function kcWrap(h){ return ((h%360)+360)%360; }
+function kcLum(hex){
+  var h=String(hex||"").replace("#","");
+  if(h.length===3) h=h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+  if(h.length!==6) return null;
+  var r=parseInt(h.substr(0,2),16), g=parseInt(h.substr(2,2),16), b=parseInt(h.substr(4,2),16);
+  function lin(c){ c/=255; return c<=0.03928?c/12.92:Math.pow((c+0.055)/1.055,2.4); }
+  return 0.2126*lin(r)+0.7152*lin(g)+0.0722*lin(b);
+}
+function kcContrast(a,b){
+  var la=kcLum(a), lb=kcLum(b);
+  if(la==null||lb==null) return null;
+  var hi=Math.max(la,lb), lo=Math.min(la,lb);
+  return (hi+0.05)/(lo+0.05);
+}
+function kcReadableMsg(bg,text,accent,bbg,btc){
+  var cols=[["Background",bg],["Text",text],["Accent",accent],["Button background",bbg],["Button text",btc]];
+  for(var i=0;i<cols.length;i++){
+    if(!/^#[0-9a-fA-F]{6}$/.test(cols[i][1])) return cols[i][0]+" must be a colour like #1f2937.";
+  }
+  var pairs=[
+    [text,bg,"Body text against the background",4.5],
+    [btc,bbg,"Button text against the button",3.0],
+    [text,accent,"Text against the accent (button/tagline)",3.0],
+    [accent,bg,"Accent against the background",3.0]
+  ];
+  for(var j=0;j<pairs.length;j++){
+    var r=kcContrast(pairs[j][0],pairs[j][1]);
+    if(r!=null && r<pairs[j][3])
+      return pairs[j][2]+" is hard to read ("+r.toFixed(1)+":1 \u2014 needs at least "+pairs[j][3]+":1). Pick a darker or lighter colour.";
+  }
+  return null;
+}
+function kcDeriveScheme(baseHex, scheme){
+  var hsl=kcHexToHsl(baseHex), h=hsl[0], s=hsl[1];
+  var out={};
+  if(scheme==="monochromatic"){
+    // ONE hue, stepped lightness: bg dark, accent mid, button mid-dark, text near-white.
+    out.bg=kcHslToHex(h, Math.min(s,0.6), 0.12);
+    out.accent=kcHslToHex(h, s, 0.55);
+    out.text=kcHslToHex(h, Math.min(s*0.2,0.12), 0.96);
+    out.button_bg=kcHslToHex(h, Math.min(s,0.6), 0.22);
+    out.button_text=kcHslToHex(h, Math.min(s*0.1,0.06), 0.98);
+  }else{
+    // ANALOGOUS: neighbouring hues; the accent moves off the base hue and stays legible.
+    out.bg=kcHslToHex(kcWrap(h-30), s, 0.13);
+    out.accent=kcHslToHex(kcWrap(h+30), s, 0.55);
+    out.text="#ffffff";
+    out.button_bg=kcHslToHex(kcWrap(h-15), s, 0.20);
+    out.button_text="#ffffff";
+  }
+  out.gradient_from=out.accent;
+  out.gradient_to=out.bg;
+  return out;
+}
+window.KCScheme = function(){ if(window.KCContrast) window.KCContrast(); };
+window.KCApplyScheme = function(){
+  var scheme=getVal("mc-scheme")||"";
+  var base=getVal("mc-base")||"#6366f1";
+  if(!scheme){ showMsg("Choose a scheme first (Monochromatic or Analogous).","me"); return; }
+  var d=kcDeriveScheme(base,scheme);
+  $("mc-bg").value=d.bg; $("mc-accent").value=d.accent; $("mc-tc").value=d.text;
+  $("mc-bbg").value=d.button_bg; $("mc-btc").value=d.button_text;
+  $("mc-grad-type").value="linear"; $("mc-grad-from").value=d.gradient_from; $("mc-grad-to").value=d.gradient_to;
+  if(window.updatePreview) window.updatePreview();
+  showMsg("Scheme applied \u2014 colours and gradient derived from \u201c"+base+"\u201d.","mk");
+};
+window.KCContrast = function(){
+  var el=$("mc-contrast"); if(!el) return null;
+  var msg=kcReadableMsg(getVal("mc-bg")||"#0f172a", getVal("mc-tc")||"#ffffff", getVal("mc-accent")||"#8b5cf6", getVal("mc-bbg")||"#1e293b", getVal("mc-btc")||"#ffffff");
+  if(msg){ el.style.color="#dc2626"; el.textContent="\u26a0 "+msg; }
+  else { el.style.color="#16a34a"; el.textContent="\u2713 Colours are readable."; }
+  return msg;
+};
+
 function SC2(id){
   var d={
     title:getVal("mc-title"), slug:getVal("mc-slug"),
@@ -1197,6 +1370,12 @@ function SC2(id){
     text_color:getVal("mc-tc")||"#ffffff",
     button_bg_color:getVal("mc-bbg")||"#1e293b",
     button_text_color:getVal("mc-btc")||"#ffffff",
+    scheme:getVal("mc-scheme")||"",
+    base_color:getVal("mc-base")||"",
+    gradient_type:getVal("mc-grad-type")||"",
+    gradient_from:getVal("mc-grad-from")||"",
+    gradient_to:getVal("mc-grad-to")||"",
+    pattern:getVal("mc-pattern")||"",
     linkedin_url:getVal("mc-linkedin"), twitter_url:getVal("mc-twitter"),
     instagram_url:getVal("mc-instagram"), tiktok_url:getVal("mc-tiktok"),
     youtube_url:getVal("mc-youtube"), facebook_url:getVal("mc-facebook"),
@@ -1209,6 +1388,9 @@ function SC2(id){
   };
   if(!d.title.trim()){showMsg("Title is required","me");return;}
   if(!d.slug.trim()){showMsg("Slug is required","me");return;}
+  // Refuse an unreadable card BEFORE it is sent (the server re-checks and would refuse it too).
+  var readableMsg = window.KCContrast ? window.KCContrast() : null;
+  if(readableMsg){ showMsg(readableMsg,"me"); return; }
 
   var mu=id?"PUT":"POST", u=id?"/api/v1/kinetic/cards/"+id:"/api/v1/kinetic/cards";
   showMsg("Saving...","mi");

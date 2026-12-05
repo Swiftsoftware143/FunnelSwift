@@ -359,7 +359,7 @@ pub async fn list_cards(
         .parse()
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
     let rows = sqlx::query(
-        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, created_at, updated_at FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
+        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, created_at, updated_at FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
     ).bind(tenant_id).fetch_all(&state.pool).await?;
     use sqlx::Row;
     let cards: Vec<Value> = rows.iter().map(|r| json!({
@@ -372,6 +372,12 @@ pub async fn list_cards(
         "text_color": r.try_get::<Option<String>, _>("text_color").unwrap_or_default(),
         "button_bg_color": r.try_get::<Option<String>, _>("button_bg_color").unwrap_or_default(),
         "button_text_color": r.try_get::<Option<String>, _>("button_text_color").unwrap_or_default(),
+        "scheme": r.try_get::<Option<String>, _>("scheme").unwrap_or_default(),
+        "base_color": r.try_get::<Option<String>, _>("base_color").unwrap_or_default(),
+        "gradient_type": r.try_get::<Option<String>, _>("gradient_type").unwrap_or_default(),
+        "gradient_from": r.try_get::<Option<String>, _>("gradient_from").unwrap_or_default(),
+        "gradient_to": r.try_get::<Option<String>, _>("gradient_to").unwrap_or_default(),
+        "pattern": r.try_get::<Option<String>, _>("pattern").unwrap_or_default(),
         "template_type": r.try_get::<Option<String>, _>("template_type").unwrap_or_default(),
         "tagline": r.try_get::<Option<String>, _>("tagline").unwrap_or_default(),
         "meta_description": r.try_get::<Option<String>, _>("meta_description").unwrap_or_default(),
@@ -884,6 +890,27 @@ pub async fn update_card(
             ))
         }
     };
+    // ── Colour-scheme model + surface treatments (David 2026-12-05) — same vocabulary as create ──
+    let scheme = crate::color_scheme::normalise_scheme(body["scheme"].as_str().unwrap_or(""));
+    let base_color = body["base_color"].as_str().unwrap_or("");
+    let gradient_type =
+        crate::color_scheme::normalise_gradient(body["gradient_type"].as_str().unwrap_or(""));
+    let gradient_from = body["gradient_from"].as_str().unwrap_or("");
+    let gradient_to = body["gradient_to"].as_str().unwrap_or("");
+    let pattern = crate::color_scheme::normalise_pattern(body["pattern"].as_str().unwrap_or(""));
+    for (field, value) in [
+        ("base_color", base_color),
+        ("gradient_from", gradient_from),
+        ("gradient_to", gradient_to),
+    ] {
+        if !value.is_empty() && !crate::color_scheme::valid_hex(value) {
+            return Err(AppError::UnprocessableEntity(format!(
+                "{} must be a colour like #1f2937, not \u{201c}{}\u{201d}.",
+                field.replace('_', " "),
+                value
+            )));
+        }
+    }
     // THE ADDRESS THE EDITOR SENDS, CHECKED BEFORE IT IS WRITTEN (measured live 2026-11-16). This
     // route wrote `body["slug"]` straight into a UNIQUE column: a taken address answered 500
     // "Database error", and any text was stored verbatim — `My Card/2026` left the card's own page
@@ -940,7 +967,49 @@ pub async fn update_card(
             .bind(tenant_id)
             .fetch_optional(&state.pool)
             .await?;
-    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active) WHERE id=$1 AND tenant_id=$2 RETURNING slug")
+    // Guardrail: refuse an unreadable card on the EFFECTIVE colours — what this write would leave
+    // behind. A partial update that does not touch a colour re-checks the stored value, and a
+    // deliberately clashing pair is refused in words before any write. (David 2026-12-05.)
+    let current: (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT bg_color, accent_color, text_color, button_bg_color, button_text_color \
+             FROM kinetic_cards WHERE id = $1 AND tenant_id = $2",
+    )
+    .bind(id)
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .unwrap_or_default();
+    let eff_bg = body["bg_color"]
+        .as_str()
+        .or(current.0.as_deref())
+        .unwrap_or("#0f172a");
+    let eff_accent = body["accent_color"]
+        .as_str()
+        .or(current.1.as_deref())
+        .unwrap_or("#6366f1");
+    let eff_text = body["text_color"]
+        .as_str()
+        .or(current.2.as_deref())
+        .unwrap_or("#ffffff");
+    let eff_bbg = body["button_bg_color"]
+        .as_str()
+        .or_else(|| body["sub_color"].as_str())
+        .or(current.3.as_deref())
+        .unwrap_or("#1e293b");
+    let eff_btc = body["button_text_color"]
+        .as_str()
+        .or_else(|| body["btn_color"].as_str())
+        .or(current.4.as_deref())
+        .unwrap_or("#ffffff");
+    crate::color_scheme::check_readable(eff_bg, eff_text, eff_accent, eff_bbg, eff_btc)
+        .map_err(AppError::UnprocessableEntity)?;
+    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active), scheme=COALESCE($27,scheme), base_color=COALESCE($28,base_color), gradient_type=COALESCE($29,gradient_type), gradient_from=COALESCE($30,gradient_from), gradient_to=COALESCE($31,gradient_to), pattern=COALESCE($32,pattern) WHERE id=$1 AND tenant_id=$2 RETURNING slug")
         .bind(id).bind(tenant_id)
         .bind(body["title"].as_str())
         .bind(bio)
@@ -963,6 +1032,7 @@ pub async fn update_card(
         .bind(vp_change.flatten())
         .bind(&socials[0]).bind(&socials[1]).bind(&socials[2]).bind(&socials[3]).bind(&socials[4]).bind(&socials[5])
         .bind(is_active_change)
+        .bind(scheme).bind(base_color).bind(gradient_type).bind(gradient_from).bind(gradient_to).bind(pattern)
         .fetch_optional(&state.pool).await;
     // THE ADDRESS WAS TAKEN BETWEEN THE CHECK AND THE WRITE (measured live 2026-11-17).
     // The pre-check above reads a free address and then this UPDATE writes it, so two saves that
@@ -1701,7 +1771,7 @@ pub async fn render_card(
         // answer is 404 — the status IS the takedown. The host→workspace scope and the
         // cross-workspace fallback (t_89f6de9c) are untouched: this only removes rows the owner
         // has already retired. `src/mcp_guard.rs` fails the build if either half is dropped.
-        "SELECT k.id, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.tagline, k.meta_description, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
+        "SELECT k.id, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
     )
     .bind(&slug)
     .bind(scope)
@@ -1935,6 +2005,10 @@ pub async fn render_card(
     let bg: String = r.try_get("bg_color").unwrap_or_default();
     let accent: String = r.try_get("accent_color").unwrap_or_default();
     let text: String = r.try_get("text_color").unwrap_or_default();
+    let gradient_type: String = r.try_get("gradient_type").unwrap_or_default();
+    let gradient_from: String = r.try_get("gradient_from").unwrap_or_default();
+    let gradient_to: String = r.try_get("gradient_to").unwrap_or_default();
+    let pattern: String = r.try_get("pattern").unwrap_or_default();
     let avatar: Option<String> = r
         .try_get::<Option<String>, _>("avatar_url")
         .unwrap_or(None)
@@ -2203,10 +2277,24 @@ pub async fn render_card(
     // CTA/social slots the page used to leave to a front-end renderer that never existed.
     let cta_html = String::new();
 
-    let bg_gradient = format!(
-        "radial-gradient(circle at 50% 25%, {}44 0%, {} 70%)",
-        accent, bg
+    let bg_gradient = crate::color_scheme::background_css(
+        &gradient_type,
+        &gradient_from,
+        &gradient_to,
+        &accent,
+        &bg,
     );
+    // The chosen low-opacity surface treatment. `pattern_css` returns the background-image plus the
+    // fixed, deliberately faint opacity it must render at (patterns never fight the text).
+    let (pattern_bg, pattern_opacity) = crate::color_scheme::pattern_css(&pattern);
+    let pattern_rule = if pattern_bg.is_empty() {
+        String::new()
+    } else {
+        format!(
+            ".pattern{{position:fixed;inset:0;z-index:0;opacity:{};background-image:{};background-size:24px 24px;pointer-events:none}}",
+            pattern_opacity, pattern_bg
+        )
+    };
 
     // kanban t_114b706b — the card's OWN social links. `kinetic_cards` has six `*_url` columns,
     // the editor has always sent all six on every save, and NOTHING bound or read any of them:
@@ -2342,6 +2430,7 @@ body{{font-family:'Plus Jakarta Sans','Inter',system-ui,-apple-system,sans-serif
 .bg{{position:fixed;inset:0;z-index:-1;background:{bg_gradient}}}
 .noise{{position:fixed;inset:0;z-index:0;opacity:.035;background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");pointer-events:none}}
 .glow{{position:fixed;top:40%;left:50%;transform:translate(-50%,-50%);width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,{accent}44 0%,transparent 70%);pointer-events:none;z-index:0}}
+{pattern_rule}
 .card{{position:relative;z-index:2;max-width:360px;width:100%;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px;animation:fadeIn .6s ease-out}}
 .av{{width:80px;height:80px;border-radius:50%;object-fit:cover;box-shadow:0 0 0 4px {accent},0 0 24px {accent}66;animation:pulse-glow 2.5s ease-in-out infinite}}
 h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
@@ -2366,6 +2455,7 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 <div class="bg"></div>
 <div class="noise"></div>
 <div class="glow"></div>
+<div class="pattern"></div>
 {branding_html}
 <div class="card">
 {av_html}
@@ -2384,6 +2474,7 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
         og_desc = og_desc,
         text = text,
         bg_gradient = bg_gradient,
+        pattern_rule = pattern_rule,
         accent = accent,
         title = title,
         card_id_tracker = card_id,
