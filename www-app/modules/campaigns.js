@@ -5,7 +5,7 @@ function LCAM(){
     +'<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">'
     +'<div><h3 style="margin:0">Campaigns</h3>'
     +'<p style="color:#64748b;font-size:13px;margin:6px 0 0">The campaigns this workspace runs. Give each one a name and a status so you can tell what is running from what is still a draft.</p></div>'
-    +'<button class="btn" id="cam-new">New campaign</button></div>'
+    +'<button class="btn" id="cam-new">+ New campaign</button></div>'
     +'<div id="cam-form" style="display:none;margin-top:16px"></div>'
     +'<div id="cam-msg" style="display:none;margin-top:12px;font-size:13px"></div>'
     +'<div id="cam-list" style="margin-top:16px"><div class="loading">Loading...</div></div>'

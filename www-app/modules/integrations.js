@@ -476,7 +476,7 @@ function LW(){
     $("lw-add").appendChild(El("button",{"class":"btn btn-sm",onclick:function(){
       if(!LWGate()){KCUP("Webhooks are not included in your current plan. Upgrade to add one.");return;}
       MFW(null);
-    }},(gated?"🔒 ":"")+"+ Add Webhook"));
+    }},(gated?"🔒 ":"")+"+ New webhook"));
     // kanban t_431faa99: the events this build can actually emit, published by the API, so this
     // screen names the same list the dispatcher matches on instead of a placeholder that drifts.
     api("/api/v1/webhook-events").then(function(d){

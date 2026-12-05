@@ -9,7 +9,7 @@ function LT(){
     var sys=[], cust=[];
     tags.forEach(function(t){if(t.is_system) sys.push(t);else cust.push(t);});
     $("ct").innerHTML='<div class="cc"><h3>Tags <span id="lt-add-btn"></span></h3><div id="lt-content"></div></div>';
-    $("lt-add-btn").appendChild(El("button",{"class":"btn btn-sm",onclick:function(){MFT()}},"+ Custom Tag"));
+    $("lt-add-btn").appendChild(El("button",{"class":"btn btn-sm",onclick:function(){MFT()}},"+ New tag"));
     var ct=$("lt-content");
 
     // System tags
@@ -77,7 +77,7 @@ function LTR(){
       TR_ACTIONS.map(function(a){return '<option value="'+a[0]+'">'+a[1]+'</option>';}).join("")+'</select></div>'+
       '<div style="flex:1 1 160px;min-width:150px"><label style="font-size:11px;color:#64748b;display:block">This tag</label>'+
       '<select id="tr-target" aria-label="This tag" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px">'+opts()+'</select></div>'));
-    var createBtn=El("button",{"class":"btn btn-primary btn-sm",style:"margin-top:10px",onclick:function(){createTagRule();}},"Create rule");
+    var createBtn=El("button",{"class":"btn btn-primary btn-sm",style:"margin-top:10px",onclick:function(){createTagRule();}},"+ New rule");
     box.appendChild(createBtn);
     box.appendChild(El("p",{style:"color:#94a3b8;font-size:11px;margin-top:8px"},
       "A rule applies to this workspace only. Turn it off instead of deleting it if you want to pause it."));
@@ -164,7 +164,7 @@ function LG(){
   api("/api/v1/tag-groups").then(function(d){
     var groups=Array.isArray(d)?d:((d&&d.data)?d.data:[]);
     $("ct").innerHTML='<div class="cc"><h3>My Tag Groups <span id="lg-add-btn"></span></h3><p style="color:#64748b;font-size:12px;margin-bottom:12px">Organize your custom tags into collapsible groups.</p><div id="lg-content"></div></div>';
-    $("lg-add-btn").appendChild(El("button",{"class":"btn btn-sm",onclick:function(){MFG(null,false)}},"+ New Group"));
+    $("lg-add-btn").appendChild(El("button",{"class":"btn btn-sm",onclick:function(){MFG(null,false)}},"+ New group"));
     var ct=$("lg-content");
     if(!groups.length){ct.appendChild(El("p",{style:"color:#94a3b8;padding:10px"},"No tag groups yet. Create one to organize your tags."));return;}
     var tbl=El("table");
@@ -201,7 +201,7 @@ function LST(){
     tags.forEach(function(t){if(t.is_system) sys.push(t);else cust.push(t);});
     
     $("ct").innerHTML='<div class="cc"><h3>System Tags ('+sys.length+') <span id="lst-add-btn"></span><span id="lst-bulk-span"></span></h3><p style="color:#64748b;font-size:12px;margin-bottom:12px">System tags are shared across all tenants. Custom tags belong to individual users.<br><span style="color:#f59e0b">Note: name and color edits apply to every tenant at once.</span></p><div id="lst-search-wrap" style="margin-bottom:12px"></div><div id="lst-content"></div></div>';
-    $("lst-add-btn").appendChild(El("button",{"class":"btn btn-sm",onclick:function(){MFT(null,true)}},"+ Add System Tag"));
+    $("lst-add-btn").appendChild(El("button",{"class":"btn btn-sm",onclick:function(){MFT(null,true)}},"+ New system tag"));
     
     var search=El("input",{style:"width:100%;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px",placeholder:"Search tags by name..."});
     search.oninput=function(){
@@ -251,7 +251,7 @@ function LSG(){
     tags.forEach(function(t){var g=t.group_id;if(g)tgCount[g]=(tgCount[g]||0)+1;});
     
     $("ct").innerHTML='<div class="cc"><h3>System Tag Groups ('+groups.length+') <span id="lsg-add-btn"></span></h3><p style="color:#64748b;font-size:12px;margin-bottom:12px">Tag groups organize tags into categories. Admin manages all groups here.</p><div id="lsg-search-wrap" style="margin-bottom:12px"></div><div id="lsg-content"></div></div>';
-    $("lsg-add-btn").appendChild(El("button",{"class":"btn btn-sm",onclick:function(){MFG(null,true)}},"+ Add Group"));
+    $("lsg-add-btn").appendChild(El("button",{"class":"btn btn-sm",onclick:function(){MFG(null,true)}},"+ New group"));
     
     // Search
     var search=El("input",{style:"width:100%;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px",placeholder:"Search groups by name..."});
@@ -388,7 +388,7 @@ function LLS(){
       var curs=LLSR(null);
       curs.push(n);
       api("/api/v1/settings",{method:"PUT",body:JSON.stringify({key:"lead_stages",value:curs})}).then(function(){S("lead-stages")}).catch(function(e){showMsg(e.message,"me")});
-    }},"Add Stage"));
+    }},"+ New stage"));
     $("lls-add").appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:saveStageOrder},"Save Order"));
   });
 }

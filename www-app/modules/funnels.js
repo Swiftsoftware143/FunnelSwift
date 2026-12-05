@@ -171,7 +171,7 @@ function LAFN(){
       +'<input id="fn-name" placeholder="New funnel name (e.g. Spring Webinar Signups)" maxlength="200" style="flex:1;min-width:220px;padding:9px 11px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px">'
       +'<input id="fn-hl-new" placeholder="Headline your visitors read (optional)" maxlength="200" style="flex:1;min-width:220px;padding:9px 11px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px">'
       +'<input id="fn-cta-new" placeholder="Button label (optional)" maxlength="60" style="min-width:160px;padding:9px 11px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px">'
-      +'<button class="btn btn-p" id="fn-add">+ Create funnel</button></div>'
+      +'<button class="btn btn-p" id="fn-add">+ New funnel</button></div>'
       +'<div id="fn-msg">'+(FNSAY?'<p style="font-size:13px;color:'+(FNSAY.bad?"#dc2626":"#16a34a")+'">'+X(FNSAY.msg)+'</p>':'')+'</div><div id="fn-edit"></div><div id="fn-list"></div></div>';
     var nameEl=$("fn-name");
     $("fn-add").onclick=function(){
@@ -189,7 +189,7 @@ function LAFN(){
       if(cta)body.cta_label=cta;
       api("/api/v1/funnels",{method:"POST",body:JSON.stringify(body)})
         .then(function(r){fnSay("Funnel created"+(r&&r.slug?" — its link is /funnel/"+r.slug:"")+".",false);LAFN();})
-        .catch(function(e){b.disabled=false;b.textContent="+ Create funnel";fnSay((e&&e.message)||"Could not create the funnel.",true);});
+        .catch(function(e){b.disabled=false;b.textContent="+ New funnel";fnSay((e&&e.message)||"Could not create the funnel.",true);});
     };
     nameEl.onkeydown=function(ev){if(ev.key==="Enter"){$("fn-add").click();}};
     var list=$("fn-list");

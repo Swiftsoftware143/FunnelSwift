@@ -5,7 +5,7 @@ function LN(){
   api("/api/v1/tenants").then(function(d){
     var all=Array.isArray(d)?d:((d&&d.data)?d.data:[]);
     $("ct").innerHTML='<div class="cc"><h3>Tenants ('+all.length+') <span id="ln-add-btn"></span></h3><div id="ln-search-wrap" style="margin-bottom:12px"></div><div id="ln-list"></div></div>';
-    $("ln-add-btn").appendChild(El("button",{"class":"btn btn-sm",onclick:function(){ETN()}},"+ Add Tenant"));
+    $("ln-add-btn").appendChild(El("button",{"class":"btn btn-sm",onclick:function(){ETN()}},"+ New tenant"));
     
     // Search bar
     var search=El("input",{style:"width:100%;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px",placeholder:"Search tenants by name or email..."});
@@ -422,7 +422,7 @@ function LM(){
     var color=/^#[0-9a-fA-F]{6}$/.test(br.brand_color||"")?br.brand_color:"#4f46e5";
     var ebDiv=El("div",{style:"border:1px solid #e2e8f0;border-radius:8px;padding:14px;margin-bottom:10px"});
     ebDiv.innerHTML='<strong style="font-size:13px">Email branding</strong>'
-      +'<p style="font-size:11px;color:#94a3b8;margin:4px 0 10px">The logo and name every transactional email from this workspace carries — the sign-in details sent to a new user, and password resets.</p>'
+      +'<p style="font-size:11px;color:#94a3b8;margin:4px 0 10px">The logo and brand colour on every transactional email from this workspace (the sign-in details sent to a new user, and password resets) — and the same colour tints this console, so the software matches your brand.</p>'
       +'<div class="fld"><label style="font-size:12px">Brand display name</label><input id="lm-bn" value="'+X(br.brand_name||"")+'" placeholder="Your business name" style="width:100%;padding:6px 8px;font-size:12px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box"></div>'
       +'<div class="fld"><label style="font-size:12px">Brand colour</label><input id="lm-bc" aria-label="Brand colour" type="color" value="'+X(color)+'" style="width:64px;height:30px;padding:1px;border:1px solid #e2e8f0;border-radius:6px;background:#fff"></div>'
       +'<div id="lm-logo-wrap"></div>';
@@ -549,7 +549,8 @@ function LM(){
       +'<p style="font-size:11px;color:#94a3b8;margin:4px 0 10px">A key lets your own software — or another SwiftSoftware app — talk to this workspace without a login screen. It is stored encrypted and shown masked. View shows it in one click and Copy puts it on your clipboard without showing it; every view is recorded. Regenerate rotates it; the old key stops working immediately.</p>'
       +'<div id="lm-ak-list" style="margin-bottom:10px"></div>'
       +'<div id="lm-ak-new" style="margin-bottom:10px"></div>'
-      +'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'
+      +'<div id="lm-ak-existing" style="display:none;font-size:11px;color:#64748b;margin-bottom:10px"></div>'
+      +'<div id="lm-ak-create-row" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'
       +'<input id="lm-ak-name" placeholder="Key name (optional)" style="width:200px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px">'
       +'<button class="btn btn-sm" onclick="AKCREATE()">Create key</button>'
       +'<span id="lm-ak-msg" style="font-size:11px;color:#64748b"></span></div>';
@@ -568,6 +569,13 @@ function AKLOAD(){
   var box=$("lm-ak-list"); if(!box) return;
   api("/api/v1/api-keys").then(function(d){
     var ks=(d&&d.api_keys)||[];
+    var active=ks.filter(function(k){return !k.revoked_at;});
+    var crow=$("lm-ak-create-row"), ex=$("lm-ak-existing");
+    if(crow) crow.style.display=active.length?"none":"flex";
+    if(ex){
+      if(active.length){ex.style.display="block";ex.innerHTML="This workspace already has a key. Press <strong>Regenerate</strong> next to it to rotate it \u2014 the old key stops working immediately.";}
+      else{ex.style.display="none";ex.innerHTML="";}
+    }
     if(!ks.length){ box.innerHTML='<p style="color:#94a3b8;font-size:12px">No API keys yet. Create one to let your own software talk to this workspace.</p>'; return; }
     var h='';
     ks.forEach(function(k){

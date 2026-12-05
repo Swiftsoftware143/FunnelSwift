@@ -89,13 +89,13 @@ var helpContent={
   "dashboard":'<h4>Dashboard</h4><p>Your command center. Total leads, new today, conversion rates, and active cards at a glance. Click any stat to drill in.</p><p>A webhook that has stopped reaching its endpoint paints a red card at the top of this screen, naming it and the HTTP answer it got: your leads are still saved here, but the other system is not being told about them until the address is fixed (open <strong>Webhooks</strong> and press <strong>Test</strong>).</p>',
   "leads":'<h4>Leads</h4><p>All captured leads in one place. <strong>Check the box</strong> next to leads and use the <strong>Bulk Actions</strong> bar to delete, tag, or export multiple leads at once.</p><ul><li>Click a lead to view/edit details</li><li>Use <strong>Tags</strong> to organize — admin-managed system tags are shared with every account</li><li><strong>Status</strong> tracks progress (the leads list badge and the Edit modal both edit it): new → contacted → qualified → converted → lost. The tenant pipeline on the <strong>Lead Stages</strong> screen is a separate field (Stage).</li><li><strong>Import CSV / Export CSV</strong> &mdash; both buttons use the same columns (Name, Email, Phone, Company, Source, Stage, Status, Score, Notes), so a file you exported can be imported back. Import is part of the plan&rsquo;s import/export entitlement (Agency): it refuses before writing a single row when the plan does not carry it or the file would not fit, and it reports how many rows were new, already present, or unreadable.</li></ul>',
   "cards":'<h4>Kinetic Cards</h4><p>Your digital business cards, bio links, landing pages, and mini funnels. Every card has a public URL, and they all live on the card host — <b>www.kntcrd.com</b> — not on the address you are signed in to:</p><ul><li><code>www.kntcrd.com/slug</code> — Kinetic Card (original)</li><li><code>www.kntcrd.com/b/slug</code> — Bio Link</li><li><code>www.kntcrd.com/c/slug</code> — Digital Business Card</li><li><code>www.kntcrd.com/m/slug</code> — Micro Page</li><li><code>www.kntcrd.com/f/slug</code> — Mini Funnel</li><li><code>www.kntcrd.com/h/slug</code> — Hero Page</li></ul><p><strong>+ New Card</strong> opens the template gallery — choose from 54 templates. Click a card to preview, edit, or copy its URL. The branding badge at the bottom auto-adjusts: a <code>/c/</code> card says "Claim your free Digital Business Card →" while a <code>/b/</code> card says "Claim your free Bio Link →". <strong>Free plans:</strong> 1 card, 8 templates. <strong>Paid:</strong> 500+ cards, all 54 templates.</p>',
-  "tags":'<h4>My Tags</h4><p>Create and manage tags to organize your leads. Tags can be regular labels or <strong>System Tags</strong> created by an admin and shared with every account.</p><ul><li><strong>+ New Tag</strong> — create a tag with a color</li><li><strong>System Tags</strong> are admin-managed and shared across all tenants — they do not provision anything in other apps</li></ul>',
-  "tg":'<h4>My Tag Groups</h4><p>Group related tags together for cleaner organization. Name your group and select which tags belong to it.</p>',
+  "tags":'<h4>Tags</h4><p>Create and manage tags to organize your leads. Tags can be regular labels or <strong>System Tags</strong> created by an admin and shared with every account.</p><ul><li><strong>+ New tag</strong> — create a tag with a color</li><li><strong>System Tags</strong> are admin-managed and shared across all tenants — they do not provision anything in other apps</li></ul>',
+  "tg":'<h4>Tag Groups</h4><p>Group related tags together for cleaner organization. Name your group and select which tags belong to it.</p>',
   "tagrules":'<h4>Tag Automation</h4><p>Rules that change a lead for you the moment a trigger tag goes on it. The rule runs on the server as the tag is applied, so a lead form, a card scan, a bulk action or the API all set it off \u2014 there is nothing to run by hand.</p><ul><li><strong>Create rule</strong> picks the trigger tag, what happens (<strong>also add a tag</strong>, <strong>remove a tag</strong>, or <strong>replace every tag with one</strong>) and the tag it acts on.</li><li>The switch in <strong>Active</strong> pauses a rule without deleting it; <strong>Delete</strong> removes it for good. A paused rule is skipped.</li><li>The shared rules the platform ships (for example &quot;Sold removes Qualified&quot;) are managed centrally and still run for your leads; the rules you write apply to this workspace only.</li><li><strong>Recent tag changes</strong> lists every tag added or removed on your leads, newest first, including the ones a rule made.</li></ul>',
   "apr":'<h4>Products to Promote</h4><p>The products you can promote as an affiliate. Each row shows its category, price and the commission you earn. Contact an admin to change the catalogue.</p>',
   "ap":'<h4>Affiliate Products</h4><p>The platform affiliate product catalogue. Each product has a name, price and commission rate.</p><p><strong>Type:</strong> Product (physical/digital) or Service (consulting, cleaning, etc.) — pick the right type when creating.</p>',
   "integrations":'<h4>Integration Center</h4><p>Connect FunnelSwift to the tools you use. Each card is a provider from the live catalogue — enter your own provider key (BYOK), add a Base URL when the provider needs one, then <strong>Connect</strong>. <strong>Test connection</strong> probes the provider for real (CoreSwift: queries the hub).</p><ul><li><strong>CoreSwift CRM</strong> — native and inbound: switch lead sync on for this workspace and every captured lead is pushed into CoreSwift as a contact, in the list and with the tags you pick. Off by default; a capture always succeeds locally.</li><li><strong>Coming Soon</strong> cards are listed for information only — FunnelSwift has no code that reads their key yet, so the card has no key box and the API refuses one.</li><li><strong>Set up elsewhere</strong> cards are read from another screen: the email rows (SMTP / Mailgun / SendGrid / Sendiio) use the Email Provider setting, which you set for <strong>this workspace</strong> in <strong>Settings → Email provider</strong> (the link on the card takes you there).</li><li><strong>Keys are per-workspace</strong> and read back masked — the raw key is never returned.</li></ul>',
-  "webhooks":'<h4>Webhooks</h4><p>Your own endpoints, so other software can be told what happens here. Each webhook has a name, a URL and the list of events it is registered for.</p><ul><li><strong>+ Add Webhook</strong> &mdash; name it, paste an <code>https://</code> URL (private, loopback and unresolvable hosts are refused) and list the events</li><li><strong>Edit</strong> &mdash; rename it, retarget the URL, change its events or switch it off</li><li><strong>Test</strong> &mdash; posts a one-off test payload and reports the HTTP status your endpoint answered</li><li><strong>Log</strong> &mdash; the delivery history: when each attempt was made, the event, the status it got back and which attempt it was</li><li><strong>Del</strong> &mdash; removes the webhook</li></ul><p><strong>Deliveries:</strong> the events you register fire automatically &mdash; <code>lead.created</code> (any captured lead: web form, Kinetic card, console or affiliate) and <code>tag.updated</code>. Only <strong>Active</strong> webhooks are called. A failed delivery is retried three times before it is recorded as failed.</p>',
+  "webhooks":'<h4>Webhooks</h4><p>Your own endpoints, so other software can be told what happens here. Each webhook has a name, a URL and the list of events it is registered for.</p><ul><li><strong>+ New webhook</strong> &mdash; name it, paste an <code>https://</code> URL (private, loopback and unresolvable hosts are refused) and list the events</li><li><strong>Edit</strong> &mdash; rename it, retarget the URL, change its events or switch it off</li><li><strong>Test</strong> &mdash; posts a one-off test payload and reports the HTTP status your endpoint answered</li><li><strong>Log</strong> &mdash; the delivery history: when each attempt was made, the event, the status it got back and which attempt it was</li><li><strong>Del</strong> &mdash; removes the webhook</li></ul><p><strong>Deliveries:</strong> the events you register fire automatically &mdash; <code>lead.created</code> (any captured lead: web form, Kinetic card, console or affiliate) and <code>tag.updated</code>. Only <strong>Active</strong> webhooks are called. A failed delivery is retried three times before it is recorded as failed.</p>',
   "settings":'<h4>Settings</h4><p>Configure your workspace. Update company name, email, colors, and domain.</p><ul><li><strong>Hide Branding Badge</strong> — (Paid plans only) Remove the "Claim your free..." badge from your public cards. Leave unchecked if you are an affiliate — the badge links through your referral code earning you commissions.</li><li><strong>Custom Domain</strong> — Serve cards from your own domain</li><li><strong>Email branding</strong> — Upload a logo and set the display name every transactional email from this workspace carries (sign-in details, password reset)</li><li><strong>Email provider</strong> — Send this workspace\'s email through your own Mailgun, SendGrid, Sendiio or SMTP account instead of FunnelSwift\'s mail service. The screen shows which one is actually in use, keeps your key encrypted, and can send one test message to your own address. Leave it on FunnelSwift\'s mail service and nothing of yours is stored.</li></ul>',
   "stags":'<h4>System Tags</h4><p>Tags an <strong>admin</strong> creates once — every tenant sees them in its Tags list.</p><ul><li><strong>Admin only</strong> — create, rename, recolor, delete</li><li><strong>No cross-app targets</strong> — a System Tag does not create accounts or contacts in other Swift apps</li></ul>',
   "seo":'<h4>SEO Settings</h4><p>Control how search engines and social media see your site. Once configured, all public cards and funnels automatically inject these meta tags.</p><ul><li><strong>Site Name & Description</strong> — Appear in Google search results and Open Graph</li><li><strong>Open Graph Image</strong> — 1200×630px image shown on Facebook, LinkedIn, Slack shares</li><li><strong>Google Analytics ID</strong> — GA4 or UA tracking; auto-injected on every public card</li><li><strong>Facebook Pixel ID</strong> — Conversion tracking; auto-injected on every public card</li><li><strong>Schema Type</strong> — Organization, LocalBusiness, or SoftwareApplication JSON-LD</li><li><strong>Google Site Verification</strong> — For Google Search Console</li></ul><p>Public endpoints: <code>/api/v1/seo/sitemap.xml</code> and <code>/robots.txt</code> are always live.</p>',
@@ -120,7 +120,7 @@ var helpContent={
   "scan":'<h4>Card Scanner</h4><p>Photograph a business card and this reads the name, job title, company, email and phone off it, then saves them to your <strong>Leads</strong> with the source <strong>card scan</strong>. Every field stays editable before you save, because a scan can be wrong; if the card cannot be read, the screen says so and lets you type the details in instead, so nothing is lost.</p><ul><li><strong>Choose a photo</strong> of the card (up to 12 MB).</li><li><strong>Correct any field</strong> the scan got wrong.</li><li><strong>Save it as a lead</strong> - each scan counts against the card-scan allowance on your plan, and a plan that does not include scanning points you at the plans.</li><li><strong>Recent scans</strong> under the scanner keeps your last 20 readings, so a card you scanned but did not save is not lost - press <strong>Save as a lead</strong> on the entry.</li></ul>',
   "workspaces":'<h4>Workspaces</h4><p>A workspace is a separate drawer inside this one account, so one sign-in can run more than one brand, client or location. The 🗂️ menu in the top bar switches between them, and can add, rename, make one the default, or delete one.</p><ul><li><strong>Every account starts with My Workspace</strong>, the one a new sign-in opens. <strong>Make default</strong> on another changes that.</li><li><strong>Names are unique</strong> &mdash; a second workspace with the same name is refused with "You already have a workspace with that name."</li><li><strong>Your workspace allowance is named on the screen</strong> &mdash; how many your plan allows, or that it sets no limit. A plan that does cap the number refuses the one past it with the reason, so nothing is created silently.</li><li><strong>Switching changes the workspace you are working in</strong> &mdash; the header names it, the screen marks it &ldquo;Signed in&rdquo;, and the one marked Default is what a new sign-in opens. Your leads, cards, tags and reports stay with this account, so nothing disappears when you switch.</li></ul>',
   "inbox":'<h4>Inbox</h4><p>Your own addresses on your own domain. Reading the mail happens in the client at <b>inbox.funnelswift.net</b>, which is the same account &mdash; there is nothing to sign in to twice.</p><ul><li><strong>Add the domain you already own</strong>, then paste the exact records the screen prints at your DNS provider. Press <strong>Check again</strong> until it reads Receiving: addresses on it cannot receive mail before that.</li><li><strong>Your mail credential is stored encrypted</strong> and is never shown back to you in plain text.</li><li><strong>Create the addresses you want</strong> on a Receiving domain. Your plan sets how many, and its refusal is the sentence shown on the screen.</li><li><strong>Recent mail</strong> lists the newest messages on any of your addresses; the full thread is read in the mail client.</li></ul>',
-  "donotmail":'<h4>Do not mail</h4><p>The addresses this workspace must never mail again. A person who unsubscribes, a mailbox that hard-bounces, or someone who reports a message as spam is added here by the mail service itself once the delivery-events address at the foot of this screen is registered with your mail provider &mdash; there is nothing to set up. You can also add an address by hand when somebody asks you by phone.</p><ul><li><strong>Email address</strong> is who to stop mailing. <strong>What to stop</strong> chooses either the notices about their workspace (plan changes, reminders) or everything, marketing included. <strong>Why</strong> is an optional note, for example &ldquo;asked by phone on 12 Nov&rdquo;.</li><li><strong>Add to the list</strong> records it; nothing is mailed to that address afterwards.</li><li><strong>Allow again</strong> on a row removes it, so mail to that address resumes.</li><li><strong>Download the list (CSV)</strong> saves every address on the list as a file.</li><li>Sign-in and password-reset mail, security notices, and the answer to a support request the person opened themselves are never stopped, so an address on this list can still sign in.</li></ul>'
+  "donotmail":'<h4>Do Not Mail</h4><p>The addresses this workspace must never mail again. A person who unsubscribes, a mailbox that hard-bounces, or someone who reports a message as spam is added here by the mail service itself once the delivery-events address at the foot of this screen is registered with your mail provider &mdash; there is nothing to set up. You can also add an address by hand when somebody asks you by phone.</p><ul><li><strong>Email address</strong> is who to stop mailing. <strong>What to stop</strong> chooses either the notices about their workspace (plan changes, reminders) or everything, marketing included. <strong>Why</strong> is an optional note, for example &ldquo;asked by phone on 12 Nov&rdquo;.</li><li><strong>Add to the list</strong> records it; nothing is mailed to that address afterwards.</li><li><strong>Allow again</strong> on a row removes it, so mail to that address resumes.</li><li><strong>Download the list (CSV)</strong> saves every address on the list as a file.</li><li>Sign-in and password-reset mail, security notices, and the answer to a support request the person opened themselves are never stopped, so an address on this list can still sign in.</li></ul>'
 };
 function toggleHelp() {
   var p=document.getElementById("helpPanel"), f=document.getElementById("helpFab");
@@ -139,6 +139,22 @@ function toggleHelp() {
 }
 window.addEventListener("keydown",function(e){if(e.key==="Escape"){var p=document.getElementById("helpPanel");if(p&&p.classList.contains("open"))toggleHelp();}});
 
+/* One plain sentence per refusal (uniformity pass 2026-12-05). A customer must never be shown a
+   bare code: the console used to answer "Error 403" / "Error 405 <statusText>" when the server
+   sent no message, which reads as a broken product rather than an answer. */
+function plainHttp(s){
+  if(s===400)return "That request was not accepted \u2014 check the values and try again.";
+  if(s===401)return "Your session has expired. Sign in again to continue.";
+  if(s===403)return "You do not have permission to do that.";
+  if(s===404)return "That item no longer exists \u2014 refresh the screen and try again.";
+  if(s===405)return "That action is not available on this screen.";
+  if(s===409)return "That clashes with something already saved \u2014 refresh and try again.";
+  if(s===413)return "That file is too large to upload.";
+  if(s===422)return "Some details were not accepted \u2014 check them and try again.";
+  if(s===429)return "Too many requests just now \u2014 wait a moment and try again.";
+  if(s>=500)return "Something went wrong on our side \u2014 please try again in a moment.";
+  return "The request could not be completed (code "+s+").";
+}
 function api(p,o){
   o=o||{}; o.headers=o.headers||{};
   o.headers["Content-Type"]="application/json";
@@ -155,9 +171,9 @@ function api(p,o){
     // a per-click error - clear the token and let /login explain it, instead of leaving the user on
     // a page that can never load anything. Keyed on the API's own message, not on 403 as a class
     // (403 is also "Admin only" and friends, which must NOT log anyone out).
-    if(r.status===403) return errBody().then(function(e){var t=(e&&(e.message||(typeof e.error==="string"?e.error:"")))||"";if(/workspace is inactive|no longer exists/i.test(t)){T="";try{localStorage.removeItem("ws_fs_token");localStorage.removeItem("ws_fs_original_token")}catch(ex){}window.location.href="/login?expired=1";throw Error("auth")}throw Error(t||"Error 403")});
+    if(r.status===403) return errBody().then(function(e){var t=(e&&(e.message||(typeof e.error==="string"?e.error:"")))||"";if(/workspace is inactive|no longer exists/i.test(t)){T="";try{localStorage.removeItem("ws_fs_token");localStorage.removeItem("ws_fs_original_token")}catch(ex){}window.location.href="/login?expired=1";throw Error("auth")}throw Error(t||"You do not have permission to do that.")});
     if(r.status===402){return errBody().then(function(e){var pm=(e&&(e.message||(typeof e.error==="string"?e.error:"")))||"Plan limit reached. Upgrade to continue.";KCUP(pm);var pe=Error("upgrade_required");pe.planMessage=pm;throw pe})}
-    if(!r.ok) return errBody().then(function(e){throw Error((e&&(e.message||(typeof e.error==="string"?e.error:"")))||("Error "+r.status+(r.statusText?" "+r.statusText:"")))});
+    if(!r.ok) return errBody().then(function(e){throw Error((e&&(e.message||(typeof e.error==="string"?e.error:"")))||plainHttp(r.status))});
     return r.json();
   });
 }
@@ -205,7 +221,7 @@ TI.funnels="Funnels";
 TI.campaigns="Campaigns";
 TI.scan="Card Scanner";
 TI.mcp="MCP";
-TI.donotmail="Do not mail";
+TI.donotmail="Do Not Mail";
 
 /* === CARD SCANNER (cron 2026-10-24) =========================================================
    `POST /api/v1/ocr/parse-card` is a SOLD, plan-gated, metered feature: `max_ocr_scans` is a
@@ -446,3 +462,42 @@ function renderAvatar(){
     ph.style.display="flex"; ph.textContent=initial;
   }
 }
+
+/* Workspace brand colour, applied to the console (uniformity pass 2026-12-05).
+   Settings -> Email branding already stores a brand colour per workspace, but it only tinted
+   transactional mail: a workspace branded red still got the stock indigo console, which is the
+   "default purple" the uniformity baseline forbids. One read on boot now drives every chrome
+   token from that same stored value, and rewrites the exact indigo literal that the older
+   modules carry inline. A workspace with no colour set keeps FunnelSwift's own indigo. */
+(function(){
+  function hexToRgb(h){var m=/^#?([0-9a-f]{6})$/i.exec(h||"");return m?[parseInt(m[1].slice(0,2),16),parseInt(m[1].slice(2,4),16),parseInt(m[1].slice(4,6),16)]:null;}
+  function rgbToHex(r){return "#"+r.map(function(v){v=Math.max(0,Math.min(255,Math.round(v)));return ("0"+v.toString(16)).slice(-2);}).join("");}
+  function mix(hex,other,ratio){var a=hexToRgb(hex),b=hexToRgb(other);if(!a||!b)return hex;return rgbToHex([0,1,2].map(function(i){return a[i]*ratio+b[i]*(1-ratio);}));}
+  function sweep(root){
+    if(!root||!root.querySelectorAll)return;
+    var els=root.querySelectorAll('[style*="#4f46e5" i]');
+    for(var i=0;i<els.length;i++){var s=els[i].getAttribute("style");if(s&&/#4f46e5/i.test(s))els[i].setAttribute("style",s.replace(/#4f46e5/gi,"var(--primary)"));}
+  }
+  function applyBrand(c){
+    var root=document.documentElement.style;
+    root.setProperty("--primary",c);
+    root.setProperty("--nav-bg",mix(c,"#0b1020",0.30));
+    root.setProperty("--nav-ink",mix(c,"#ffffff",0.22));
+    root.setProperty("--nav-sec",mix(c,"#ffffff",0.35));
+    var ct=document.getElementById("ct");
+    if(ct){sweep(ct);if(window.MutationObserver){new MutationObserver(function(){sweep(ct);}).observe(ct,{childList:true,subtree:true});}}
+  }
+  function boot(){
+    var t=null;try{t=localStorage.getItem("ws_fs_token");}catch(e){}
+    if(!t)return;
+    fetch("/api/v1/settings",{headers:{Authorization:"Bearer "+t}}).then(function(r){return r.ok?r.json():null;}).then(function(d){
+      if(!d)return;
+      var list=Array.isArray(d)?d:((d&&d.settings)||[]),row=null;
+      for(var i=0;i<list.length;i++){if(list[i]&&list[i].key==="email_branding"){row=list[i];break;}}
+      var c=row&&row.value&&row.value.brand_color;
+      if(!/^#[0-9a-f]{6}$/i.test(c||""))return;
+      applyBrand(c);
+    }).catch(function(){});
+  }
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot);else boot();
+})();

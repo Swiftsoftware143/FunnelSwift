@@ -265,7 +265,7 @@ function LD(){
        page the count is a page count, not a workspace figure — say so instead of letting "new: 3"
        read as "this workspace has 3 new leads" when the header says 120. */
     if(total>a.length){sum='<span style="font-size:10px;color:#64748b">on this page:</span> '+sum;}
-    $("ld-stats").innerHTML=sum;$("ld-add-span").appendChild(El("button",{"class":"btn btn-sm",style:"margin-left:8px",onclick:function(){MFL()}},"+ Add Lead"));
+    $("ld-stats").innerHTML=sum;$("ld-add-span").appendChild(El("button",{"class":"btn btn-sm",style:"margin-left:8px",onclick:function(){MFL()}},"+ New lead"));
     /* cron 2026-10-24: POST /api/v1/bulk/leads (tenant-scoped, DELETE ... AND tenant_id=$2)
        had no caller in either console, and this table could remove nothing at all. */
     var ldDel=El("button",{"class":"btn btn-sm btn-o",style:"margin-left:8px;color:#b91c1c"},"Delete selected");

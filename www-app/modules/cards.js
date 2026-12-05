@@ -243,7 +243,7 @@ function LCM(){
 
   // Create button
   var bar=El("div",{style:"display:flex;gap:8px;margin-bottom:16px"});
-  bar.appendChild(El("button",{"class":"btn",onclick:function(){MFC()}},"+ Create Card"));
+  bar.appendChild(El("button",{"class":"btn",onclick:function(){MFC()}},"+ New card"));
   bar.appendChild(El("button",{"class":"btn btn-o",onclick:function(){KCB.tab="tpl";LCR();}},"Browse Templates"));
   b.appendChild(bar);
 

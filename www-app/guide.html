@@ -271,7 +271,7 @@
 
       <h3>Adding Leads</h3>
       <ol class="step-list">
-        <li><strong>Manual Entry</strong><p>Click "Add Lead" and fill in the form fields. Required: Name or Email. Optional: phone, company, source, tags, notes, custom fields (First Name, Last Name, Website, Address, Title, Social).</p></li>
+        <li><strong>Manual Entry</strong><p>Click "+ New lead" and fill in the form fields. Required: Name or Email. Optional: phone, company, source, tags, notes, custom fields (First Name, Last Name, Website, Address, Title, Social).</p></li>
         <li><strong>Mobile App Scan</strong><p>Use the FunnelSwift Android app to scan business cards via camera. OCR parses the card and creates a lead automatically.</p></li>
         <li><strong>Bulk Import</strong><p>From the mobile app, import phone contacts in bulk. Search, select, and upload multiple contacts at once.</p></li>
         <li><strong>Web-to-Lead Forms</strong><p>Embed a JS snippet on your website. Any form submission auto-creates a lead in your workspace. (See Web-to-Lead section.)</p></li>
@@ -313,7 +313,7 @@
       <p>Every scan you run is also kept in <strong>Recent scans</strong>, under the scanner, with the reading it returned and when it ran. A scan is a sold, metered unit, so the reading is kept even when you did not save it: press <strong>Save as a lead</strong> on any entry and it goes into your Leads exactly as if you had saved it at the time. A scan that came back empty stays in the list marked as one that counted, and you can type the details in yourself from there.</p>
 
       <h2 id="campaigns">📣 Campaigns</h2>
-      <p><strong>Campaigns</strong> is where this workspace keeps track of what it is running. Press <strong>New campaign</strong> and give it a <strong>name</strong>, a <strong>type</strong> (free text — <code>email</code> is the default), a <strong>status</strong> and an optional <strong>description</strong>.</p>
+      <p><strong>Campaigns</strong> is where this workspace keeps track of what it is running. Press <strong>+ New campaign</strong> and give it a <strong>name</strong>, a <strong>type</strong> (free text — <code>email</code> is the default), a <strong>status</strong> and an optional <strong>description</strong>.</p>
       <p>Status is one of four: <span class="badge badge-blue">draft</span>, <span class="badge badge-green">active</span>, <span class="badge badge-orange">paused</span>, <span class="badge badge-indigo">completed</span>. It is a label you set, not something the software infers — move a campaign to <strong>active</strong> when it starts and <strong>completed</strong> when it ends, so the list tells you at a glance what is live and what is still being planned.</p>
       <p>Each campaign in the list has <strong>Edit</strong> and <strong>Delete</strong> buttons of its own. <strong>Edit</strong> reopens the same form so you can change any field and save; <strong>Delete</strong> removes the campaign from the list. Deleting a campaign deletes the campaign record only — it does not touch leads, funnels or anything the campaign pointed at. A campaign belongs to your workspace only: nobody outside it can see or change it.</p>
 
@@ -345,7 +345,7 @@
       <h3>Creating a Kinetic Card</h3>
       <ol class="step-list">
         <li><strong>Navigate to Kinetic Cards</strong><p>From the sidebar, click <strong>Cards</strong> under the main navigation.</p></li>
-        <li><strong>Choose a Template</strong><p>Click "+ New Card". Choose from 54 templates across 5 archetypes — Bio Link, Business Card, Mini Page, Mini Funnel, or Hero. Or build from scratch with a blank canvas. Picking a template carries its full block layout into your new card — what the preview shows is what you get, block for block.</p></li>
+        <li><strong>Choose a Template</strong><p>Click "+ New card". Choose from 54 templates across 5 archetypes — Bio Link, Business Card, Mini Page, Mini Funnel, or Hero. Or build from scratch with a blank canvas. Picking a template carries its full block layout into your new card — what the preview shows is what you get, block for block.</p></li>
         <li><strong>Configure Content</strong><p>Fill in the fields on the Info / Look &amp; Feel / Social / Media tabs, then open the <strong>Blocks</strong> tab to add, edit, re-order and preview the card's content blocks — hero, lead form, buttons, social icons and the rest. Social links are on the Social tab and render as icons on your card.</p></li>
         <li><strong>Choose a Theme</strong><p>Pick from 8 visual themes — Cyber Dark, Ghost White, Ocean, Forest, Sunset, Ruby, Midnight, or Arctic. Each theme sets the card's color palette, fonts, and visual identity.</p></li>
         <li><strong>Style the Card</strong><p>On the <strong>Look &amp; Feel</strong> tab, a <strong>Colour Scheme</strong> derives the whole palette from one base colour: <strong>Monochromatic</strong> steps a single hue in lightness, and <strong>Analogous</strong> blends neighbouring hues. Add a <strong>two-stop gradient</strong> (linear or radial) to blend the colours across the background, and one <strong>pattern</strong> (dots, grid, diagonal, crosshatch or grain) that stays faint so it never fights your text. The editor checks the contrast of your text and button against their backgrounds and refuses a card that is too hard to read, telling you which pair to fix. <strong>Apply scheme</strong> saves it to the card immediately; the same operation is on the API (<code>POST /api/v1/kinetic/cards/:id/palette</code> with <code>base</code> and <code>mode</code>) and on the MCP door as <code>apply_card_palette</code>, so a key or an AI assistant derives exactly the same readable palette.</p></li>
@@ -481,7 +481,7 @@
 
       <h3>Setting Up a Mini Funnel</h3>
       <ol class="step-list">
-        <li><strong>Create Card</strong><p>Click "+ New Card" and select the "Mini Funnel" template.</p></li>
+        <li><strong>New card</strong><p>Click "+ New card" and select the "Mini Funnel" template.</p></li>
         <li><strong>Product Image or Video</strong><p>Upload a product image URL or paste a video embed URL (YouTube/Vimeo). One or the other — pick what converts best.</p></li>
         <li><strong>Write Copy</strong><p>Add a compelling title and subtitle that drives the visitor to click the CTA.</p></li>
         <li><strong>Set CTA</strong><p>Enter the button text (e.g. "Get My Free Trial", "Claim Discount") and the destination URL.</p></li>
@@ -758,7 +758,7 @@ window.FunnelSwiftConfig = {
       <h3>Creating a Webhook</h3>
       <ol class="step-list">
         <li>Go to <strong>Webhooks</strong> from the sidebar (workspace admins).</li>
-        <li>Click <strong>+ Add Webhook</strong> and give it a name (for example <em>Lead notifications</em>).</li>
+        <li>Click <strong>+ New webhook</strong> and give it a name (for example <em>Lead notifications</em>).</li>
         <li>Enter the destination <strong>URL</strong>. It must be <code>http://</code> or
         <code>https://</code>: private, loopback, link-local and unresolvable hosts are refused.</li>
         <li>List the <strong>events</strong> as a comma-separated list.</li>
@@ -959,7 +959,7 @@ window.FunnelSwiftConfig = {
         you. <strong>Capture Starter</strong> and <strong>Kinetic Pro</strong> include <strong>3</strong>,
         <strong>Suite</strong> includes <strong>10</strong> and <strong>Agency / Scale</strong> includes
         <strong>25</strong>. Each active person counts as one seat, and the owner counts too.</p>
-      <p>To add somebody, type their name and work email in the panel and press <strong>Add teammate</strong>.
+      <p>To add somebody, type their name and work email in the panel and press <strong>+ Add teammate</strong>.
         FunnelSwift creates their own sign-in and emails them its password; they can change it on their own
         Profile screen. If that message never arrived, or they have lost the password, press
         <strong>Send login details</strong> on their row: FunnelSwift issues a fresh temporary password and

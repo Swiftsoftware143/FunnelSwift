@@ -25,7 +25,7 @@ function LDNM(){
   ]).then(function(res){
     var list=res[0], hook=res[1];
     var a=(list.ok&&list.d&&list.d.suppressions)||[];
-    var h='<div class="cc"><h3>Do not mail</h3>';
+    var h='<div class="cc"><h3>Do Not Mail</h3>';
     h+='<p style="color:#64748b;font-size:13px;max-width:80ch;margin:6px 0 14px">Addresses on this list are never mailed by this workspace &mdash; a person who unsubscribed, a mailbox that hard-bounced, or someone who asked you by phone. Anything the mail provider reports back (hard bounces, complaints, provider-level unsubscribes) is added here automatically once the delivery-events address below is registered with the provider.</p>';
     h+='<div class="card" style="margin-bottom:14px"><h3>Stop mailing an address</h3>';
     h+='<div class="fld"><label>Email address</label><input id="dnm-addr" maxlength="254" placeholder="person@company.com"></div>';

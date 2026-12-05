@@ -69,7 +69,7 @@ function TMLOAD(msg,kind){
       +'<select id="tm-role" aria-label="Role in this workspace" style="padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px">'
       +'<option value="user">Member</option><option value="company_admin">Company admin</option><option value="business_user">Business user</option>'
       +'</select>'
-      +'<button class="btn btn-sm" onclick="TMADD()">Add teammate</button>'
+      +'<button class="btn btn-sm" onclick="TMADD()">+ Add teammate</button>'
       +'<span id="tm-msg" style="font-size:11px;color:#64748b"></span></div>';
     }
     /* THE ANSWER NEEDS A HOME OF ITS OWN (2026-11-10). `#tm-msg` lives inside the invite FORM, and

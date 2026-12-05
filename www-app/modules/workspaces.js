@@ -39,7 +39,7 @@ function LWSP() {
     + '<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;align-items:flex-end">'
     + '<div style="flex:1;min-width:200px"><label for="wsName" style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px">Workspace name</label>'
     + '<input type="text" id="wsName" maxlength="120" placeholder="e.g. Miami office" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:14px"></div>'
-    + '<button class="btn" id="wsCreate" onclick="createWorkspace()">Create workspace</button></div></div>';
+    + '<button class="btn" id="wsCreate" onclick="createWorkspace()">+ New workspace</button></div></div>';
   loadWorkspaces();
 }
 
@@ -289,7 +289,7 @@ function LINBOX() {
     + '<input type="text" id="domName" maxlength="255" placeholder="yourbusiness.com" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:14px"></div>'
     + '<div style="flex:1;min-width:220px"><label for="domKey" style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px">Mailgun API key</label>'
     + '<input type="password" id="domKey" maxlength="200" placeholder="key-… (stored encrypted)" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:14px"></div>'
-    + '<button class="btn" id="domAdd" onclick="addInboxDomain()">Add domain</button></div></div>'
+    + '<button class="btn" id="domAdd" onclick="addInboxDomain()">+ Add domain</button></div></div>'
     + '<div class="cc"><h2>Your addresses</h2>'
     + '<p style="color:#64748b;font-size:13px;margin:6px 0 0">Every address the inbox receives on. A plan limit is enforced by the server, and its refusal is the sentence shown here — never a dead button.</p>'
     + '<div id="inboxBoxes" style="margin-top:12px"><div class="loading">Loading addresses…</div></div>'
@@ -298,7 +298,7 @@ function LINBOX() {
     + '<select id="boxDomain" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:14px"></select></div>'
     + '<div style="flex:1;min-width:140px"><label for="boxLocal" style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px">Address</label>'
     + '<input type="text" id="boxLocal" maxlength="64" placeholder="info" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:14px"></div>'
-    + '<button class="btn" id="boxAdd" onclick="addInboxBox()">Create address</button></div></div>'
+    + '<button class="btn" id="boxAdd" onclick="addInboxBox()">+ Add address</button></div></div>'
     + '<div class="cc"><h2>Recent mail</h2>'
     + '<p style="color:#64748b;font-size:13px;margin:6px 0 0">The newest messages that arrived at any of your addresses. Reading the whole thread happens in the mail client.</p>'
     + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center">'

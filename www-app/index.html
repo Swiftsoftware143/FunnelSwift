@@ -59,21 +59,28 @@
 (function(){try{var t=null;try{var m=document.cookie.match(/(?:^|;\s*)fs_theme=(dark|light)/);if(m)t=m[1];}catch(e){}if(t!=='dark'&&t!=='light'){try{t=localStorage.getItem('fs_theme');}catch(e){}}if(t!=='dark'&&t!=='light'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',(t==='dark')?'dark':'light');}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
+:root{--primary:#4f46e5;--nav-bg:#1e1b4b;--nav-ink:#c7d2fe;--nav-sec:#a5b4fc}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;display:flex;min-height:100vh;background:#f1f5f9}
-.sidebar{width:220px;background:#1e1b4b;color:#e2e8f0;padding:20px 0;flex-shrink:0;overflow-y:auto}
+.sidebar{width:220px;background:var(--nav-bg);color:#e2e8f0;padding:20px 0;flex-shrink:0;overflow-y:auto}
 .sidebar .brand{padding:0 20px 16px;border-bottom:1px solid rgba(255,255,255,.1);margin-bottom:4px}
 .sidebar .brand h2{font-size:18px;color:#fff}
-.sidebar .brand p{font-size:11px;color:#a5b4fc}
-.sidebar .sec{font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:#a5b4fc;padding:8px 20px;margin-top:8px}
-.sidebar a{display:block;padding:10px 20px;font-size:13px;color:#c7d2fe;text-decoration:none;cursor:pointer;transition:all .15s}
-.sidebar a:hover{background:rgba(99,102,241,.15);color:#fff}
-.sidebar a.active{background:rgba(99,102,241,.25);color:#fff;font-weight:600;border-right:3px solid #4f46e5}
+.sidebar .brand p{font-size:11px;color:var(--nav-sec)}
+/* t_39ee5e96 — the two badges (#rb) wrapped onto a second visual line while the paragraph kept an
+   inline line box, so the "Admin" badge overlapped the Workspace section label. Flex makes the
+   block grow with its content and keeps the pair readable at any brand name length. */
+.sidebar .brand p{line-height:1.35}
+.sidebar .brand #rb{display:flex;flex-wrap:wrap;gap:4px;line-height:1}
+.sidebar .brand .badge{padding:3px 8px;font-size:10px}
+.sidebar .sec{font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--nav-sec);padding:8px 20px;margin-top:8px}
+.sidebar a{display:block;padding:10px 20px;font-size:13px;color:var(--nav-ink);text-decoration:none;cursor:pointer;transition:all .15s}
+.sidebar a:hover{background:color-mix(in srgb,var(--primary) 18%,transparent);color:#fff}
+.sidebar a.active{background:color-mix(in srgb,var(--primary) 32%,transparent);color:#fff;font-weight:600;border-right:3px solid var(--primary)}
 .main{flex:1;display:flex;flex-direction:column}
 .header{background:#fff;padding:16px 24px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center}
 .header h1{font-size:20px;color:#1e1b4b}
 .badge{padding:4px 12px;border-radius:100px;font-size:11px;font-weight:600}
-.badge.bg{background:#4f46e5;color:#fff}
-.badge.bb{background:#312e81;color:#c7d2fe}
+.badge.bg{background:var(--primary);color:#fff}
+.badge.bb{background:color-mix(in srgb,var(--primary) 32%,#0b1020);color:color-mix(in srgb,var(--primary) 22%,#ffffff)}
 /* kanban t_ff948669 — the dashboard's `<div class="card">` tiles had NO rule here, so the four
    stats and the activity panel rendered as bare stacked text. `.card`/`.val` are used by the
    dashboard AND the affiliate panels, so one rule cleans both. */
@@ -81,8 +88,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;d
 .card h3{font-size:13px;color:#1e1b4b;font-weight:700;margin:0 0 8px}
 .card .val{font-size:26px;font-weight:700;color:#1e1b4b;line-height:1.2}
 .stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin-bottom:16px}
-.uav{width:34px;height:34px;border-radius:50%;object-fit:cover;background:#312e81;flex-shrink:0}
-.uav-ph{width:34px;height:34px;border-radius:50%;background:#4338ca;color:#e0e7ff;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;flex-shrink:0}
+.uav{width:34px;height:34px;border-radius:50%;object-fit:cover;background:color-mix(in srgb,var(--primary) 32%,#0b1020);flex-shrink:0}
+.uav-ph{width:34px;height:34px;border-radius:50%;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;flex-shrink:0}
 .pf-av{width:80px;height:80px;border-radius:50%;object-fit:cover;background:#e2e8f0}
 .ct{padding:24px;overflow-y:auto;flex:1}
 .loading{padding:40px;text-align:center;color:#94a3b8;font-size:14px}
@@ -91,10 +98,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;d
 .it:hover{box-shadow:0 4px 12px rgba(0,0,0,.08)}
 .grd{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
 .act{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}
-.btn{padding:8px 14px;border-radius:6px;border:none;font-size:12px;font-weight:600;cursor:pointer;background:#4f46e5;color:#fff;transition:opacity .15s}
+.btn{padding:8px 14px;border-radius:6px;border:none;font-size:12px;font-weight:600;cursor:pointer;background:var(--primary);color:#fff;transition:opacity .15s}
 .btn:hover{opacity:.85}
 .btn-sm{padding:4px 10px;font-size:11px}
-.btn-o{background:transparent;color:#4f46e5;border:1px solid #4f46e5}
+.btn-o{background:transparent;color:var(--primary);border:1px solid var(--primary)}
 .btn-r{background:transparent;color:#ef4444;border:1px solid #ef4444}
 .btn-r:hover{background:#fef2f2;color:#dc2626}
 /* DANGER ZONE — fleet standard §7 (David, 2026-11-24). The delete control sits on the OWNER's own
@@ -363,9 +370,9 @@ html[data-theme="dark"] [style*="border-left:3px"]{border-left-color:#818cf8!imp
        customer to "track which source converts best via Insights". A backend route with no UI is a
        defect, and so is a guide that promises a measurement the product cannot show. -->
   <a data-tab="insights" onclick="S('insights')">Insights</a>
-  <a data-tab="tags" onclick="S('tags')">My Tags</a>
+  <a data-tab="tags" onclick="S('tags')">Tags</a>
   <a data-tab="tagrules" onclick="S('tagrules')">Tag Automation</a>
-  <a data-tab="tg" onclick="S('tg')">My Tag Groups</a>
+  <a data-tab="tg" onclick="S('tg')">Tag Groups</a>
   <!-- "My Affiliate" is the TENANT's own programme screen (join the programme, pick what you promote,
        see what you earned). It used to live only inside `#acc-affiliates` below, which the shell
        HIDES for non-admins (`if(!u.is_admin){$("adm-sec")...$("adm-links")...}`, ~:474), so a plain
@@ -394,7 +401,7 @@ html[data-theme="dark"] [style*="border-left:3px"]{border-left-color:#818cf8!imp
        and GET /api/v1/settings/do-not-mail/webhook shipped 2026-11-21 with NO screen, so a
        tenant could not see who asked to stop, block an address that asked by phone, or read
        the provider's delivery-events address. A backend route with no UI is a defect. -->
-  <a data-tab="donotmail" onclick="S('donotmail')">Do not mail</a>
+  <a data-tab="donotmail" onclick="S('donotmail')">Do Not Mail</a>
   <a data-tab="lead-stages" onclick="S('lead-stages')">Lead Stages</a>
   <!-- cron 2026-11-06: GET|POST /api/v1/support-requests are live and tenant-scoped and NO console
        called them, while this app's own checkout and plan refusals tell the customer to "contact
@@ -458,23 +465,23 @@ html[data-theme="dark"] [style*="border-left:3px"]{border-left-color:#818cf8!imp
      exists for had no caller. Loaded BEFORE the console boot below, which hands these two paths to
      `renderCheckoutReturn()` instead of the dashboard. -->
 <script src="/checkout-return.js?v=20261015c"></script>
-<script src="/core.js"></script>
-<script src="/modules/dashboard.min.js"></script>
-<script src="/modules/campaigns.min.js"></script>
-<script src="/modules/affiliates.min.js"></script>
-<script src="/modules/leads.min.js"></script>
-<script src="/modules/funnels.min.js"></script>
-<script src="/modules/cards.min.js"></script>
-<script src="/modules/tags.min.js"></script>
-<script src="/modules/analytics.min.js"></script>
-<script src="/modules/integrations.min.js"></script>
-<script src="/modules/billing.min.js"></script>
-<script src="/modules/profile.min.js"></script>
-<script src="/modules/seo.min.js"></script>
-<script src="/modules/site-settings.min.js"></script>
-<script src="/modules/team.min.js"></script>
-<script src="/modules/workspaces.min.js"></script>
-<script src="/modules/do-not-mail.min.js"></script>
+<script src="/core.js?v=20261205u"></script>
+<script src="/modules/dashboard.min.js?v=20261205u"></script>
+<script src="/modules/campaigns.min.js?v=20261205u"></script>
+<script src="/modules/affiliates.min.js?v=20261205u"></script>
+<script src="/modules/leads.min.js?v=20261205u"></script>
+<script src="/modules/funnels.min.js?v=20261205u"></script>
+<script src="/modules/cards.min.js?v=20261205u"></script>
+<script src="/modules/tags.min.js?v=20261205u"></script>
+<script src="/modules/analytics.min.js?v=20261205u"></script>
+<script src="/modules/integrations.min.js?v=20261205u"></script>
+<script src="/modules/billing.min.js?v=20261205u"></script>
+<script src="/modules/profile.min.js?v=20261205u"></script>
+<script src="/modules/seo.min.js?v=20261205u"></script>
+<script src="/modules/site-settings.min.js?v=20261205u"></script>
+<script src="/modules/team.min.js?v=20261205u"></script>
+<script src="/modules/workspaces.min.js?v=20261205u"></script>
+<script src="/modules/do-not-mail.min.js?v=20261205u"></script>
 <script src="/upgrade.js?v=20261123a"></script>
 
 <script>
@@ -519,8 +526,8 @@ window.appGuidePages = {
   campaigns:   { title: "Campaigns", desc: "The campaigns this workspace runs. Give each one a name, a type, a status and a short description; edit or delete it from the list. A campaign here is a record you and your team read \u2014 this screen sends nothing, so a new one starts as a draft until you set its status to active.", actions: ["Create a campaign", "Set its status to active when it starts", "Use the status column to see what is running"] },
   upgrade:     { title: "Upgrade", desc: "Every plan this install offers, with the limits each one carries, read from the same catalogue the pricing page serves. Your current plan is marked. Pressing the button on a plan files a request for our team, and anything you have already asked for is listed underneath with its live status and a way to withdraw it; nothing is charged from this screen.", actions: ["Compare the plan limits", "Ask for the plan you want", "Track or withdraw the request below"] },
   cards:       { title: "Kinetic Cards", desc: "Your digital business cards, bio links, landing pages and mini funnels. Each card has its own public address and its own edit screen. On its Look &amp; Feel tab, a Colour Scheme derives the whole palette from one base colour \u2014 Monochromatic steps one hue in lightness, Analogous blends neighbouring hues \u2014 and you can add a two-stop gradient and one faint pattern behind it. Pressing Apply scheme saves the palette to the card straight away, and the same operation is on the API and as the apply_card_palette MCP tool. The editor refuses a combination too hard to read and says why. The number of cards your plan allows is shown on the dashboard \u2014 creating one over the limit is refused with the upgrade sentence.", actions: ["Create a card", "Pick a base colour and apply Monochromatic or Analogous", "Add a gradient or a pattern", "Copy its public link or QR code", "Check the card limit on your plan"] },
-  tags:        { title: "My Tags", desc: "Tags label your leads so you can filter and export them. Create your own here and apply them from the Leads screen. System Tags are created by an admin once and shared with every workspace, so they appear in this list but you cannot rename them.", actions: ["Create a tag", "Apply it from the Leads screen", "Filter Leads by tag"] },
-  tg:          { title: "My Tag Groups", desc: "A tag group bundles related tags so a long tag list stays readable. Create a group, then pick which of your tags belong to it; grouping changes how tags are listed, not what a tag does to a lead.", actions: ["Create a group", "Add your tags to it"] },
+  tags:        { title: "Tags", desc: "Tags label your leads so you can filter and export them. Create your own here and apply them from the Leads screen. System Tags are created by an admin once and shared with every workspace, so they appear in this list but you cannot rename them.", actions: ["Create a tag", "Apply it from the Leads screen", "Filter Leads by tag"] },
+  tg:          { title: "Tag Groups", desc: "A tag group bundles related tags so a long tag list stays readable. Create a group, then pick which of your tags belong to it; grouping changes how tags are listed, not what a tag does to a lead.", actions: ["Create a group", "Add your tags to it"] },
   apr:         { title: "Products to Promote", desc: "The products you can promote as an affiliate, each with its price and the commission you earn per sale. A product points at the FREE plan the referred customer starts on, so they arrive free and upgrade themselves; the catalogue is maintained by the platform, so a product you cannot see has not been opened to affiliates yet.", actions: ["Join from My Affiliate first", "Pick a product to promote", "Copy your referral link"] },
   wtl:         { title: "Lead Forms", desc: "A lead form is a small form you paste onto your own website. Every visitor who fills it in arrives in Leads, stamped with the tag you chose when you made the form \u2014 and that tag is what credits the affiliate whose form it is. Get code gives you the exact snippet to paste; deleting a form stops every copy of that snippet capturing immediately.", actions: ["Press + New form and give it a name", "Pick the tag it stamps on every lead", "Press Get code and paste the snippet on your page"] },
   webhooks:    { title: "Webhooks", desc: "Your own endpoints, so another system can be told what happens here. Each webhook keeps a name, a URL and the events it wants \u2014 the event list is published by the app, so it is the same vocabulary the sender matches on. A row shows its status, and Test sends one delivery now while Log shows what was sent.", actions: ["Add a webhook", "Choose its events", "Press Test, then read the Log"] },

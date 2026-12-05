@@ -312,7 +312,7 @@ function CA(id){navigator.clipboard.writeText(window.location.origin+"/ref/"+id)
   api("/api/v1/affiliate-products").then(function(d){
     var all=Array.isArray(d)?d:(d&&d.data?d.data:[]);
     $("ct").innerHTML='<div class="cc"><h3>Affiliate Products ('+all.length+') <span id="lap-add-btn"></span></h3><p style="color:#64748b;font-size:12px;margin-bottom:8px">Products affiliates can promote and earn commission on.</p><div id="lap-search-wrap" style="margin-bottom:12px"></div><div id="lap-list"></div></div>';
-    $("lap-add-btn").appendChild(El("button",{"class":"btn btn-sm",onclick:function(){LPAF()}},"+ Add Product"));
+    $("lap-add-btn").appendChild(El("button",{"class":"btn btn-sm",onclick:function(){LPAF()}},"+ New product"));
     
     var search=El("input",{style:"width:100%;padding:6px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px",placeholder:"Search products by name, category, system tag..."});
     search.oninput=function(){
@@ -758,7 +758,7 @@ function LPA(){
   api("/api/v1/affiliate-payouts").then(function(d){
     var a=Array.isArray(d)?d:(d&&d.data?d.data:[]);
     $("ct").innerHTML='<div class="cc"><h3>Affiliate Payouts</h3><p style="color:#64748b;font-size:13px;margin-bottom:12px">Review and process affiliate commission payouts.</p><div id="lpa-list"></div></div>';
-    if(!a.length){$("lpa-list").innerHTML='<p style="color:#64748b;padding:10px">No payouts.</p>';return;}
+    if(!a.length){$("lpa-list").innerHTML='<div class="card"><p style="color:#64748b;font-size:13px;margin:0">No payouts yet. A payout row appears here once an affiliate’s commission is approved for payment; review commissions on <strong>Affiliates</strong>, then mark each payout <strong>Paid</strong> here.</p></div>';return;}
     var tbl=El("table");
     tbl.innerHTML='<tr><th>Affiliate</th><th>Amount</th><th>Period</th><th>Status</th><th></th></tr>';
     a.forEach(function(p){
@@ -784,7 +784,7 @@ function LAC(){
     h+='<th style="padding:8px 12px">Tenant</th><th style="padding:8px 12px">Title</th><th style="padding:8px 12px">Slug</th><th style="padding:8px 12px">Type</th><th style="padding:8px 12px">Active</th></tr></thead><tbody>';
     cards.forEach(function(c){
       var typeLabel=CARD_TYPE_LABEL[c.template_type]||c.template_type||"-";
-      h+='<tr style="border-bottom:1px solid #f3f4f6">';
+      h+='<tr class="lac-row" data-s="'+X(((c.tenant_name||"")+" "+(c.title||"")+" "+(c.slug||"")+" "+(c.template_type||"")).toLowerCase())+'" style="border-bottom:1px solid #f3f4f6">';
       h+='<td style="padding:8px 12px;font-size:13px">'+X(c.tenant_name)+'</td>';
       h+='<td style="padding:8px 12px"><strong>'+X(c.title)+'</strong></td>';
       h+='<td style="padding:8px 12px;font-size:13px;color:#6b7280">'+X(c.slug)+'</td>';
@@ -794,6 +794,13 @@ function LAC(){
     });
     h+='</tbody></table>';
     $("ct").innerHTML='<div class="cc">'+h+'</div>';
+    var lsearch=El("input",{style:"width:100%;max-width:360px;margin:0 0 12px;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px",placeholder:"Search cards by tenant, title or slug..."});
+    lsearch.oninput=function(){
+      var q=lsearch.value.toLowerCase();
+      document.querySelectorAll(".lac-row").forEach(function(r){r.style.display=(r.getAttribute("data-s")||"").indexOf(q)>-1?"":"none";});
+    };
+    var lacHead=$("ct").querySelector("h4");
+    if(lacHead) lacHead.parentNode.insertBefore(lsearch,lacHead.nextSibling);
   }).catch(function(e){ $("ct").innerHTML='<div class="cc"><h4>All Kinetic Cards</h4><p style="color:#ef4444">Failed to load: '+X(e.message||e)+'</p></div>'; });
 }
 
