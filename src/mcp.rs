@@ -468,9 +468,10 @@ fn tool_err(e: AppError) -> ToolError {
         AppError::Auth(m) | AppError::Unauthorized(m) | AppError::UnauthorizedReason(m) => {
             ToolError::Forbidden(m)
         }
-        AppError::Validation(m) | AppError::BadRequest(m) | AppError::Conflict(m) => {
-            ToolError::Invalid(m)
-        }
+        AppError::Validation(m)
+        | AppError::BadRequest(m)
+        | AppError::Conflict(m)
+        | AppError::UnprocessableEntity(m) => ToolError::Invalid(m),
         AppError::NotImplemented(m) => ToolError::Invalid(m),
         other => ToolError::Unavailable(other.to_string()),
     }
