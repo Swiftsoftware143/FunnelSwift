@@ -59,7 +59,8 @@
     .cta .btn-primary:hover{background:#eef2ff;box-shadow:0 4px 20px rgba(255,255,255,.3)}
     .testimonial{background:#f1f5f9;padding:60px 0}
     .testimonial-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:24px}
-    .testimonial-card{background:#fff;border-radius:12px;padding:24px;border:1px solid #e2e8f0}
+    .section .container>p,.section-title+p{font-weight:400;color:#475569;font-size:1.02rem}
+.testimonial-card{background:#fff;border-radius:12px;padding:24px;border:1px solid #e2e8f0}
     .testimonial-card p{font-size:14px;color:#475569;font-style:italic;margin-bottom:12px}
     .testimonial-card .author{font-size:13px;font-weight:600;color:#0f172a}
     .testimonial-card .role{font-size:12px;color:#475569}
@@ -144,11 +145,7 @@
 </style>
 </head>
 <body>
-<style>.suite{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;padding:10px 24px;background:#0f172a;border-bottom:1px solid #1e293b}.suite-brand{font-weight:800;color:#38bdf8;text-decoration:none;font-size:14px;margin-right:4px;white-space:nowrap}.suite-links{display:flex;flex-wrap:wrap;gap:6px 16px}.suite-links a{color:#cbd5e1;text-decoration:none;font-size:13px;white-space:nowrap}.suite-links a:hover{color:#38bdf8}</style>
-<nav class="suite" aria-label="Our Suite">
-  <a class="suite-brand" href="https://swiftsoftware.net">SwiftSoftware</a>
-  <div class="suite-links"><a href="https://coreswiftcrm.com">CoreSwift</a><a href="https://funnelswift.net">FunnelSwift</a><a href="https://incentiveswift.com">IncentiveSwift</a><a href="https://workflowswift.com">WorkflowSwift</a><a href="https://adaswift.com">ADASwift</a><a href="https://missedcallrespondr.com">MissedCall Respondr</a></div>
-</nav>
+
 
 
 <nav>
@@ -163,7 +160,31 @@
     </div>
   </div>
 </nav>
-<nav class="navx-crumb" aria-label="Breadcrumb"><span aria-current="page">Home</span></nav><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://funnelswift.net/"}]}</script><style id="navx-style">.navx-crumb{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center;font-size:.82rem;max-width:1100px;margin:0 auto;padding:14px 18px 0;line-height:1.4}.navx-crumb a{text-decoration:underline;text-underline-offset:2px}.navx-crumb .navx-sep{opacity:.55}.navx-crumb [aria-current]{opacity:.75}.navx-rel{max-width:1100px;margin:34px auto 18px;padding:16px 18px;border:1px solid rgba(128,128,128,.45);border-radius:10px;background:rgba(128,128,128,.08);color:inherit}.navx-rel h2{font-size:1rem;margin:0 0 .6rem;letter-spacing:.01em}.navx-rel ul{list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:.45rem 1.4rem}.navx-rel a{text-decoration:underline;text-underline-offset:2px;font-size:.93rem}</style>
+<nav class="navx-crumb" aria-label="Breadcrumb"><span aria-current="page">Home</span></nav><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://funnelswift.net/"}]}</script><style id="navx-style">.navx-crumb{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center;font-size:.82rem;max-width:1100px;margin:0 auto;padding:14px 18px 0;line-height:1.4}.navx-crumb a{text-decoration:underline;text-underline-offset:2px}.navx-crumb .navx-sep{opacity:.55}.navx-crumb [aria-current]{opacity:.75}.navx-rel{max-width:1100px;margin:34px auto 18px;padding:16px 18px;border:1px solid rgba(128,128,128,.45);border-radius:10px;background:rgba(128,128,128,.08);color:inherit}.navx-rel h2{font-size:1rem;margin:0 0 .6rem;letter-spacing:.01em}.navx-rel ul{list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:.45rem 1.4rem}.navx-rel a{text-decoration:underline;text-underline-offset:2px;font-size:.93rem}
+/* ===== 2026-12-05 design polish: scale, spacing, card craft (copy untouched) ===== */
+body{font-family:system-ui,-apple-system,"Segoe UI",Inter,sans-serif;font-size:16.5px;line-height:1.65;color:#0f172a;
+  -webkit-font-smoothing:antialiased}
+.container{max-width:1120px}
+h1{font-size:clamp(2.3rem,4.4vw,3.45rem);line-height:1.06;letter-spacing:-.03em;font-weight:820}
+h2,.section-title{font-size:clamp(1.6rem,2.6vw,2.1rem);letter-spacing:-.028em;font-weight:800;line-height:1.15}
+h3{letter-spacing:-.015em}
+.btn-primary{border-radius:10px;padding:12px 22px;font-weight:650;background:#4f46e5;white-space:nowrap;
+  box-shadow:0 10px 24px -12px rgba(79,70,229,.55);transition:transform .16s ease,box-shadow .16s ease}
+.btn-primary:hover{transform:translateY(-1px);box-shadow:0 16px 30px -12px rgba(79,70,229,.6)}
+.section{padding:84px 0}
+.section-title{margin-bottom:40px}
+.feature-card{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:26px;
+  box-shadow:0 1px 2px rgba(15,23,42,.04);transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease}
+.feature-card:hover{transform:translateY(-2px);border-color:#cbd5e1;box-shadow:0 18px 40px -28px rgba(15,23,42,.4)}
+.icon{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:#eef2ff;
+  border:1px solid #e0e7ff;font-size:19px;margin-bottom:14px}
+.testimonial-card{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;
+  box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.step .num{display:grid;place-items:center;width:34px;height:34px;border-radius:999px;background:#4f46e5;color:#fff;
+  font-weight:800;font-size:14px;margin:0 auto 12px}
+a:focus-visible,button:focus-visible{outline:2px solid #4f46e5;outline-offset:3px;border-radius:6px}
+@media (max-width:640px){.section{padding:56px 0}h1{font-size:2.15rem}}
+</style>
 
 
 

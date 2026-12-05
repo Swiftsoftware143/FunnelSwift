@@ -207,7 +207,17 @@ div.bg-slate-900 .text-slate-400 { color:#cbd5e1; }
  <style>
   @keyframes heroFloat { 0%,100% { transform: translateY(0px); } 50% { transform: translateY(-8px); } }
   @keyframes heroPulse { 0%,100% { opacity: 0.3; } 50% { opacity: 0.8; } }
- </style>
+ 
+/* ===== 2026-12-05 polish: anchor offset under the sticky nav, tidy breadcrumb ===== */
+html{scroll-padding-top:96px}
+section,[id]{scroll-margin-top:96px}
+.navx-crumb{display:flex!important;align-items:center;justify-content:flex-start!important;gap:8px;
+  max-width:1120px;margin:0 auto;padding:10px 24px;font-size:12.5px;color:#94a3b8;
+  background:#fff;border-bottom:1px solid #e2e8f0;text-align:left}
+.navx-crumb a{color:#475569;text-decoration:none}
+.navx-crumb a:hover{color:#2563eb}
+.navx-sep{color:#cbd5e1}
+</style>
 </section></section>
 
  <!-- TWO LAYOUTS SECTION -->
