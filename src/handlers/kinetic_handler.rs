@@ -891,24 +891,48 @@ pub async fn update_card(
         }
     };
     // ── Colour-scheme model + surface treatments (David 2026-12-05) — same vocabulary as create ──
-    let scheme = crate::color_scheme::normalise_scheme(body["scheme"].as_str().unwrap_or(""));
-    let base_color = body["base_color"].as_str().unwrap_or("");
-    let gradient_type =
-        crate::color_scheme::normalise_gradient(body["gradient_type"].as_str().unwrap_or(""));
-    let gradient_from = body["gradient_from"].as_str().unwrap_or("");
-    let gradient_to = body["gradient_to"].as_str().unwrap_or("");
-    let pattern = crate::color_scheme::normalise_pattern(body["pattern"].as_str().unwrap_or(""));
+    // An ABSENT key leaves the column alone (COALESCE below) and an explicit "" or null CLEARS it,
+    // exactly like every other optional field on this route. Binding "" for an absent key wiped a
+    // card's gradient and pattern on any partial update — measured live 2026-12-05: `PUT
+    // {"title":...}` turned gradient_type "linear" and pattern "dots" into "", so a caller editing a
+    // title silently lost the card's whole surface treatment (and the brand records with it).
+    let scheme = body
+        .get("scheme")
+        .and_then(Value::as_str)
+        .map(crate::color_scheme::normalise_scheme);
+    let base_color = body
+        .get("base_color")
+        .and_then(Value::as_str)
+        .map(|v| v.trim().to_string());
+    let gradient_type = body
+        .get("gradient_type")
+        .and_then(Value::as_str)
+        .map(crate::color_scheme::normalise_gradient);
+    let gradient_from = body
+        .get("gradient_from")
+        .and_then(Value::as_str)
+        .map(str::trim);
+    let gradient_to = body
+        .get("gradient_to")
+        .and_then(Value::as_str)
+        .map(str::trim);
+    let pattern = body
+        .get("pattern")
+        .and_then(Value::as_str)
+        .map(crate::color_scheme::normalise_pattern);
     for (field, value) in [
-        ("base_color", base_color),
+        ("base_color", base_color.as_deref()),
         ("gradient_from", gradient_from),
         ("gradient_to", gradient_to),
     ] {
-        if !value.is_empty() && !crate::color_scheme::valid_hex(value) {
-            return Err(AppError::UnprocessableEntity(format!(
-                "{} must be a colour like #1f2937, not \u{201c}{}\u{201d}.",
-                field.replace('_', " "),
-                value
-            )));
+        if let Some(value) = value {
+            if !value.is_empty() && !crate::color_scheme::valid_hex(value) {
+                return Err(AppError::UnprocessableEntity(format!(
+                    "{} must be a colour like #1f2937, not \u{201c}{}\u{201d}.",
+                    field.replace('_', " "),
+                    value
+                )));
+            }
         }
     }
     // THE ADDRESS THE EDITOR SENDS, CHECKED BEFORE IT IS WRITTEN (measured live 2026-11-16). This
