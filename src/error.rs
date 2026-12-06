@@ -188,11 +188,13 @@ impl IntoResponse for AppError {
             // a `Retry-After` header. Deliberately not a 401: a paused caller is not told whether
             // the credential was right, and a log reader can tell the two apart.
             AppError::TooManyAttempts { retry_after_secs } => (StatusCode::TOO_MANY_REQUESTS, {
+                // The fleet's decided sentence (David, 2026-12-06), byte-identical for a known and
+                // an unknown address — the lockout must never be an account-existence oracle. It
+                // names the reset flow because reset is reachable DURING a sign-in lock (its own
+                // buckets) and a completed reset clears the account's lock.
                 let minutes = (retry_after_secs.div_ceil(60)).max(1);
                 format!(
-                    "Too many failed sign-in attempts from this address. Try again in about \
-                     {minutes} minute{}. If you have forgotten your password, use \
-                     \"Forgot your password?\".",
+                    "Too many attempts. Try again in {minutes} minute{}, or reset your password.",
                     if minutes == 1 { "" } else { "s" }
                 )
             }),

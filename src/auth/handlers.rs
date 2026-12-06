@@ -462,18 +462,22 @@ pub async fn login(
     body: Result<Json<LoginRequest>, axum::extract::rejection::JsonRejection>,
 ) -> AppResult<Json<serde_json::Value>> {
     let Json(req) = body.map_err(crate::error::json_rejection)?;
-    // Brute-force throttle (cron 2026-10-25): before this, 32 consecutive wrong passwords were
-    // answered 401 with no limit of any kind — unlimited guessing against a customer sign-in, and
-    // every guess costs a full Argon2 verify. The counter is keyed on the CLIENT ADDRESS the
-    // fronting proxy reports, never on the account: a per-account lockout would hand an attacker
-    // a denial of service against any known customer. See `crate::login_throttle`.
-    let throttle_key = crate::login_throttle::client_identity(&headers);
-    if let Err(wait) = state.login_throttle.check(&throttle_key) {
-        tracing::warn!(
-            "sign-in paused for {}: failed-attempt allowance spent ({}s left)",
-            throttle_key,
-            wait
-        );
+    // ── THE FLEET SIGN-IN LOCKOUT (David, 2026-12-06) ───────────────────────────────────────────
+    // Two keys, both checked before any password work: the ACCOUNT — `sha256(lower(trim(email)))`,
+    // the bypass-proof arm because it does not depend on the caller's address — and the CLIENT
+    // ADDRESS, the twin that stops one source guessing across many accounts. Five failures in
+    // fifteen minutes on either key is a lock that backs off 15m → 30m → 1h → 2h → 4h. Both keys
+    // are checked for an unknown address too, so the 429 is never an account-existence oracle.
+    // See `crate::login_throttle`.
+    let ip = crate::login_throttle::client_identity(&headers);
+    let account_key =
+        crate::login_throttle::account_key(crate::login_throttle::ACTION_LOGIN, &req.email);
+    let ip_key = crate::login_throttle::ip_key(crate::login_throttle::ACTION_LOGIN, &ip);
+    if let Err(wait) =
+        crate::login_throttle::check_all(&state.login_throttle, &[&account_key, &ip_key])
+    {
+        // Read-only: a refusal never counts as a new failure and never extends the deadline.
+        tracing::warn!(account = %crate::login_throttle::account_hash(&req.email), ip, wait, "sign-in refused: lockout in force");
         return Err(AppError::TooManyAttempts {
             retry_after_secs: wait,
         });
@@ -497,17 +501,31 @@ pub async fn login(
     // 500 — that both announces that this row is broken and makes it a probe target. (The dummy
     // hash used for an unknown address is always parseable, so this arm is only ever a corrupt
     // real row.) Same rule WorkflowSwift's login already states for its placeholder rows.
-    let failed = |why: &str| {
-        state.login_throttle.record_failure(&throttle_key);
-        AppError::Unauthorized(why.to_string())
+    //
+    // The Argon2 verify runs even for an unknown address, so response timing does not reveal
+    // whether an account exists; a failure then counts against BOTH the account and the address.
+    let verified = match PasswordHash::new(&hash_to_check) {
+        Ok(parsed) => Argon2::default()
+            .verify_password(req.password.as_bytes(), &parsed)
+            .is_ok(),
+        Err(_) => false,
     };
-    let parsed_hash =
-        PasswordHash::new(&hash_to_check).map_err(|_| failed("Invalid email or password"))?;
-    Argon2::default()
-        .verify_password(req.password.as_bytes(), &parsed_hash)
-        .map_err(|_| failed("Invalid email or password"))?;
-
-    let user = user.ok_or_else(|| failed("Invalid email or password"))?;
+    let user = match (verified, user) {
+        (true, Some(user)) => user,
+        _ => {
+            crate::login_throttle::count_failure(
+                &state.login_throttle,
+                &state.pool,
+                crate::login_throttle::ACTION_LOGIN,
+                Some(&account_key),
+                &ip_key,
+                Some(&req.email),
+                &ip,
+            )
+            .await;
+            return Err(AppError::Unauthorized("Invalid email or password".into()));
+        }
+    };
 
     // A CLOSED account (2026-11-13, migration 132). Checked here — after the Argon2 verification
     // above and after `user` is known — so this sentence can never become an account-existence
@@ -522,9 +540,12 @@ pub async fn login(
         ));
     }
 
-    // A real sign-in clears this address's history, so a customer who mistyped a couple of times
-    // is never carried toward a pause by attempts that are behind them.
-    state.login_throttle.clear(&throttle_key);
+    // A real sign-in clears the ACCOUNT's history, so a customer who mistyped a couple of times is
+    // never carried toward a pause by attempts that are behind them. The ADDRESS bucket is NOT
+    // cleared here on purpose: an attacker who owns any account could otherwise spend an address's
+    // failures and then wipe them by signing in to their own account, which would defeat the
+    // per-address twin. The address bucket decays on its own window instead.
+    state.login_throttle.clear(&account_key);
 
     // tenants.status enforcement, part 1 of 4 (kanban t_af890bbf). A retired workspace cannot mint
     // a new session. Checked AFTER the Argon2 verification above — a WRONG password is still the
@@ -1528,11 +1549,55 @@ pub async fn erase_data(
     })))
 }
 
+/// The 429 for a RESET door: same shape as the sign-in refusal (status 429, `Retry-After`, the
+/// minutes remaining in the body), with a sentence that fits the door. Telling someone on the
+/// reset screen to "reset your password" would name the flow they are already in, so the sentence
+/// stops at the wait — the cause ("too many attempts") and the cure (wait) are still both named.
+fn reset_rate_limited(wait_secs: u64) -> AppError {
+    let minutes = (wait_secs.div_ceil(60)).max(1);
+    AppError::TooManyRequests {
+        retry_after_secs: wait_secs,
+        message: format!(
+            "Too many attempts. Try again in {minutes} minute{}.",
+            if minutes == 1 { "" } else { "s" }
+        ),
+    }
+}
+
 pub async fn forgot_password(
     State(state): State<AppState>,
+    headers: HeaderMap,
     body: Result<Json<ForgotPasswordRequest>, axum::extract::rejection::JsonRejection>,
 ) -> AppResult<Json<serde_json::Value>> {
     let Json(req) = body.map_err(crate::error::json_rejection)?;
+    // ── RESET IS NOT A SIGN-IN BYPASS (David, 2026-12-06, item 6 of the standard) ──────────────
+    // This door carries the same per-account + per-address pair in its OWN buckets, so hammering it
+    // never clears a sign-in lock (different namespace), and an attacker cannot use it as an
+    // unlimited mail cannon or as a way to keep trying addresses after sign-in refused them.
+    let ip = crate::login_throttle::client_identity(&headers);
+    let account_key =
+        crate::login_throttle::account_key(crate::login_throttle::ACTION_FORGOT, &req.email);
+    let ip_key = crate::login_throttle::ip_key(crate::login_throttle::ACTION_FORGOT, &ip);
+    if let Err(wait) =
+        crate::login_throttle::check_all(&state.login_throttle, &[&account_key, &ip_key])
+    {
+        tracing::warn!(ip, wait, "forgot-password refused: lockout in force");
+        return Err(reset_rate_limited(wait));
+    }
+    // Every request through this door spends one attempt of both buckets, counted BEFORE the
+    // lookup and whether or not the address exists: this door SENDS mail, so a request is the
+    // abuse, and an existence-dependent counter would make the 429 an account oracle.
+    crate::login_throttle::count_failure(
+        &state.login_throttle,
+        &state.pool,
+        crate::login_throttle::ACTION_FORGOT,
+        Some(&account_key),
+        &ip_key,
+        Some(&req.email),
+        &ip,
+    )
+    .await;
+
     if let Some(user) = sqlx::query_as::<_, User>(
         "SELECT * FROM users WHERE lower(email) = $1 AND is_active = true",
     )
@@ -1629,10 +1694,29 @@ pub async fn forgot_password(
 
 pub async fn reset_password(
     State(state): State<AppState>,
+    headers: HeaderMap,
     body: Result<Json<ResetPasswordRequest>, axum::extract::rejection::JsonRejection>,
 ) -> AppResult<Json<serde_json::Value>> {
     let Json(req) = body.map_err(crate::error::json_rejection)?;
+    // The same per-address lockout as sign-in, in this door's own bucket (item 6 of the standard).
+    // Checked before the token lookup so a hammered door is refused even when the token is junk.
+    let ip = crate::login_throttle::client_identity(&headers);
+    let ip_key = crate::login_throttle::ip_key(crate::login_throttle::ACTION_RESET, &ip);
+    if let Err(wait) = crate::login_throttle::check_all(&state.login_throttle, &[&ip_key]) {
+        tracing::warn!(ip, wait, "reset-password refused: lockout in force");
+        return Err(reset_rate_limited(wait));
+    }
     if req.new_password.len() < 8 {
+        crate::login_throttle::count_failure(
+            &state.login_throttle,
+            &state.pool,
+            crate::login_throttle::ACTION_RESET,
+            None,
+            &ip_key,
+            None,
+            &ip,
+        )
+        .await;
         return Err(AppError::BadRequest(
             "New password must be at least 8 characters".into(),
         ));
@@ -1645,8 +1729,25 @@ pub async fn reset_password(
     // lookup: the mailed raw token still matches, a stolen DB row does not.
     .bind(crate::security::reset_token::hash(&req.token))
     .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| AppError::BadRequest("Invalid or expired reset token".into()))?;
+    .await?;
+    let Some(reset) = reset else {
+        // An unusable token is a failed attempt on this door. The account is not known (the token
+        // resolves to nothing), so only the address bucket can be spent — which is exactly the
+        // bypass-proof arm for someone cycling junk tokens.
+        crate::login_throttle::count_failure(
+            &state.login_throttle,
+            &state.pool,
+            crate::login_throttle::ACTION_RESET,
+            None,
+            &ip_key,
+            None,
+            &ip,
+        )
+        .await;
+        return Err(AppError::BadRequest(
+            "Invalid or expired reset token".into(),
+        ));
+    };
 
     use sqlx::Row;
     let reset_id: uuid::Uuid = reset.get("id");
@@ -1655,13 +1756,27 @@ pub async fn reset_password(
     // tenants.status enforcement, part 3 of 4 (kanban t_af890bbf): completing a reset would write
     // a new credential into a retired workspace. Refused BEFORE the UPDATE below, so the one-shot
     // token is not consumed by a refusal.
-    let owner = sqlx::query_as::<_, (uuid::Uuid, String, Option<chrono::DateTime<chrono::Utc>>)>(
-        "SELECT tenant_id, role, closed_at FROM users WHERE id = $1",
-    )
+    let owner = sqlx::query_as::<
+        _,
+        (
+            uuid::Uuid,
+            String,
+            Option<chrono::DateTime<chrono::Utc>>,
+            String,
+        ),
+    >("SELECT tenant_id, role, closed_at, email FROM users WHERE id = $1")
     .bind(user_id)
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::BadRequest("Invalid or expired reset token".into()))?;
+    // The ACCOUNT half of item 6, now that the token has resolved to a person: a key that keeps
+    // presenting tokens for one account, or keeps choosing a refused password, is locked here.
+    let account_key =
+        crate::login_throttle::account_key(crate::login_throttle::ACTION_RESET, &owner.3);
+    if let Err(wait) = crate::login_throttle::check_all(&state.login_throttle, &[&account_key]) {
+        tracing::warn!(ip, wait, "reset-password refused: account lockout in force");
+        return Err(reset_rate_limited(wait));
+    }
     if !crate::handlers::tenant_handler::workspace_access_allowed(&state.pool, owner.0, &owner.1)
         .await?
     {
@@ -1704,6 +1819,18 @@ pub async fn reset_password(
         .bind(reset_id)
         .execute(&state.pool)
         .await?;
+
+    // A completed reset proves control of the mailbox, so the account's SIGN-IN lock is cleared
+    // (item 6 of the standard: a completed reset via a valid emailed token MAY clear it) along
+    // with this door's own account bucket. Its owner can sign in at once with the password they
+    // just chose. The ADDRESS buckets are left to decay — an IP is not proof of a person.
+    state
+        .login_throttle
+        .clear(&crate::login_throttle::account_key(
+            crate::login_throttle::ACTION_LOGIN,
+            &owner.3,
+        ));
+    state.login_throttle.clear(&account_key);
 
     Ok(Json(
         serde_json::json!({"message": "Password has been reset successfully"}),
