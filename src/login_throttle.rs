@@ -501,7 +501,6 @@ mod tests {
 
     #[test]
     fn a_second_window_after_the_first_lock_takes_the_next_rung() {
-        let t = LoginThrottle::new();
         let now = Instant::now();
         let mut entry = Entry::default();
         // First window: five failures → 15 min.
@@ -513,15 +512,15 @@ mod tests {
         let later = now + WINDOW + Duration::from_secs(902);
         let _ = bump(&mut entry, later);
         assert_eq!(entry.failures, 1, "the window restarted");
+        let mut last = None;
         for _ in 0..(MAX_FAILURES - 1) {
-            let _ = bump(&mut entry, later);
+            last = bump(&mut entry, later);
         }
-        assert_eq!(bump(&mut entry, later).map(|i| i.lock_seconds), Some(1_800));
+        assert_eq!(last.map(|i| i.lock_seconds), Some(1_800));
     }
 
     #[test]
     fn the_offence_counter_decays_after_a_quiet_day() {
-        let t = LoginThrottle::new();
         let now = Instant::now();
         let mut entry = Entry::default();
         for _ in 0..MAX_FAILURES {
@@ -531,11 +530,12 @@ mod tests {
         let after_a_day = now + OFFENCE_DECAY + Duration::from_secs(1);
         let _ = bump(&mut entry, after_a_day);
         assert_eq!(entry.failures, 1);
+        let mut last = None;
         for _ in 0..(MAX_FAILURES - 1) {
-            let _ = bump(&mut entry, after_a_day);
+            last = bump(&mut entry, after_a_day);
         }
         assert_eq!(
-            bump(&mut entry, after_a_day).map(|i| i.lock_seconds),
+            last.map(|i| i.lock_seconds),
             Some(900),
             "a fresh offence starts at 15 min again"
         );
