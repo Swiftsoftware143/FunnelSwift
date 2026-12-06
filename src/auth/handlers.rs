@@ -265,7 +265,7 @@ pub async fn register(
     // `plan_assignment.warning` in the response when it has no free plan at all.
     // WHICH SIDE is derived from the REQUEST — never hardcoded (measured live 2026-10-21).
     //
-    // The pricing cards on funnelswift.com carry the slug the visitor picked into /signup.html
+    // The pricing cards on funnelswift.net carry the slug the visitor picked into /signup.html
     // (`?plan=kinetic-pro`), and that page posts it back here as `plan`. This handler used to
     // ignore it and pin `ProductSide::Capture`, so a visitor who chose Kinetic Pro landed on a
     // Capture workspace whose dashboard reads "Cards not on this plan" — the exact defect the
