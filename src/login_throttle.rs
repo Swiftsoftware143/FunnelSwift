@@ -66,9 +66,6 @@ pub const BACKOFF_SECONDS: [u64; 5] = [900, 1_800, 3_600, 7_200, 14_400];
 /// A key that has not failed for this long forgets its offences, so the ladder starts at 15 min again.
 pub const OFFENCE_DECAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Where one audit row per lock is written (migration 158).
-pub const LOCKOUT_TABLE: &str = "auth_lockouts";
-
 /// Which door produced the lock. Namespaces its buckets: a `forgot-password` refusal can therefore
 /// never spend, clear or inspect a `login` key.
 pub const ACTION_LOGIN: &str = "login";
@@ -365,9 +362,11 @@ pub async fn count_failure(
     }
 }
 
-/// Write one audit row per lock (item 5 of the standard). BEST-EFFORT: the caller has already
-/// decided to refuse the attempt, and a failed audit insert must not turn a clean 429 into a 500.
-/// The failure is logged with the same facts the row would have carried.
+/// Write one audit row per lock (item 5 of the standard) into `auth_lockouts` (migration 158). The
+/// table name is a SQL LITERAL rather than a formatted constant: the fleet's pre-build gate refuses
+/// run-time-built SQL, and a parameterized query cannot name an INSERT target. BEST-EFFORT: the
+/// caller has already decided to refuse the attempt, and a failed audit insert must not turn a clean
+/// 429 into a 500. The failure is logged with the same facts the row would have carried.
 pub async fn record_lock(
     pool: &sqlx::PgPool,
     action: &str,
@@ -386,11 +385,11 @@ pub async fn record_lock(
             .map(|b| format!("{b:02x}"))
             .collect::<String>()
     };
-    let res = sqlx::query(&format!(
-        "INSERT INTO {LOCKOUT_TABLE} \
+    let res = sqlx::query(
+        "INSERT INTO auth_lockouts \
          (id, action, bucket, key_hash, masked_email, ip, failure_count, lock_seconds, offence) \
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8)"
-    ))
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8)",
+    )
     .bind(action)
     .bind(bucket)
     .bind(&key_hash)
