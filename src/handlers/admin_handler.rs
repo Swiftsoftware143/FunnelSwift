@@ -110,10 +110,9 @@ pub async fn portfolio_sync(
             .unwrap_or(0_i64);
 
     if existing > 0 {
-        return Err(AppError::Conflict(format!(
-            "A user with email {} already exists",
-            email
-        )));
+        // One email = one account (David, 2026-12-06) — this door provisions a whole workspace,
+        // so it refuses rather than minting a second account for an address that already has one.
+        return Err(crate::security::account_identity::taken());
     }
 
     // ── ONE transaction over the whole mint (measured defect class, 2026-11-16) ─────────────────
@@ -198,16 +197,14 @@ pub async fn portfolio_sync(
     .bind(now)
     .execute(&mut *tx)
     .await;
-    if let Err(sqlx::Error::Database(e)) = &raw_user_insert {
+    if let Err(e) = &raw_user_insert {
         // A concurrent mint of the same address won the race after the pre-check above passed.
         // Because this INSERT runs inside the transaction, the losing attempt rolls back its own
         // tenant and subscription — no orphan workspace, and the caller gets the same 409 the
-        // fast path gives instead of a 500.
-        if e.code().as_deref() == Some("23505") {
-            return Err(AppError::Conflict(format!(
-                "A user with email {} already exists",
-                email
-            )));
+        // fast path gives instead of a 500. ANY other 23505 (a conflicting tenant slug, say) is
+        // not an email collision and keeps its own answer.
+        if crate::security::account_identity::is_duplicate_email(e) {
+            return Err(crate::security::account_identity::taken());
         }
     }
     raw_user_insert?;
@@ -1102,9 +1099,9 @@ pub(crate) async fn mint_workspace_user(
         .await
         .unwrap_or(0);
     if taken > 0 {
-        return Err(AppError::Conflict(format!(
-            "{email} already has an account"
-        )));
+        // One email = one account (David, 2026-12-06): inviting an address that already has a
+        // FunnelSwift account is refused with the way back in, never a second login.
+        return Err(crate::security::account_identity::taken());
     }
 
     let generated_password = Uuid::new_v4()
@@ -1123,7 +1120,7 @@ pub(crate) async fn mint_workspace_user(
     // operator adding a co-admin or a company admin had no way to say so and the panel could only
     // ever add members (2026-10-18).
     let role = teammate_role(req.get("role").and_then(|v| v.as_str()))?;
-    sqlx::query(
+    let insert = sqlx::query(
         "INSERT INTO users (id, tenant_id, email, password_hash, name, role, is_active, created_at, updated_at) \
          VALUES ($1, $2, $3, $4, $5, $6, true, NOW(), NOW())",
     )
@@ -1134,7 +1131,15 @@ pub(crate) async fn mint_workspace_user(
     .bind(&name)
     .bind(&role)
     .execute(&state.pool)
-    .await?;
+    .await;
+    // The SELECT above is only a fast path: a concurrent mint for the same address is refused by
+    // the unique index, and the caller must see the same sentence instead of a 500.
+    if let Err(e) = insert {
+        if crate::security::account_identity::is_duplicate_email(&e) {
+            return Err(crate::security::account_identity::taken());
+        }
+        return Err(AppError::Database(e));
+    }
 
     // `harness_domain` is the fleet's ONE suppression test: a reserved address is never sent to, so
     // nothing leaves and nothing can bounce. It is not a failure, but it is also not a delivery —

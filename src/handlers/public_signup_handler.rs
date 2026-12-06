@@ -476,9 +476,9 @@ pub async fn public_signup(
             .await?;
 
     if existing > 0 {
-        return Err(AppError::Conflict(
-            "An account with this email already exists".into(),
-        ));
+        // One email = one account (David, 2026-12-06): refused with the fleet's shared sentence,
+        // which names the way back in. Never a silent merge, never a bare status.
+        return Err(crate::security::account_identity::taken());
     }
 
     // Hash password
@@ -544,12 +544,8 @@ pub async fn public_signup(
     .await;
     if let Err(e) = user_insert {
         tx.rollback().await.ok();
-        if let sqlx::Error::Database(db) = &e {
-            if db.constraint() == Some("users_email_key") {
-                return Err(AppError::Conflict(
-                    "An account with this email already exists".into(),
-                ));
-            }
+        if crate::security::account_identity::is_duplicate_email(&e) {
+            return Err(crate::security::account_identity::taken());
         }
         return Err(AppError::Database(e));
     }

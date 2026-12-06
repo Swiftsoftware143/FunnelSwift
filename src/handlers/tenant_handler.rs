@@ -530,10 +530,10 @@ pub async fn create_tenant(
             .fetch_one(&state.pool)
             .await?;
         if already > 0 {
-            return Err(AppError::Conflict(format!(
-                "An account already exists for '{owner}', so it cannot own a second workspace. \
-                 Give this workspace its own email address, or sign in to the existing account."
-            )));
+            // One email = one account (David, 2026-12-06), whether the second identity would be
+            // an owner login or a teammate: refused with the shared sentence, which says how to
+            // get in. The workspace being created is not written (this runs before BEGIN).
+            return Err(crate::security::account_identity::taken());
         }
     }
     let mut tx = state.pool.begin().await?;
@@ -573,12 +573,8 @@ pub async fn create_tenant(
         .await;
         if let Err(e) = inserted {
             tx.rollback().await.ok();
-            if let sqlx::Error::Database(db) = &e {
-                if db.constraint() == Some("users_email_key") {
-                    return Err(AppError::Conflict(format!(
-                        "An account already exists for '{owner}'."
-                    )));
-                }
+            if crate::security::account_identity::is_duplicate_email(&e) {
+                return Err(crate::security::account_identity::taken());
             }
             return Err(AppError::Database(e));
         }
@@ -1115,9 +1111,9 @@ pub async fn create_owner_login(
         .fetch_one(&state.pool)
         .await?;
     if taken > 0 {
-        return Err(AppError::Conflict(format!(
-            "An account already exists for '{owner}', so it cannot own a second workspace."
-        )));
+        // One email = one account (David, 2026-12-06): repairing a workspace must never mint a
+        // second login for an address that already has one.
+        return Err(crate::security::account_identity::taken());
     }
 
     let password = crate::handlers::public_signup_handler::generate_initial_password();
@@ -1145,12 +1141,8 @@ pub async fn create_owner_login(
     .await;
     if let Err(e) = inserted {
         tx.rollback().await.ok();
-        if let sqlx::Error::Database(db) = &e {
-            if db.constraint() == Some("users_email_key") {
-                return Err(AppError::Conflict(format!(
-                    "An account already exists for '{owner}'."
-                )));
-            }
+        if crate::security::account_identity::is_duplicate_email(&e) {
+            return Err(crate::security::account_identity::taken());
         }
         return Err(AppError::Database(e));
     }

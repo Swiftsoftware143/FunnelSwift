@@ -29,6 +29,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
 .login-link{text-align:center;margin-top:18px;font-size:13px;color:#64748b}
 .login-link a{color:#2563eb;text-decoration:none;font-weight:500}
 .login-link a:hover{text-decoration:underline}
+/* ONE EMAIL = ONE ACCOUNT (David, 2026-12-06). Stated on the form BEFORE the visitor types, so a
+   refused signup is never a surprise and the retry that used to mint a second account does not
+   happen at all. */
+.one-email-note{text-align:center;margin-top:14px;font-size:12px;line-height:1.5;color:#64748b}
 .ref-badge{display:none;background:#eef2ff;color:#4338ca;border-radius:6px;padding:8px 12px;font-size:12px;font-weight:500;text-align:center;margin-bottom:16px}
 .ref-badge.show{display:block}
 .plan-badge{display:none;background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;border-radius:6px;padding:8px 12px;font-size:12px;font-weight:500;text-align:center;margin-bottom:16px;line-height:1.5}
@@ -101,6 +105,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
      apex no longer serves a login form at all: /login is a 301 to the canonical login below, and
      the target is spelled out absolutely so the link cannot land on this host again. -->
 <p class="login-link">Already have an account? <a href="https://app.funnelswift.net/login">Sign in</a></p>
+<p class="one-email-note">One email address holds one FunnelSwift account. If this address already has one, creating a second is refused &mdash; sign in, or reset your password. Need another brand or client? Add a workspace inside your account instead.</p>
 </div>
 <script>
 // Check for affiliate ref code in URL
@@ -186,7 +191,13 @@ try{
     body: JSON.stringify(body)
   });
   var data = await res.json();
-  if (!res.ok) throw new Error(data.message || (typeof data.error === 'string' ? data.error : '') || 'Signup failed');
+  if (!res.ok) {
+    // Carry the STATUS on the error so the catch below can give a duplicate address its own way
+    // forward (links), while every other refusal stays a plain sentence.
+    var httpErr = new Error(data.message || (typeof data.error === 'string' ? data.error : '') || 'Signup failed');
+    httpErr.status = res.status;
+    throw httpErr;
+  }
   // NO auto-login. David's model: the server generated the login credentials and emailed them, so the
   // user confirms their address by signing in with the password we sent — a real two-step check. The
   // old code handed the session over in the URL fragment, which skipped that check entirely.
@@ -246,7 +257,17 @@ try{
   }
   loading.style.display = 'block';
 } catch(ex) {
-  err.textContent = ex.message;
+  if (ex.status === 409) {
+    // ONE EMAIL = ONE ACCOUNT (David, 2026-12-06). The server refuses a second account with the
+    // fleet sentence; here it becomes two real links so a visitor is never left at a refusal with
+    // no next step. Nothing was created — the retried signup is what used to mint a second account.
+    var em = body.email ? encodeURIComponent(body.email) : '';
+    err.innerHTML = String(ex.message).replace(/[<>&]/g, '') +
+      '<br><a href="https://app.funnelswift.net/login' + (em ? '?email=' + em : '') + '" style="color:#2563eb;font-weight:600">Sign in</a>' +
+      ' &middot; <a href="https://app.funnelswift.net/forgot-password' + (em ? '?email=' + em : '') + '" style="color:#2563eb;font-weight:600">Reset your password</a>';
+  } else {
+    err.textContent = ex.message;
+  }
   err.classList.add('show');
   btn.disabled = false;
   loading.style.display = 'none';

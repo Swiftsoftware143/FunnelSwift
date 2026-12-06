@@ -116,9 +116,10 @@ pub async fn register(
             .await?;
 
     if existing > 0 {
-        return Err(AppError::Conflict(
-            "A user with this email already exists. Try signing in.".into(),
-        ));
+        // One email = one account (David, 2026-12-06). The sentence is shared with every other
+        // account-creating door: it names the way back in instead of leaving the caller with a
+        // bare 409 and no next step.
+        return Err(crate::security::account_identity::taken());
     }
 
     // Hash password
@@ -182,10 +183,11 @@ pub async fn register(
     .await?;
 
     // Create user
-    // `users_email_key` is the real guard against a duplicate address; the SELECT above is only a
-    // fast path and cannot make the check atomic. Two racing signups for one address both pass it,
-    // so the loser must be told the truth — the 409 the pre-check already returns — instead of the
-    // 500 a raw `?` turned the unique violation into.
+    // `users_email_lower_key` (and the older case-sensitive `users_email_key`) is the real guard
+    // against a duplicate address; the SELECT above is only a fast path and cannot make the check
+    // atomic. Two racing signups for one address both pass it, so the loser must be told the truth
+    // — the 409 the pre-check already returns — instead of the 500 a raw `?` turned the unique
+    // violation into.
     let user_id = Uuid::new_v4();
     let user_insert = sqlx::query(
         "INSERT INTO users (id, tenant_id, email, password_hash, name, role) VALUES ($1, $2, $3, $4, $5, $6)",
@@ -200,12 +202,8 @@ pub async fn register(
     .await;
     if let Err(e) = user_insert {
         tx.rollback().await.ok();
-        if let sqlx::Error::Database(db) = &e {
-            if db.constraint() == Some("users_email_key") {
-                return Err(AppError::Conflict(
-                    "A user with this email already exists. Try signing in.".into(),
-                ));
-            }
+        if crate::security::account_identity::is_duplicate_email(&e) {
+            return Err(crate::security::account_identity::taken());
         }
         return Err(AppError::Database(e));
     }
@@ -1923,7 +1921,11 @@ pub async fn confirm_email_change(
         ));
     }
 
-    let user = sqlx::query_as::<_, (Uuid, String)>(
+    // The unique index on `lower(email)` is the arbiter (migration 157): the pre-check above
+    // cannot see a writer that commits between it and this UPDATE, and an address that belongs to
+    // a CLOSED or deactivated row is still that row's address. Either way this door answers with a
+    // sentence and changes nothing — never a raw 500 from the column.
+    let updated = sqlx::query_as::<_, (Uuid, String)>(
         "UPDATE users SET email = $1, email_verified = true, updated_at = NOW()
          WHERE id = $2 AND is_active = true
          RETURNING tenant_id, role",
@@ -1931,8 +1933,22 @@ pub async fn confirm_email_change(
     .bind(&row.2)
     .bind(row.1)
     .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| AppError::BadRequest("That account is no longer active".into()))?;
+    .await;
+    let user = match updated {
+        Ok(Some(user)) => user,
+        Ok(None) => {
+            return Err(AppError::BadRequest(
+                "That account is no longer active".into(),
+            ))
+        }
+        Err(e) if crate::security::account_identity::is_duplicate_email(&e) => {
+            return Err(AppError::Conflict(
+                "That address has since been used by another account, so nothing was changed"
+                    .into(),
+            ))
+        }
+        Err(e) => return Err(e.into()),
+    };
 
     // tenants.status enforcement: a retired workspace cannot take a new credential either.
     if !crate::handlers::tenant_handler::workspace_access_allowed(&state.pool, user.0, &user.1)

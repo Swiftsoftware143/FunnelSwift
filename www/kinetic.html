@@ -749,6 +749,11 @@ section,[id]{scroll-margin-top:96px}
  <p style="text-align:center;font-size:10px;color:#64748b;margin-top:12px">
  By signing up, you agree to our <a href="https://funnelswift.net/terms.html" style="color:#2563EB">Terms</a> and <a href="https://funnelswift.net/privacy.html" style="color:#2563EB">Privacy Policy</a>
  </p>
+ <!-- ONE EMAIL = ONE ACCOUNT (David, 2026-12-06): said before the visitor types, so a refused
+      signup is never a surprise and nobody retries into a second account. -->
+ <p style="text-align:center;font-size:10px;line-height:1.5;color:#94a3b8;margin-top:8px">
+ One email address holds one FunnelSwift account. Already have one? <a href="https://app.funnelswift.net/login" style="color:#2563EB">Sign in</a> or reset your password &mdash; creating a second account with the same address is refused.
+ </p>
  </div>
  </div>
 
@@ -831,7 +836,10 @@ section,[id]{scroll-margin-top:96px}
  const data = await res.json();
 
  if(!res.ok){
- throw new Error(data.message || (typeof data.error === 'string' ? data.error : '') || 'Signup failed');
+   // Carry the STATUS so the catch below can give a duplicate address its own way forward.
+   var httpErr = new Error(data.message || (typeof data.error === 'string' ? data.error : '') || 'Signup failed');
+   httpErr.status = res.status;
+   throw httpErr;
  }
 
  // David's signup model: the marketing form collects NAME + EMAIL only. The server generated
@@ -881,7 +889,19 @@ section,[id]{scroll-margin-top:96px}
  document.getElementById('signupBtn').parentNode.appendChild(okBox);
 
  } catch(err) {
- showError(err.message);
+ if (err.status === 409) {
+   // ONE EMAIL = ONE ACCOUNT (David, 2026-12-06). The server refuses a second account for an
+   // address that already has one; the links below are the way forward, so a refused signup is
+   // never a dead end (and never a reason to retry into a second account).
+   var em = email ? encodeURIComponent(email) : '';
+   var box = document.getElementById('signupError');
+   box.innerHTML = String(err.message).replace(/[<>&]/g, '')
+     + '<br><a href="https://app.funnelswift.net/login' + (em ? '?email=' + em : '') + '" style="color:#2563eb;font-weight:600">Sign in</a>'
+     + ' &middot; <a href="https://app.funnelswift.net/forgot-password' + (em ? '?email=' + em : '') + '" style="color:#2563eb;font-weight:600">Reset your password</a>';
+   box.style.display = 'block';
+ } else {
+   showError(err.message);
+ }
  document.getElementById('signupBtnText').style.display = 'inline';
  document.getElementById('signupBtnSpinner').style.display = 'none';
  document.getElementById('signupBtn').disabled = false;

@@ -233,7 +233,7 @@ async fn provision_workspace(
                 .map_err(|e| AppError::Internal(format!("Password hash error: {e}")))?
                 .to_string();
             let uid = Uuid::new_v4();
-            sqlx::query(
+            let insert = sqlx::query(
                 "INSERT INTO users (id, tenant_id, email, password_hash, name, role, is_active) \
                  VALUES ($1, $2, $3, $4, $5, 'user', true)",
             )
@@ -243,7 +243,17 @@ async fn provision_workspace(
             .bind(&hash)
             .bind(name)
             .execute(&mut *tx)
-            .await?;
+            .await;
+            // One email = one account (David, 2026-12-06). A portfolio sync that names an address
+            // another account already holds is REFUSED with the shared sentence — the caller sees
+            // it in the sync result and the transaction rolls the new workspace back, so no
+            // half-provisioned company is left behind.
+            if let Err(e) = insert {
+                if crate::security::account_identity::is_duplicate_email(&e) {
+                    return Err(crate::security::account_identity::taken());
+                }
+                return Err(AppError::Database(e));
+            }
             (uid, true, derived)
         }
     };
