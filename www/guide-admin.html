@@ -1085,6 +1085,23 @@ POST /api/v1/bulk/products     — Delete multiple products</pre>
       <h2 id="faq">❓ FAQ</h2>
 
       <div class="card">
+        <h3>Q: What happens when someone keeps guessing a password?</h3>
+        <p>Five failed sign-ins for the same account inside fifteen minutes locks that account, and five
+        failures from one client address in the same window locks that address &mdash; both are counted
+        inside the app, so a request that reaches the backend directly is treated the same as one that
+        came through the edge. The lock starts at 15 minutes and escalates on each repeat offence inside
+        24 hours (30 minutes, 1 hour, 2 hours, then 4 hours); a quiet day resets the ladder to 15 minutes.
+        The refusal is one sentence with the minutes remaining, identical whether or not the address has
+        an account, and every lock is refused before the password is checked. A successful sign-in clears
+        the account's history; a refusal never counts as a new failure and never extends a deadline.
+        <strong>Forgot your password?</strong> keeps working during a sign-in lock because its requests
+        are counted in their own buckets &mdash; hammering it can never clear a sign-in lock &mdash; and a
+        completed reset through a valid emailed token clears the account's lock, so the owner is never
+        kept out. Every lock writes one row to <code>auth_lockouts</code> (masked address or key hash,
+        client address, failure count, action, lock seconds) for support to read.</p>
+      </div>
+
+      <div class="card">
         <h3>Q: How do I add new templates?</h3>
         <p>Edit <code>src/handlers/theme_endpoint.rs</code> and add a new JSON object to the template array. Follow the existing schema for <code>layout_blocks</code>. Deploy with <code>cargo build --release</code> and then <code>docker restart funnelswift</code> &mdash; the release binary is bind-mounted into the container, so a restart picks up the rebuilt one. There is no <code>funnelswift</code> systemd unit to restart.</p>
       </div>
