@@ -1620,7 +1620,7 @@ async fn sweep_pushes_once(
 //     idempotency (its `metadata.purchases[]` record), its audit line and its product-tag rule.
 //
 // So this leg keeps the shared key, ON THE RECORD, and the CoreSwift-side door is filed as
-// follow-up card **t_7006ae48** (default board) (per-workspace purchase auth: accept a personal API key and resolve
+// follow-up card **t_7006ae48** (per-workspace purchase auth: accept a personal API key and resolve
 // the tenant from it). Everything else in this app — leads, stage updates, the field-catalogue read
 // — is BYOK. Do not widen the shared key to a new caller to make this comment unnecessary; fix the
 // door.
