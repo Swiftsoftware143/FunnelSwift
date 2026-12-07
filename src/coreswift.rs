@@ -863,25 +863,43 @@ pub async fn push_body_to_coreswift(
 // re-posts it — the same shape as the outbound-webhook retry worker, which has run in production
 // since kanban t_431faa99.
 
-/// How often the worker looks for due rows.
-const PUSH_SWEEP_INTERVAL_SECS: u64 = 60;
-/// Rows claimed per sweep, so one sweep cannot sit in the request path for minutes.
+/// How often the worker looks for due rows, and for rows a dead process left in `sending`.
+/// `CORESWIFT_OUTBOX_SWEEP_SECS` overrides it for a proof run; production keeps 60.
+fn sweep_interval_secs() -> u64 {
+    std::env::var("CORESWIFT_OUTBOX_SWEEP_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|v| *v >= 1)
+        .unwrap_or(60)
+}
 const PUSH_SWEEP_BATCH: usize = 20;
-/// First retry waits a minute; each later one doubles, capped at an hour.
-const PUSH_BACKOFF_BASE_SECS: i64 = 60;
-const PUSH_BACKOFF_MAX_SECS: i64 = 3600;
+/// A `sending` row older than this belongs to a process that is gone (F-B). Ten minutes is longer
+/// than the 10 s HTTP timeout plus a queue wait, and short enough that a crash costs minutes.
+const STALE_SENDING_SECS: i64 = 600;
+/// How many times the reaper will rescue the SAME row. Past this the row is failing in a way that
+/// kills the sender, and looping forever would be worse than an honest `failed`.
+const MAX_REAPS: i32 = 5;
 
-/// Exponential backoff in seconds for the attempt that just failed.
-fn push_backoff_secs(attempt: i32) -> i64 {
-    let factor = 1i64 << (attempt.saturating_sub(1).clamp(0, 10) as u32);
-    (PUSH_BACKOFF_BASE_SECS * factor).min(PUSH_BACKOFF_MAX_SECS)
+/// The contract's ladder (fleet outbound contract §5): FIVE attempts, 1m / 5m / 30m / 2h / 6h.
+///
+/// Element 0 is the wait BEFORE the first attempt (written when the outbox row is created), and
+/// element N is the wait after attempt N failed. The old queue used six doubling hours
+/// (`push_backoff_secs`), which diverged from every other app in the fleet and from the contract.
+pub const PUSH_LADDER_SECS: [i64; 5] = [60, 300, 1800, 7200, 21600];
+pub const PUSH_MAX_ATTEMPTS: i32 = 5;
+
+/// The wait after `attempted` (1-based) failures. Attempt 1 -> 5m, 2 -> 30m, 3 -> 2h, 4 -> 6h;
+/// attempt 5 is the last one and ends in `failed`.
+fn ladder_delay_after_failure(attempted: i32) -> i64 {
+    let idx = (attempted.max(1) as usize).min(PUSH_LADDER_SECS.len() - 1);
+    PUSH_LADDER_SECS[idx]
 }
 
 /// A credential the hub REFUSED is not a hub outage: no number of retries turns a revoked key into
 /// an accepted one, and the raw refusal body is not a sentence a workspace owner can act on.
 /// Measured 2026-11-28: a workspace whose CoreSwift key went away had its leads retried on the
 /// 60s ladder while the lead row and the log carried `returned 401 Unauthorized: {"code":401,...}`.
-/// The lead still retries — a reconnected key has to heal it — but at the ceiling delay, without
+/// The lead still retries — a reconnected key has to heal it — but at the 6h ceiling, without
 /// spending the attempt budget, and with a sentence that says what to do.
 const REJECTED_PLAIN: &str = "CoreSwift refused this workspace's key - reconnect CoreSwift in Settings > Integrations; this lead stays queued and syncs once the new key is accepted";
 
@@ -900,49 +918,236 @@ fn push_reason(err: &str) -> String {
     }
 }
 
-/// Backoff for one failed attempt. A rejected credential waits the ceiling instead of the ladder.
+/// Backoff for one failed attempt. A rejected credential waits the 6h ceiling instead of the
+/// ladder, and does not consume the attempt budget.
 fn push_delay_secs(attempt: i32, reason: &str) -> i64 {
     if reason == REJECTED_PLAIN {
-        PUSH_BACKOFF_MAX_SECS
+        PUSH_LADDER_SECS[PUSH_LADDER_SECS.len() - 1]
     } else {
-        push_backoff_secs(attempt)
+        ladder_delay_after_failure(attempt)
     }
 }
 
-/// Record a push the hub refused, so it is retried instead of dropped. `lead_id` rides along so a
-/// successful retry can clear the "failed" mark on the lead it belongs to.
-async fn enqueue_push(
+// ───────────────── the capture outbox (F-B, 2026-12-07) ─────────────────
+//
+// The queue row is NOT a record of a failure any more — it is the ONLY way a hand-off can start.
+// `spawn_lead_push` used to build a body in the request path and POST it; a process that died
+// between the capture COMMIT and that POST left no row anywhere, so the lead never reached the CRM
+// and only a log line said so. Every capture door now writes the row in the SAME transaction as the
+// lead, with a stable `event_id`, and the sweeper is the only sender.
+
+/// What one capture decided about the CRM hand-off.
+pub enum LeadEvent {
+    /// The workspace has not switched sync ON (absent means off): nothing is written at all.
+    Off,
+    /// Sync is on, but there is nothing to identify the lead (or it is harness residue).
+    Skipped(&'static str),
+    /// Queue this body in the capture's own transaction.
+    Body {
+        body: Value,
+        /// The tag→list rule that chose the destination, recorded on the lead's outcome.
+        note: Option<String>,
+    },
+}
+
+/// Build the hub body for one captured lead, honouring the workspace's switch, tag→list routing
+/// and field mapping. This is a READ: the caller writes the row in its own capture transaction.
+pub async fn lead_event(db: &PgPool, tenant_id: Uuid, lead: &LeadPayload) -> LeadEvent {
+    let settings = load_sync_settings(db, tenant_id).await;
+    if !settings.enabled {
+        tracing::debug!(%tenant_id, "coreswift sync off for this workspace; capture stays local");
+        return LeadEvent::Off;
+    }
+    // Tag→list routing (kanban t_83b97e41): the lead's OWN tags pick the destination list when a
+    // rule matches; otherwise the workspace's single list still applies.
+    let routing = load_tag_routing(db, tenant_id).await;
+    let route = resolve_tag_route(&routing, &lead.tags);
+    let Some(mut body) = pushable_body(lead) else {
+        return LeadEvent::Skipped("nothing to identify the lead (or a reserved test address)");
+    };
+    apply_sync_settings(&mut body, &settings);
+    apply_tag_route(&mut body, route);
+    LeadEvent::Body {
+        body,
+        note: route_note(route),
+    }
+}
+
+/// The contract envelope (§2) around this app's existing destination document. It is a WRAPPER,
+/// not a replacement: `data` carries the exact hub body every receiver already reads, and the
+/// per-destination wire document is still produced from `data` (see [`destination_body`]).
+fn event_envelope(
+    event: &str,
+    event_id: Uuid,
+    tenant_id: Uuid,
+    occurred_at: &str,
+    body: &Value,
+    lead_id: Option<Uuid>,
+) -> Value {
+    let person = json!({
+        "email": body.get("email").cloned().unwrap_or(Value::Null),
+        "first_name": body.get("first_name").cloned().unwrap_or(Value::Null),
+        "last_name": body.get("last_name").cloned().unwrap_or(Value::Null),
+        "phone": body.get("phone").cloned().unwrap_or(Value::Null),
+    });
+    let mut metadata = serde_json::Map::new();
+    if let Some(id) = lead_id {
+        metadata.insert("lead_id".to_string(), json!(id.to_string()));
+    }
+    json!({
+        "event": event,
+        "event_id": event_id.to_string(),
+        "workspace_id": tenant_id.to_string(),
+        "occurred_at": occurred_at,
+        "person": person,
+        "data": body,
+        "tags": body.get("tags").cloned().unwrap_or_else(|| json!([])),
+        "source_app": "funnelswift",
+        "metadata": Value::Object(metadata),
+    })
+}
+
+/// Write one outbox row on `conn` — used inside a capture handler's transaction, and by the
+/// non-capture enqueue helpers below. `kind` is `lead` or `purchase`; `event` is the contract
+/// vocabulary word. Returns the stable id every retry will reuse.
+async fn enqueue_conn(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+    kind: &str,
+    event: &str,
+    lead_id: Option<Uuid>,
+    body: &Value,
+    note: Option<&str>,
+) -> Result<Uuid, sqlx::Error> {
+    let event_id = Uuid::new_v4();
+    let occurred_at = chrono::Utc::now();
+    let payload = event_envelope(
+        event,
+        event_id,
+        tenant_id,
+        &occurred_at.to_rfc3339(),
+        body,
+        lead_id,
+    );
+    sqlx::query(
+        "INSERT INTO coreswift_push_queue \
+           (tenant_id, payload, status, attempt, max_attempts, next_retry_at, lead_id, kind, event, event_id, occurred_at) \
+         VALUES ($1, $2, 'pending', 0, $3, now() + make_interval(secs => $4), $5, $6, $7, $8, $9) \
+         ON CONFLICT (event_id) DO NOTHING",
+    )
+    .bind(tenant_id)
+    .bind(&payload)
+    .bind(PUSH_MAX_ATTEMPTS)
+    .bind(PUSH_LADDER_SECS[0] as f64)
+    .bind(lead_id)
+    .bind(kind)
+    .bind(event)
+    .bind(event_id)
+    .bind(occurred_at)
+    .execute(&mut *conn)
+    .await?;
+
+    // The lead says "queued" from the moment it is saved: the customer can open the row and see
+    // that its CRM hand-off exists, instead of a row that looks untouched until the first send.
+    if kind == "lead" {
+        if let Some(id) = lead_id {
+            let detail = note.map(|n| n.to_string()).unwrap_or_else(|| {
+                "queued for delivery to CoreSwift (event id recorded on the row)".to_string()
+            });
+            if let Err(e) = sqlx::query(
+                "UPDATE leads SET coreswift_sync_status = 'queued', coreswift_sync_detail = $2 \
+                  WHERE id = $1",
+            )
+            .bind(id)
+            .bind(detail.chars().take(500).collect::<String>())
+            .execute(&mut *conn)
+            .await
+            {
+                tracing::warn!(%id, "coreswift outbox: the lead's queue state was not recorded: {e}");
+            }
+        }
+    }
+    Ok(event_id)
+}
+
+/// Queue an event INSIDE the caller's transaction (the capture's own transaction).
+///
+/// A SAVEPOINT keeps the worst case honest: if the queue insert itself fails, the capture
+/// (already inserted in this same transaction) still commits, and the failure is logged loudly.
+/// Losing a lead because CRM plumbing broke would be worse than losing the hand-off.
+pub async fn enqueue_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tenant_id: Uuid,
+    kind: &str,
+    event: &str,
+    lead_id: Option<Uuid>,
+    body: &Value,
+    note: Option<&str>,
+) -> Option<Uuid> {
+    if let Err(e) = sqlx::query("SAVEPOINT coreswift_outbox")
+        .execute(&mut **tx)
+        .await
+    {
+        tracing::error!(%tenant_id, "coreswift outbox: savepoint failed ({e}); no hand-off queued");
+        return None;
+    }
+    match enqueue_conn(tx, tenant_id, kind, event, lead_id, body, note).await {
+        Ok(id) => {
+            let _ = sqlx::query("RELEASE SAVEPOINT coreswift_outbox")
+                .execute(&mut **tx)
+                .await;
+            Some(id)
+        }
+        Err(e) => {
+            let _ = sqlx::query("ROLLBACK TO SAVEPOINT coreswift_outbox")
+                .execute(&mut **tx)
+                .await;
+            tracing::error!(
+                %tenant_id,
+                "coreswift outbox row NOT written ({e}) — the capture still commits, but its CRM hand-off was not queued"
+            );
+            None
+        }
+    }
+}
+
+/// Queue one lead event in its own transaction. Used by writers that are not a capture (a stage
+/// change) and by the console doors; capture handlers call [`lead_event`] + [`enqueue_in_tx`] so
+/// the row and the lead commit together.
+pub async fn queue_lead_event(
     db: &PgPool,
     tenant_id: Uuid,
     lead_id: Option<Uuid>,
-    body: &Value,
-    error: &str,
-    delay_secs: i64,
-    kind: &str,
+    event: &str,
+    lead: &LeadPayload,
 ) {
-    let reason: String = error.chars().take(500).collect();
-    let inserted = sqlx::query(
-        "INSERT INTO coreswift_push_queue (tenant_id, payload, last_error, next_retry_at, lead_id, kind) \
-         VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5, $6)",
-    )
-    .bind(tenant_id)
-    .bind(body)
-    .bind(&reason)
-    .bind(delay_secs as f64)
-    .bind(lead_id)
-    .bind(kind)
-    .execute(db)
-    .await;
-    match inserted {
-        Ok(_) => tracing::warn!(
-            %tenant_id,
-            "coreswift push queued for retry after: {reason}"
-        ),
-        // Not queued is worse than a slow retry: say so loudly, the customer's CRM is short a contact.
-        Err(e) => tracing::error!(
-            %tenant_id,
-            "coreswift push NOT queued ({e}) — the hub refused with: {reason}"
-        ),
+    match lead_event(db, tenant_id, lead).await {
+        LeadEvent::Off => {}
+        LeadEvent::Skipped(reason) => {
+            record_sync(db, lead_id, "skipped", Some(reason)).await;
+        }
+        LeadEvent::Body { body, note } => {
+            let mut tx = match db.begin().await {
+                Ok(t) => t,
+                Err(e) => {
+                    tracing::error!(%tenant_id, "coreswift outbox: begin failed ({e})");
+                    return;
+                }
+            };
+            enqueue_in_tx(
+                &mut tx,
+                tenant_id,
+                "lead",
+                event,
+                lead_id,
+                &body,
+                note.as_deref(),
+            )
+            .await;
+            if let Err(e) = tx.commit().await {
+                tracing::error!(%tenant_id, "coreswift outbox: commit failed ({e})");
+            }
+        }
     }
 }
 
@@ -969,80 +1174,21 @@ pub async fn record_sync(db: &PgPool, lead_id: Option<Uuid>, status: &str, detai
     }
 }
 
-/// Fire-and-forget wrapper for capture handlers: the visitor's submission must never fail
-/// or slow down because the hub is missing, slow or broken. A real failure is queued AND recorded
-/// on the lead.
+/// Durable enqueue wrapper for writers that are NOT a capture (a stage change, a console edit). It
+/// writes the outbox row and returns; it never POSTs. Capture doors call [`lead_event`] +
+/// [`enqueue_in_tx`] instead, so their row commits in the same transaction as the lead.
 ///
-/// `lead_id` is the row this capture wrote, so the outcome lands somewhere a person can see it.
-/// A workspace whose switch is OFF (or absent — the default) does nothing at all here, not even a
-/// settings write.
+/// `lead_id` is the row this write touched, so the outcome lands somewhere a person can see it.
+/// A workspace whose switch is OFF (or absent — the default) does nothing at all here.
 pub fn spawn_lead_push(db: PgPool, tenant_id: Uuid, lead_id: Option<Uuid>, lead: LeadPayload) {
     tokio::spawn(async move {
-        let settings = load_sync_settings(&db, tenant_id).await;
-        if !settings.enabled {
-            tracing::debug!(%tenant_id, "coreswift sync off for this workspace; capture stays local");
-            return;
-        }
-        // Tag→list routing (kanban t_83b97e41): the lead's OWN tags pick the destination list when
-        // a rule matches; otherwise the workspace's single list below still applies. The matched
-        // rule is resolved before the push and recorded on the row, so the choice is provable from
-        // the lead itself rather than a log line.
-        let routing = load_tag_routing(&db, tenant_id).await;
-        let route = resolve_tag_route(&routing, &lead.tags);
-        let Some(mut body) = pushable_body(&lead) else {
-            record_sync(
-                &db,
-                lead_id,
-                "skipped",
-                Some("nothing to identify the lead (or a reserved test address)"),
-            )
-            .await;
-            return;
-        };
-        apply_sync_settings(&mut body, &settings);
-        apply_tag_route(&mut body, route);
-        let note = route_note(route);
-        match push_body_to_coreswift(&db, tenant_id, &body).await {
-            Ok(true) => record_sync(&db, lead_id, "pushed", note.as_deref()).await,
-            Ok(false) => {
-                record_sync(
-                    &db,
-                    lead_id,
-                    "skipped",
-                    Some("CoreSwift is not connected for this workspace"),
-                )
-                .await
-            }
-            Err(e) => {
-                let reason = push_reason(&e);
-                if reason == REJECTED_PLAIN {
-                    tracing::warn!(
-                        %tenant_id,
-                        "coreswift refused this workspace's key (401/403) - retrying hourly until it is reconnected"
-                    );
-                }
-                enqueue_push(
-                    &db,
-                    tenant_id,
-                    lead_id,
-                    &body,
-                    &reason,
-                    push_delay_secs(1, &reason),
-                    "lead",
-                )
-                .await;
-                record_sync(&db, lead_id, "failed", Some(&reason)).await;
-            }
-        }
+        queue_lead_event(&db, tenant_id, lead_id, "lead.captured", &lead).await;
     });
 }
 
-/// The IMPORT door: a CSV can carry thousands of rows, so this loads the switch once and walks the
-/// batch sequentially in ONE background task instead of spawning a task per row (5,000 tasks, 5,000
-/// timeouts when the hub is down). After three consecutive failures the hub is treated as down: the
-/// remaining rows are queued for retry rather than each waiting out a 10s timeout.
-const PUSH_BATCH_FAILURE_LIMIT: usize = 3;
-
+/// The IMPORT door: a CSV can carry thousands of rows. It loads the switch once and writes ONE
+/// outbox row per imported lead in a single transaction; delivery happens in the sweeper, so a
+/// hub outage during an import cannot cost a single row and cannot hold the request open either.
 pub fn spawn_leads_push(db: PgPool, tenant_id: Uuid, leads: Vec<(Uuid, LeadPayload)>) {
     if leads.is_empty() {
         return;
@@ -1053,10 +1199,15 @@ pub fn spawn_leads_push(db: PgPool, tenant_id: Uuid, leads: Vec<(Uuid, LeadPaylo
             tracing::debug!(%tenant_id, "coreswift sync off; {} imported leads stay local", leads.len());
             return;
         }
-        // Tag→list routing is loaded once for the whole batch and resolved PER ROW, since each
-        // imported lead carries its own tags.
         let routing = load_tag_routing(&db, tenant_id).await;
-        let mut consecutive_failures = 0usize;
+        let mut tx = match db.begin().await {
+            Ok(t) => t,
+            Err(e) => {
+                tracing::error!(%tenant_id, "coreswift import: begin failed ({e})");
+                return;
+            }
+        };
+        let mut queued = 0usize;
         for (lead_id, lead) in leads {
             let Some(mut body) = pushable_body(&lead) else {
                 record_sync(
@@ -1072,77 +1223,142 @@ pub fn spawn_leads_push(db: PgPool, tenant_id: Uuid, leads: Vec<(Uuid, LeadPaylo
             apply_sync_settings(&mut body, &settings);
             apply_tag_route(&mut body, route);
             let note = route_note(route);
-            if consecutive_failures >= PUSH_BATCH_FAILURE_LIMIT {
-                enqueue_push(
-                    &db,
-                    tenant_id,
-                    Some(lead_id),
-                    &body,
-                    "hub treated as down during an import; queued for retry",
-                    PUSH_BACKOFF_BASE_SECS,
-                    "lead",
-                )
-                .await;
-                record_sync(
-                    &db,
-                    Some(lead_id),
-                    "failed",
-                    Some("hub treated as down during an import; queued for retry"),
-                )
-                .await;
-                continue;
-            }
-            match push_body_to_coreswift(&db, tenant_id, &body).await {
-                Ok(true) => {
-                    consecutive_failures = 0;
-                    record_sync(&db, Some(lead_id), "pushed", note.as_deref()).await;
-                }
-                Ok(false) => {
-                    record_sync(
-                        &db,
-                        Some(lead_id),
-                        "skipped",
-                        Some("CoreSwift is not connected for this workspace"),
-                    )
-                    .await;
-                }
-                Err(e) => {
-                    consecutive_failures += 1;
-                    let reason = push_reason(&e);
-                    enqueue_push(
-                        &db,
-                        tenant_id,
-                        Some(lead_id),
-                        &body,
-                        &reason,
-                        push_delay_secs(1, &reason),
-                        "lead",
-                    )
-                    .await;
-                    record_sync(&db, Some(lead_id), "failed", Some(&reason)).await;
-                }
+            match enqueue_conn(
+                &mut tx,
+                tenant_id,
+                "lead",
+                "lead.captured",
+                Some(lead_id),
+                &body,
+                note.as_deref(),
+            )
+            .await
+            {
+                Ok(_) => queued += 1,
+                Err(e) => tracing::error!(
+                    %tenant_id,
+                    %lead_id,
+                    "coreswift import: outbox row not written ({e})"
+                ),
             }
         }
-        tracing::info!(tenant = %tenant_id, "coreswift import sync finished");
+        if let Err(e) = tx.commit().await {
+            tracing::error!(%tenant_id, "coreswift import: commit failed ({e})");
+            return;
+        }
+        tracing::info!(tenant = %tenant_id, queued, "coreswift import queued for delivery");
     });
 }
 
-/// Boot-time worker: retries queued pushes. Started from `main` next to the other background
-/// tasks; a failure inside one sweep is logged and the loop continues.
+/// Boot-time worker: rescues rows a dead process left in `sending`, then delivers due rows.
+/// Started from `main` next to the other background tasks; a failure inside one step is logged and
+/// the loop continues.
 pub fn spawn_push_retry_worker(pool: PgPool, coreswift_url: String, internal_sync_key: String) {
     tokio::spawn(async move {
         let mut ticker =
-            tokio::time::interval(std::time::Duration::from_secs(PUSH_SWEEP_INTERVAL_SECS));
+            tokio::time::interval(std::time::Duration::from_secs(sweep_interval_secs()));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
+            // THE REAPER RUNS FIRST. A row left in `sending` by a process that died mid-attempt is
+            // invisible to the claim below (`status = 'pending'` only), so without this pass it
+            // would sit there forever and the lead behind it would never reach the CRM.
+            match reap_stale_sends(&pool).await {
+                Ok(0) => {}
+                Ok(n) => tracing::warn!(
+                    rescued = n,
+                    "coreswift outbox: returned rows stuck in sending to pending (their process is gone)"
+                ),
+                Err(e) => tracing::warn!(error = %e, "coreswift outbox reaper failed"),
+            }
             match sweep_pushes_once(&pool, &coreswift_url, &internal_sync_key).await {
                 Ok(0) => {}
-                Ok(n) => tracing::info!(retried = n, "coreswift push sweep"),
-                Err(e) => tracing::warn!(error = %e, "coreswift push sweep failed"),
+                Ok(n) => tracing::info!(delivered = n, "coreswift outbox sweep"),
+                Err(e) => tracing::warn!(error = %e, "coreswift outbox sweep failed"),
             }
         }
     });
+}
+
+/// Return rows stuck in `sending` past the bound to `pending` (F-B proof 2). The claim below
+/// increments `attempt` before the HTTP call, so a rescued row gives that attempt back — a crash is
+/// not evidence the hub refused, and it must not eat the five-attempt budget. A row that is
+/// interrupted more than [`MAX_REAPS`] times is retired honestly instead of looping forever.
+async fn reap_stale_sends(pool: &PgPool) -> Result<usize, sqlx::Error> {
+    let rescued: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE coreswift_push_queue \
+            SET status = 'pending', \
+                attempt = GREATEST(attempt - 1, 0), \
+                sending_at = NULL, \
+                reaped = reaped + 1, \
+                last_error = 'the send was interrupted before it finished (the process stopped mid-attempt); retrying', \
+                next_retry_at = now() + make_interval(secs => 60) \
+          WHERE status = 'sending' \
+            AND sending_at < now() - make_interval(secs => $1) \
+            AND reaped < $2 \
+          RETURNING id",
+    )
+    .bind(STALE_SENDING_SECS as f64)
+    .bind(MAX_REAPS)
+    .fetch_all(pool)
+    .await?;
+
+    let retired = sqlx::query(
+        "UPDATE coreswift_push_queue \
+            SET status = 'failed', sending_at = NULL, \
+                last_error = 'the process was interrupted while sending this event more than 5 times; giving up rather than looping' \
+          WHERE status = 'sending' \
+            AND sending_at < now() - make_interval(secs => $1) \
+            AND reaped >= $2",
+    )
+    .bind(STALE_SENDING_SECS as f64)
+    .bind(MAX_REAPS)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if retired > 0 {
+        tracing::error!(
+            retired,
+            "coreswift outbox: rows interrupted too many times retired as failed — they are visible in the console"
+        );
+    }
+    Ok(rescued.len())
+}
+
+/// The destination document for a queued row, at the WIRE boundary.
+///
+/// The stored payload is the contract envelope; CoreSwift's contact door reads the legacy contact
+/// shape (`first_name`, `email`, `tags`, `fields`, `list_id`, `source_app`). Sending the envelope
+/// itself would auto-provision `event`/`person`/`data` as per-workspace custom fields, and the
+/// purchase door (`/api/v1/webhooks/purchase`) uses `deny_unknown_fields`, so it would answer 400.
+/// So: `data` is sent verbatim, with the stable `event_id` carried in `metadata` — the key CoreSwift
+/// explicitly treats as caller metadata rather than a custom field.
+fn destination_body(payload: &Value, event_id: Uuid) -> Value {
+    let wrapped = payload.get("event_id").is_some() && payload.get("data").is_some();
+    let mut body = if wrapped {
+        payload.get("data").cloned().unwrap_or_else(|| json!({}))
+    } else {
+        // A row written before this migration carries the bare destination body.
+        payload.clone()
+    };
+    let mut meta = body
+        .get("metadata")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    meta.insert(
+        "funnelswift_event_id".to_string(),
+        json!(event_id.to_string()),
+    );
+    if let Some(envelope_meta) = payload.get("metadata").and_then(Value::as_object) {
+        for (k, v) in envelope_meta {
+            meta.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+    }
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("metadata".to_string(), Value::Object(meta));
+    }
+    body
 }
 
 /// Claims and re-sends at most `PUSH_SWEEP_BATCH` due rows. The claim is a `FOR UPDATE SKIP
@@ -1156,22 +1372,26 @@ async fn sweep_pushes_once(
     let mut handled = 0usize;
     while handled < PUSH_SWEEP_BATCH {
         let mut tx = pool.begin().await?;
-        let claimed: Option<(Uuid, Uuid, Value, i32, i32, Option<Uuid>, String)> = sqlx::query_as(
-            "SELECT id, tenant_id, payload, attempt, max_attempts, lead_id, kind \
+        let claimed: Option<(Uuid, Uuid, Value, i32, i32, Option<Uuid>, String, Uuid)> =
+            sqlx::query_as(
+                "SELECT id, tenant_id, payload, attempt, max_attempts, lead_id, kind, event_id \
                    FROM coreswift_push_queue \
                   WHERE status = 'pending' AND attempt < max_attempts \
                     AND (next_retry_at IS NULL OR next_retry_at <= now()) \
                   ORDER BY created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED",
-        )
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some((id, tenant_id, payload, attempt, max_attempts, lead_id, kind)) = claimed else {
+            )
+            .fetch_optional(&mut *tx)
+            .await?;
+        let Some((id, tenant_id, payload, attempt, max_attempts, lead_id, kind, event_id)) =
+            claimed
+        else {
             tx.commit().await?;
             break;
         };
         let taken = sqlx::query(
-            "UPDATE coreswift_push_queue SET status = 'sending', attempt = attempt + 1 \
-             WHERE id = $1 AND status = 'pending'",
+            "UPDATE coreswift_push_queue \
+                SET status = 'sending', attempt = attempt + 1, sending_at = now() \
+              WHERE id = $1 AND status = 'pending'",
         )
         .bind(id)
         .execute(&mut *tx)
@@ -1227,6 +1447,7 @@ async fn sweep_pushes_once(
                         coreswift_url,
                         internal_sync_key,
                         &notice,
+                        event_id,
                     )
                     .await
                     {
@@ -1246,7 +1467,10 @@ async fn sweep_pushes_once(
                 }
             }
         } else {
-            match push_body_to_coreswift(pool, tenant_id, &payload).await {
+            // The stored payload is the contract envelope; the hub reads its own contact document,
+            // which `destination_body` extracts from `data` and stamps with the stable event id.
+            let body = destination_body(&payload, event_id);
+            match push_body_to_coreswift(pool, tenant_id, &body).await {
                 Ok(true) => None,
                 Ok(false) => Some("CoreSwift is not connected for this tenant".to_string()),
                 Err(e) => Some(push_reason(&e)),
@@ -1270,26 +1494,21 @@ async fn sweep_pushes_once(
             continue;
         }
         // A rejected credential is not an attempt against the hub's health: it must keep retrying
-        // (hourly) after the customer reconnects, however long that takes. Resetting the counter is
-        // what stops a revoked key from exhausting max_attempts and parking live contacts for good.
+        // (at the 6h ceiling) after the customer reconnects, however long that takes. Resetting the
+        // counter is what stops a revoked key from exhausting max_attempts and parking live contacts
+        // for good. The reset happens in the same UPDATE that records the failure.
         let rejected = reason.as_deref() == Some(REJECTED_PLAIN);
-        if rejected {
-            let _ = sqlx::query("UPDATE coreswift_push_queue SET attempt = 0 WHERE id = $1")
-                .bind(id)
-                .execute(pool)
-                .await;
-        }
 
         match reason {
             None => {
                 sqlx::query(
                     "UPDATE coreswift_push_queue SET status = 'sent', sent_at = now(), \
-                     last_error = NULL WHERE id = $1",
+                     sending_at = NULL, last_error = NULL WHERE id = $1",
                 )
                 .bind(id)
                 .execute(pool)
                 .await?;
-                // The lead said "failed" when it was queued; this retry is what makes it true.
+                // The lead said "failed" when it was queued; this delivery is what makes it true.
                 record_sync(pool, lead_id, "pushed", None).await;
             }
             Some(reason) => {
@@ -1298,25 +1517,35 @@ async fn sweep_pushes_once(
                 sqlx::query(
                     "UPDATE coreswift_push_queue \
                      SET status = CASE WHEN $2 THEN 'failed' ELSE 'pending' END, \
-                         last_error = $3, next_retry_at = now() + make_interval(secs => $4) \
+                         attempt = CASE WHEN $5 THEN 0 ELSE attempt END, \
+                         sending_at = NULL, \
+                         last_error = $3, \
+                         next_retry_at = CASE WHEN $2 THEN NULL \
+                                              ELSE now() + make_interval(secs => $4) END \
                      WHERE id = $1",
                 )
                 .bind(id)
                 .bind(exhausted)
                 .bind(reason.chars().take(500).collect::<String>())
                 .bind(delay as f64)
+                .bind(rejected)
                 .execute(pool)
                 .await?;
                 record_sync(pool, lead_id, "failed", Some(&reason)).await;
                 if exhausted {
                     tracing::error!(
                         %tenant_id,
-                        "coreswift push gave up after {attempted} attempts: {reason}"
+                        "coreswift outbox: gave up after {attempted} attempts: {reason}"
+                    );
+                } else if rejected {
+                    tracing::warn!(
+                        %tenant_id,
+                        "coreswift refused this workspace's key (401/403) - retrying at the 6h ceiling until it is reconnected"
                     );
                 } else {
                     tracing::warn!(
                         %tenant_id,
-                        "coreswift push retry {attempted} failed, next in {delay}s: {reason}"
+                        "coreswift outbox: attempt {attempted} failed, next in {delay}s: {reason}"
                     );
                 }
             }
@@ -1434,20 +1663,6 @@ async fn post_purchase(base: &str, internal_key: &str, body: &Value) -> Result<(
     Ok(())
 }
 
-/// True when a failed attempt is worth retrying: the hub was unreachable / unhealthy, or it asked
-/// us to slow down. A 4xx is the hub refusing THESE bytes (bad body, wrong buyer, workspace gone)
-/// and the same bytes will be refused again.
-fn purchase_retryable(err: &str) -> bool {
-    if err.contains("failed:") {
-        // Network/timeout from reqwest — the hub may simply be restarting.
-        return true;
-    }
-    match err.split("returned ").nth(1).and_then(|s| s.get(..3)) {
-        Some(code) => code.starts_with('5') || code == "429",
-        None => true,
-    }
-}
-
 /// Build the hub body. The buyer is the workspace OWNER, read from this app's own row at send
 /// time — the same rule CoreSwift's own plan purchase uses for its buyer.
 async fn purchase_body(
@@ -1455,6 +1670,7 @@ async fn purchase_body(
     tenant_id: Uuid,
     hub_tenant: Uuid,
     notice: &PurchaseNotice,
+    event_id: Uuid,
 ) -> Result<Value, String> {
     let owner: Option<(String, String, String, Option<String>)> = sqlx::query_as(
         "SELECT email, COALESCE(NULLIF(first_name, ''), name), COALESCE(last_name, ''), company \
@@ -1498,6 +1714,9 @@ async fn purchase_body(
             // This app's own workspace id rides along for an operator tracing one purchase; it is
             // never used by the hub to resolve the tenant.
             "funnelswift_tenant_id": tenant_id.to_string(),
+            // The contract's stable idempotency key. The hub's purchase door already dedupes on
+            // `purchase_id`; carrying the event id too keeps the envelope's promise across apps.
+            "funnelswift_event_id": event_id.to_string(),
         },
         "occurred_at": chrono::Utc::now().to_rfc3339(),
     }))
@@ -1512,6 +1731,7 @@ async fn deliver_purchase(
     base: &str,
     internal_key: &str,
     notice: &PurchaseNotice,
+    event_id: Uuid,
 ) -> Result<PurchaseOutcome, String> {
     let slug: Option<String> = sqlx::query_scalar("SELECT slug FROM tenants WHERE id = $1")
         .bind(tenant_id)
@@ -1524,15 +1744,16 @@ async fn deliver_purchase(
     let Some(hub_tenant) = resolve_hub_tenant(base, internal_key, &slug).await? else {
         return Ok(PurchaseOutcome::NoHubWorkspace(slug));
     };
-    let body = purchase_body(db, tenant_id, hub_tenant, notice).await?;
+    let body = purchase_body(db, tenant_id, hub_tenant, notice, event_id).await?;
     post_purchase(base, internal_key, &body).await?;
     Ok(PurchaseOutcome::Sent)
 }
 
 /// The queued form of a purchase: the INTENT, not a body. A body computed now would freeze the hub
 /// workspace id and the buyer's details; re-running [`deliver_purchase`] on retry re-resolves both,
-/// which is the whole reason a retry exists.
-fn purchase_intent(notice: &PurchaseNotice) -> Value {
+/// which is the whole reason a retry exists. `enqueue_in_tx` wraps this in the contract envelope, so
+/// the stored row has the same shape — and the same stable `event_id` promise — as a lead event.
+fn purchase_intent(notice: &PurchaseNotice, event_id: Uuid) -> Value {
     json!({
         "notice": {
             "purchase_id": notice.purchase_id,
@@ -1542,13 +1763,21 @@ fn purchase_intent(notice: &PurchaseNotice) -> Value {
             "amount": notice.amount,
             "stripe_event_id": notice.stripe_event_id,
             "checkout_session_id": notice.checkout_session_id,
-        }
+            // The row's own id, so the envelope and the intent agree on the idempotency key.
+            "event_id": event_id.to_string(),
+        },
+        "purchase_id": notice.purchase_id,
+        "product": PURCHASE_PRODUCT,
     })
 }
 
-/// Rebuild a [`PurchaseNotice`] from a queued row's payload.
+/// Rebuild a [`PurchaseNotice`] from a queued row's payload — the envelope's `data` for rows written
+/// since F-B, the bare intent for rows that predate it.
 fn notice_from_payload(payload: &Value) -> Option<PurchaseNotice> {
-    let n = payload.get("notice")?;
+    let n = payload
+        .get("data")
+        .and_then(|d| d.get("notice"))
+        .or_else(|| payload.get("notice"))?;
     let text = |k: &str| n.get(k).and_then(Value::as_str).map(str::to_string);
     Some(PurchaseNotice {
         purchase_id: text("purchase_id")?,
@@ -1561,75 +1790,63 @@ fn notice_from_payload(payload: &Value) -> Option<PurchaseNotice> {
     })
 }
 
-async fn enqueue_purchase(
-    db: &PgPool,
-    tenant_id: Uuid,
-    notice: &PurchaseNotice,
-    error: &str,
-    delay_secs: i64,
-) {
-    enqueue_push(
-        db,
+/// Write the purchase's outbox row. Delivery is the sweeper's job, exactly as it is for a lead:
+/// the Stripe webhook must not wait on (or be failed by) the CRM.
+async fn enqueue_purchase(db: &PgPool, tenant_id: Uuid, notice: &PurchaseNotice) -> Option<Uuid> {
+    let event_id = Uuid::new_v4();
+    let body = purchase_intent(notice, event_id);
+    let mut tx = match db.begin().await {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::error!(%tenant_id, "coreswift outbox: purchase begin failed ({e})");
+            return None;
+        }
+    };
+    let queued = enqueue_in_tx(
+        &mut tx,
         tenant_id,
-        None,
-        &purchase_intent(notice),
-        error,
-        delay_secs,
         "purchase",
+        "purchase.completed",
+        None,
+        &body,
+        None,
     )
     .await;
+    if let Err(e) = tx.commit().await {
+        tracing::error!(%tenant_id, "coreswift outbox: purchase commit failed ({e})");
+        return None;
+    }
+    queued
 }
 
-/// Fire-and-forget wrapper called by the Stripe success arm AFTER `set_active_plan` committed.
+/// Durable enqueue called by the Stripe success arm AFTER `set_active_plan` committed.
 ///
-/// Nothing here can fail the webhook: a missing CRM workspace, an unreachable hub and a refused
-/// body are all logged with the purchase id, and a retryable one is queued. The customer already
-/// paid; the plan is what they bought, the CRM card is an extra.
+/// Nothing here can fail the webhook: the row is written (or the failure is logged with the
+/// purchase id), and the sweeper delivers it on the contract ladder. The customer already paid; the
+/// plan is what they bought, the CRM card is an extra — but it is now an extra that cannot be
+/// silently lost between two processes.
 pub fn spawn_purchase_push(
     db: PgPool,
     tenant_id: Uuid,
-    coreswift_url: String,
-    internal_sync_key: String,
+    _coreswift_url: String,
+    _internal_sync_key: String,
     notice: PurchaseNotice,
 ) {
     tokio::spawn(async move {
         let purchase_id = notice.purchase_id.clone();
-        match deliver_purchase(&db, tenant_id, &coreswift_url, &internal_sync_key, &notice).await {
-            Ok(PurchaseOutcome::Sent) => tracing::info!(
+        match enqueue_purchase(&db, tenant_id, &notice).await {
+            Some(event_id) => tracing::info!(
                 %tenant_id,
                 purchase = %purchase_id,
                 plan = %notice.plan_slug,
-                "purchase pushed to the CoreSwift CRM (buyer's card carries the product tag)"
+                %event_id,
+                "purchase queued for the CoreSwift CRM (buyer's card carries the product tag)"
             ),
-            Ok(PurchaseOutcome::NoHubWorkspace(slug)) => tracing::warn!(
+            None => tracing::error!(
                 %tenant_id,
                 purchase = %purchase_id,
-                slug = %slug,
-                "purchase not pushed: CoreSwift has no workspace with this slug, so there is no CRM card to tag"
+                "purchase CRM hand-off NOT queued — the plan is active but the CRM card will not appear"
             ),
-            Ok(PurchaseOutcome::NoTenant) => tracing::warn!(
-                %tenant_id,
-                purchase = %purchase_id,
-                "purchase not pushed: the workspace no longer exists"
-            ),
-            Err(e) => {
-                if purchase_retryable(&e) {
-                    // The INTENT is queued, not a body: the retry re-resolves the hub workspace
-                    // and re-reads the buyer, so a hub that was merely restarting is honoured.
-                    enqueue_purchase(&db, tenant_id, &notice, &e, push_delay_secs(1, &e)).await;
-                    tracing::warn!(
-                        %tenant_id,
-                        purchase = %purchase_id,
-                        "purchase push queued for retry after: {e}"
-                    );
-                } else {
-                    tracing::warn!(
-                        %tenant_id,
-                        purchase = %purchase_id,
-                        "purchase push refused (not retryable): {e}"
-                    );
-                }
-            }
         }
     });
 }
@@ -2336,5 +2553,91 @@ mod autoconnect_arms {
         );
         assert!(hub_list_pairs(&json!({"lists":[]})).is_empty());
         assert!(hub_list_pairs(&json!({"nope":true})).is_empty());
+    }
+
+    /// The contract ladder (F-B): five rungs, and the delay AFTER attempt N is the next rung —
+    /// 1m before the first send, then 5m / 30m / 2h / 6h. A rejected credential waits the ceiling.
+    #[test]
+    fn ladder_is_the_contract_ladder() {
+        assert_eq!(PUSH_LADDER_SECS, [60, 300, 1800, 7200, 21600]);
+        assert_eq!(PUSH_MAX_ATTEMPTS, 5);
+        assert_eq!(ladder_delay_after_failure(1), 300);
+        assert_eq!(ladder_delay_after_failure(2), 1800);
+        assert_eq!(ladder_delay_after_failure(3), 7200);
+        assert_eq!(ladder_delay_after_failure(4), 21600);
+        // Out-of-range values clamp to the last rung rather than panicking.
+        assert_eq!(ladder_delay_after_failure(9), 21600);
+        assert_eq!(push_delay_secs(1, REJECTED_PLAIN), 21600);
+        assert_eq!(push_delay_secs(1, "Hub returned 502"), 300);
+    }
+
+    /// The stored payload is the contract envelope; the destination body is still the legacy
+    /// contact document, and the stable event id rides in `metadata` (the one key CoreSwift treats
+    /// as caller metadata rather than a custom field).
+    #[test]
+    fn envelope_wraps_the_legacy_body_at_the_wire_boundary() {
+        let tenant = Uuid::new_v4();
+        let event_id = Uuid::new_v4();
+        let legacy = json!({
+            "first_name": "Ada",
+            "last_name": "Lovelace",
+            "email": "ada@example.com",
+            "phone": "+15550100",
+            "tags": ["funnelswift-lead"],
+            "source_app": "funnelswift",
+            "fields": {"funnel_slug": "spring"},
+        });
+        let stored = event_envelope(
+            "lead.captured",
+            event_id,
+            tenant,
+            "2026-12-07T12:00:00Z",
+            &legacy,
+            None,
+        );
+        // The envelope carries every contract key.
+        assert_eq!(stored["event"], "lead.captured");
+        assert_eq!(stored["event_id"], event_id.to_string());
+        assert_eq!(stored["workspace_id"], tenant.to_string());
+        assert_eq!(stored["occurred_at"], "2026-12-07T12:00:00Z");
+        assert_eq!(stored["source_app"], "funnelswift");
+        assert_eq!(stored["person"]["email"], "ada@example.com");
+        assert_eq!(stored["data"], legacy);
+
+        // The wire document is the legacy body + metadata.event id, never the envelope itself
+        // (CoreSwift auto-provisions unknown top-level keys as custom fields, and its purchase
+        // door refuses unknown fields outright).
+        let wire = destination_body(&stored, event_id);
+        assert_eq!(wire["first_name"], "Ada");
+        assert_eq!(wire["email"], "ada@example.com");
+        assert_eq!(wire["tags"], json!(["funnelswift-lead"]));
+        assert_eq!(wire["fields"]["funnel_slug"], "spring");
+        assert_eq!(
+            wire["metadata"]["funnelswift_event_id"],
+            event_id.to_string()
+        );
+        assert!(wire.get("event").is_none());
+        assert!(wire.get("person").is_none());
+
+        // A row written before this migration is the bare body; it still gains the event id.
+        let legacy_row = legacy.clone();
+        let wire_old = destination_body(&legacy_row, event_id);
+        assert_eq!(wire_old["first_name"], "Ada");
+        assert_eq!(
+            wire_old["metadata"]["funnelswift_event_id"],
+            event_id.to_string()
+        );
+    }
+
+    /// A purchase intent is read from the envelope's `data` and from the pre-F-B bare shape, so a
+    /// row queued before the deploy still delivers after it.
+    #[test]
+    fn purchase_notice_reads_both_payload_shapes() {
+        let notice = json!({"purchase_id": "pi_1", "plan_slug": "pro", "plan_name": "Pro"});
+        let wrapped = json!({"event":"purchase.completed","data":{"notice": notice}});
+        let bare = json!({"notice": notice});
+        assert_eq!(notice_from_payload(&wrapped).unwrap().purchase_id, "pi_1");
+        assert_eq!(notice_from_payload(&bare).unwrap().purchase_id, "pi_1");
+        assert!(notice_from_payload(&json!({"nope": true})).is_none());
     }
 }

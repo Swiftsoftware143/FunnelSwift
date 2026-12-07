@@ -83,6 +83,78 @@ pub async fn coreswift_status(
     })))
 }
 
+/// GET /api/v1/integrations/coreswift/events — the per-event delivery state (contract §3/§5).
+///
+/// WHY (F-B, kanban t_5a156c82): every capture's CoreSwift hand-off now lives in
+/// `coreswift_push_queue`, so "did this lead reach my CRM, and if not, why" has to be answerable
+/// from the console — not by reading the app log. The read is tenant-scoped by the caller's token,
+/// newest first, and carries the stable `event_id` a person can quote to support.
+pub async fn coreswift_events(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> AppResult<Json<Value>> {
+    let tenant_id = tenant_of(&auth)?;
+    let limit: i64 = q
+        .get("limit")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(20)
+        .clamp(1, 100);
+
+    let events: Vec<Value> = sqlx::query_scalar(
+        "SELECT json_build_object(
+                    'id', id,
+                    'event_id', event_id,
+                    'lead_id', lead_id,
+                    'kind', kind,
+                    'event', event,
+                    'status', status,
+                    'attempt', attempt,
+                    'max_attempts', max_attempts,
+                    'next_retry_at', next_retry_at,
+                    'last_error', last_error,
+                    'created_at', created_at,
+                    'sent_at', sent_at)
+           FROM coreswift_push_queue
+          WHERE tenant_id = $1
+          ORDER BY created_at DESC, id DESC
+          LIMIT $2",
+    )
+    .bind(tenant_id)
+    .bind(limit)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(AppError::Database)?;
+
+    // Two numbers the screen shows above the table: how much is still moving, and how much has
+    // stopped. Both are a read of the same rows, so they can never disagree with the list.
+    let queued: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM coreswift_push_queue \
+          WHERE tenant_id = $1 AND status IN ('pending', 'sending')",
+    )
+    .bind(tenant_id)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or(0);
+    let failed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM coreswift_push_queue \
+          WHERE tenant_id = $1 AND status = 'failed'",
+    )
+    .bind(tenant_id)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or(0);
+
+    Ok(Json(json!({
+        "events": events,
+        "returned": events.len(),
+        "queued": queued,
+        "failed": failed,
+        "ladder": coreswift::PUSH_LADDER_SECS,
+        "max_attempts": coreswift::PUSH_MAX_ATTEMPTS,
+    })))
+}
+
 /// POST /api/v1/integrations/coreswift/connect — connect this workspace to CoreSwift without a key.
 ///
 /// WHY (kanban t_b7ec3e0d): for a company we own BOTH SIDES of, asking the customer to hunt for an

@@ -1053,47 +1053,40 @@ button:disabled{{opacity:.6;cursor:default}}
         .into_response()
 }
 
-/// The public funnel door's CoreSwift hand-off (kanban t_934b3a07). One place, so the new-lead arm
+/// The public funnel door's CoreSwift payload (kanban t_934b3a07). One place, so the new-lead arm
 /// and the repeat-submission arm cannot drift apart: both describe the same capture.
 ///
 /// The form answers the workspace stored (`custom_fields`: funnel id + slug) are mapped into the
-/// hub's `fields`, which is what turns them into columns on the contact instead of being lost —
-/// the Zapier property the owner asked for.
+/// hub's `fields`, which is what turns them into columns on the contact instead of being lost — the
+/// Zapier property the owner asked for. F-B: this now only BUILDS the payload; the caller queues it
+/// in the same transaction as the lead row.
 #[allow(clippy::too_many_arguments)] // the arguments are the capture's own fields; a struct would be one call-site's noise
-fn push_public_funnel_lead(
-    state: &AppState,
-    tenant_id: Uuid,
-    lead_id: Uuid,
+fn public_funnel_lead(
     name: String,
     email: Option<String>,
     phone: Option<String>,
     custom_fields: Value,
     tags: Vec<String>,
-) {
-    crate::coreswift::spawn_lead_push(
-        state.pool.clone(),
-        tenant_id,
-        Some(lead_id),
-        crate::coreswift::LeadPayload {
-            email,
-            phone,
-            name: Some(name),
-            source: Some("funnel".to_string()),
-            // The product pick, so the hub applies `<Product> Prospect` and its tag trigger starts
-            // the onboarding campaign. An un-picked capture sends no tag and enrols nobody.
-            tags,
-            fields: custom_fields
-                .as_object()
-                .map(|o| {
-                    o.iter()
-                        .filter(|(_, v)| !v.is_null())
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            ..Default::default()
-        },
-    );
+) -> crate::coreswift::LeadPayload {
+    crate::coreswift::LeadPayload {
+        email,
+        phone,
+        name: Some(name),
+        source: Some("funnel".to_string()),
+        // The product pick, so the hub applies `<Product> Prospect` and its tag trigger starts the
+        // onboarding campaign. An un-picked capture sends no tag and enrols nobody.
+        tags,
+        fields: custom_fields
+            .as_object()
+            .map(|o| {
+                o.iter()
+                    .filter(|(_, v)| !v.is_null())
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        ..Default::default()
+    }
 }
 
 /// `POST /funnel/:slug/submit` — the public opt-in form on a shared funnel page.
@@ -1243,9 +1236,24 @@ pub async fn submit_funnel_lead(
     .fetch_optional(&state.pool)
     .await?;
 
+    let outbox_lead = public_funnel_lead(
+        name.clone(),
+        email.clone(),
+        phone.clone(),
+        custom_fields.clone(),
+        picked_tag.clone().into_iter().collect(),
+    );
+    // F-B: the decision is a READ; the row is written inside each arm's capture transaction below.
+    let outbox = crate::coreswift::lead_event(&state.pool, tenant_id, &outbox_lead).await;
+
     if let Some(existing_id) = existing_lead {
+        if let crate::coreswift::LeadEvent::Skipped(reason) = &outbox {
+            crate::coreswift::record_sync(&state.pool, Some(existing_id), "skipped", Some(reason))
+                .await;
+        }
         // A returning picker keeps their earlier tags and gains this product's tag once.
         let tag_json = picked_tag.as_ref().map(|t| json!([t]));
+        let mut tx = state.pool.begin().await?;
         sqlx::query(
             "UPDATE leads SET name = $2, phone = COALESCE($3, phone),
                     tags = CASE
@@ -1262,25 +1270,28 @@ pub async fn submit_funnel_lead(
         .bind(&phone)
         .bind(&tag_json)
         .bind(&custom_fields)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+        // The repeat is the same capture — but it may be the first one that happens after the
+        // workspace switched CoreSwift sync on, so it gets its own queued event. The hub upserts on
+        // email, so a repeat can never create a second contact.
+        if let crate::coreswift::LeadEvent::Body { body, note } = &outbox {
+            crate::coreswift::enqueue_in_tx(
+                &mut tx,
+                tenant_id,
+                "lead",
+                "lead.captured",
+                Some(existing_id),
+                body,
+                note.as_deref(),
+            )
+            .await;
+        }
+        tx.commit().await?;
         tracing::info!(
             tenant = %tenant_id,
             funnel = %funnel_id,
             "repeat funnel submission refreshed the existing lead"
-        );
-        // The repeat is the same capture — but it may be the first one that happens after the
-        // workspace switched CoreSwift sync on, so it gets the same (idempotent: the hub upserts
-        // on email) push. kanban t_934b3a07.
-        push_public_funnel_lead(
-            &state,
-            tenant_id,
-            existing_id,
-            name.clone(),
-            email.clone(),
-            phone.clone(),
-            custom_fields.clone(),
-            picked_tag.clone().into_iter().collect(),
         );
         return Ok((StatusCode::CREATED, Json(json!({ "status": "ok" }))));
     }
@@ -1303,6 +1314,7 @@ pub async fn submit_funnel_lead(
     } else {
         json!(tag_names)
     };
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         r#"INSERT INTO leads (id, tenant_id, name, email, phone, source, status, tags, custom_fields)
            VALUES ($1, $2, $3, $4, $5, 'funnel', 'new', $6, $7)"#,
@@ -1314,8 +1326,26 @@ pub async fn submit_funnel_lead(
     .bind(&phone)
     .bind(&tag_json)
     .bind(&custom_fields)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+    // F-B: the outbox row commits with the lead. A crash between capture and send can no longer
+    // drop the visitor's CRM contact, because the row that will be sent IS this commit.
+    if let crate::coreswift::LeadEvent::Body { body, note } = &outbox {
+        crate::coreswift::enqueue_in_tx(
+            &mut tx,
+            tenant_id,
+            "lead",
+            "lead.captured",
+            Some(lead_id),
+            body,
+            note.as_deref(),
+        )
+        .await;
+    }
+    tx.commit().await?;
+    if let crate::coreswift::LeadEvent::Skipped(reason) = &outbox {
+        crate::coreswift::record_sync(&state.pool, Some(lead_id), "skipped", Some(reason)).await;
+    }
 
     // A captured lead is a captured lead, whichever door it came through: the same `lead.created`
     // event every other writer of a `leads` row emits.
@@ -1347,20 +1377,9 @@ pub async fn submit_funnel_lead(
     .await;
 
     // THE PUBLIC FORM DOOR (kanban t_934b3a07). This was the one lead-creating door with NO
-    // CoreSwift push at all, so a visitor who opted in on a funnel page — the app's primary public
-    // capture surface — never reached the customer's CRM unless a human pressed push. Same
-    // best-effort contract as every other door: the capture is already stored, and the workspace's
-    // switch decides (absent = off).
-    push_public_funnel_lead(
-        &state,
-        tenant_id,
-        lead_id,
-        name.clone(),
-        email.clone(),
-        phone.clone(),
-        custom_fields.clone(),
-        tag_names,
-    );
+    // CoreSwift push at all, so a visitor who opted in on a funnel page never reached the customer's
+    // CRM unless a human pressed push. The hand-off is now queued in the capture's own transaction
+    // above (F-B), so this arm never POSTs and the sweeper delivers it.
 
     // TELL THE OWNER (2026-11-01). The lead is written and the webhook has fired; without this the
     // owner only found out by opening the panel. Best effort by design: a mail problem must never

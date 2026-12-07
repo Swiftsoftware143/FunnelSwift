@@ -61,7 +61,7 @@
 //! Profile screen. It is a plain `require_auth` route scoped to the SESSION's tenant (no id in the
 //! path), so the public and internal buckets did NOT move: only the numbers.
 //!
-//! 236 `.route(..)` mounts / 236 unique paths, classified three ways:
+//! 265 `.route(..)` mounts / 265 unique paths, classified three ways (re-measured 2026-12-07):
 //!
 //! (The 2026-11-06 recount also folds in TWO public `/api` mounts that the same day's contact-page
 //! work landed without bumping this census — `POST /api/v1/public/support-request` (a visitor with
@@ -90,16 +90,16 @@
 //! below. This test is the guard that says so out loud.)
 //!
 //! ```text
-//!  209 mounts  /api/**           209 unique paths, no duplicate (the retired
+//!  233 mounts  /api/**           233 unique paths, no duplicate (the retired
 //!                                 `/api/v1/linkedin/auth` pair — POST + DELETE on one path — was
 //!                                 the last duplicate; the stub trio is gone, 2026-11-10)
-//!     24        public            -> PUBLIC_ROUTES below (the two card-QR image READs
+//!     26        public            -> PUBLIC_ROUTES below (the two card-QR image READs
 //!                                    joined them on 2026-10-21: a QR is fetched by a bare
 //!                                    `<img src>` that carries no Authorization header; the
 //!                                    public price list joined on 2026-10-30, the anonymous
 //!                                    help desk pair on 2026-11-06)
 //!      3        internal          -> INTERNAL_ROUTES below (own shared key at the boundary)
-//!    182        private           -> require_auth: app JWT, tenant-status checked
+//!    204        private           -> require_auth: app JWT, tenant-status checked
 //!                                    (44 of them `/api/v1/admin/**` = the operator surface,
 //!                                     additionally role-checked by admin_surface_denied)
 //!    26 mounts   served surfaces   -> SSR card/funnel pages, public lead + unlock POSTs,
@@ -672,7 +672,13 @@ mod tests {
             // the tenant from the credential and scopes the UPDATE by `tenant_id`, so `private`:
             // 264 mounts, 264 unique, 232 on the API surface, 26 public, 3 internal, 203 private,
             // 32 served.
-            (264, 264, 232, 26, 3, 203, 32),
+            // 2026-12-07 (kanban t_5a156c82, F-B outbox + stale-sending reaper): +1 mounted API
+            // route, PRIVATE — `GET /api/v1/integrations/coreswift/events` (the console's per-event
+            // hand-off log: status, attempt N/5, the destination's own last_error and the optional
+            // `limit`). Session-scoped like its siblings and reads only the caller's workspace, so
+            // `private`: 265 mounts, 265 unique, 233 on the API surface, 26 public, 3 internal,
+            // 204 private, 32 served.
+            (265, 265, 233, 26, 3, 204, 32),
             "the census in the module docs no longer matches the router"
         );
     }

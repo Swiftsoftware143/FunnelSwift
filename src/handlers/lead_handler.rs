@@ -256,11 +256,35 @@ pub async fn create_lead(
     let lead_id = Uuid::new_v4();
     // The user account this lead flows through — the affiliate attribution anchor.
     let created_by = Uuid::parse_str(&auth.user_id).ok();
-    // The tags this create will end up storing (the typed ones plus the ones picked by id, resolved
-    // below). Captured here because the INSERT consumes `req.tags`, and the CoreSwift sync further
-    // down maps the SAME tag list into the CRM (kanban t_934b3a07).
+    // kanban t_d4ce013c: the served lead form's tag picker posts the picked tags BY ID (`tag_ids`),
+    // and this route bound no such field — nothing denies unknown fields, so serde dropped it and an
+    // operator could pick a system tag, watch the save answer 201, and store nothing. Resolve the ids
+    // with the SAME predicate `POST /api/v1/leads/:id/tags` uses and run them through
+    // `apply_lead_tags`, the ONE writer of `leads.tags`.
+    //
+    // Resolved BEFORE the capture transaction (it is a read) so the CoreSwift hand-off queued inside
+    // that transaction carries the same tag list the lead will end up with.
+    let created_tag_names = resolve_tag_ids(&state.pool, tenant_id, req.tag_ids.as_deref()).await?;
     let mut synced_tags: Vec<String> = req.tags.clone().unwrap_or_default();
+    synced_tags.extend(created_tag_names.iter().cloned());
+    let outbox_lead = crate::coreswift::LeadPayload {
+        email: req.email.as_deref().map(str::to_string),
+        phone: req.phone.as_deref().map(str::to_string),
+        name: Some(display_name.clone()),
+        company: req.company.as_deref().map(str::to_string),
+        tags: synced_tags.clone(),
+        source: req.source.as_deref().map(str::to_string),
+        list_id: None,
+        fields: req
+            .custom_fields
+            .as_ref()
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default(),
+    };
+    let outbox = crate::coreswift::lead_event(&state.pool, tenant_id, &outbox_lead).await;
 
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         r#"INSERT INTO leads (id, tenant_id, first_name, last_name, name, email, phone, company, source, stage, tags, custom_fields, notes, assigned_to, created_by)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE(NULLIF(TRIM($10), ''), 'New'), $11, $12, $13, $14, $15)"#,
@@ -275,24 +299,30 @@ pub async fn create_lead(
     .bind(&req.company)
     .bind(&req.source)
     .bind(&req.stage)
-    .bind(req.tags.map(|t| serde_json::Value::Array(t.into_iter().map(serde_json::Value::String).collect())))
+    .bind(req.tags.clone().map(|t| serde_json::Value::Array(t.into_iter().map(serde_json::Value::String).collect())))
     .bind(&req.custom_fields)
     .bind(req.notes.as_deref().map(crate::security::lead_fields::strip_nul))
     .bind(req.assigned_to)
     .bind(created_by)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+    if let crate::coreswift::LeadEvent::Body { body, note } = &outbox {
+        crate::coreswift::enqueue_in_tx(
+            &mut tx,
+            tenant_id,
+            "lead",
+            "lead.captured",
+            Some(lead_id),
+            body,
+            note.as_deref(),
+        )
+        .await;
+    }
+    tx.commit().await?;
+    if let crate::coreswift::LeadEvent::Skipped(reason) = &outbox {
+        crate::coreswift::record_sync(&state.pool, Some(lead_id), "skipped", Some(reason)).await;
+    }
 
-    // kanban t_d4ce013c: the served lead form's tag picker posts the picked tags BY ID (`tag_ids`),
-    // and this route bound no such field — nothing denies unknown fields, so serde dropped it and an
-    // operator could pick a system tag, watch the save answer 201, and store nothing. Resolve the ids
-    // with the SAME predicate `POST /api/v1/leads/:id/tags` uses (system tags are offered to every
-    // workspace by GET /api/v1/tags, so they must resolve here too — the 669a2a7 fix) and run them
-    // through `apply_lead_tags`, the ONE writer of `leads.tags`. ARM (a) of the card, chosen by
-    // measurement: arm (b) would need this create to return first and a second POST to
-    // /api/v1/leads/:id/tags afterwards, i.e. a second round trip AND a lead that is already saved
-    // with no tags if that call fails.
-    let created_tag_names = resolve_tag_ids(&state.pool, tenant_id, req.tag_ids.as_deref()).await?;
     if !created_tag_names.is_empty() {
         apply_lead_tags(
             &state,
@@ -305,7 +335,6 @@ pub async fn create_lead(
         )
         .await?;
     }
-    synced_tags.extend(created_tag_names.iter().cloned());
 
     // Outbound webhook delivery (kanban t_431faa99): the console's own Create Lead is a writer of a
     // `leads` row like any capture path, so it emits the same `lead.created`. Emitted AFTER the tag
@@ -379,32 +408,9 @@ pub async fn create_lead(
     });
 
     // Best-effort push to CoreSwift CRM — the ONE CoreSwift path is the tenant BYOK client in
-    // `crate::coreswift` (fleet standard 2026-09-20). The previous env/internal-shared-key push
-    // was replaced: credentials belong to the tenant, not to a global paste.
-    //
-    // kanban t_934b3a07: the workspace's OWN switch decides (absent = off), the lead row carries
-    // the outcome, and the capture's tags/custom fields are mapped through so a panel-created lead
-    // lands in the CRM with the same shape it has here.
-    crate::coreswift::spawn_lead_push(
-        state.pool.clone(),
-        tenant_id,
-        Some(lead_id),
-        crate::coreswift::LeadPayload {
-            email: req.email.as_deref().map(str::to_string),
-            phone: req.phone.as_deref().map(str::to_string),
-            name: Some(display_name.clone()),
-            company: req.company.as_deref().map(str::to_string),
-            tags: synced_tags,
-            source: req.source.as_deref().map(str::to_string),
-            list_id: None,
-            fields: req
-                .custom_fields
-                .as_ref()
-                .and_then(|v| v.as_object())
-                .cloned()
-                .unwrap_or_default(),
-        },
-    );
+    // `crate::coreswift` (fleet standard 2026-09-20). kanban t_934b3a07: the workspace's OWN switch
+    // decides (absent = off) and the lead row carries the outcome. F-B: the hand-off was queued in
+    // the capture transaction above, so this route never POSTs.
 
     // The tag→free-account outcome, in the answer the console's Save already reads. The tag write
     // answers 201 whether the sibling minted a workspace or refused the address, so without this
@@ -995,19 +1001,26 @@ pub async fn update_lead_stage(
     .await
     {
         Ok(Some((name, email, company, phone))) => {
-            crate::coreswift::spawn_lead_push(
-                state.pool.clone(),
-                tenant_id,
-                Some(id),
-                crate::coreswift::LeadPayload {
-                    email,
-                    phone,
-                    name: Some(name),
-                    company,
-                    source: Some("stage_change".to_string()),
-                    ..Default::default()
-                },
-            );
+            // F-B: durable enqueue, no POST from the request path. A stage change is a lead UPDATE,
+            // not a capture, so it carries the contract's `lead.updated` event word.
+            let pool = state.pool.clone();
+            tokio::spawn(async move {
+                crate::coreswift::queue_lead_event(
+                    &pool,
+                    tenant_id,
+                    Some(id),
+                    "lead.updated",
+                    &crate::coreswift::LeadPayload {
+                        email,
+                        phone,
+                        name: Some(name),
+                        company,
+                        source: Some("stage_change".to_string()),
+                        ..Default::default()
+                    },
+                )
+                .await;
+            });
         }
         Ok(None) => {}
         Err(e) => tracing::warn!(

@@ -2933,7 +2933,19 @@ pub async fn submit_lead(
         .fetch_optional(&state.pool)
         .await?;
 
+    // F-B: decide the CRM hand-off before the capture transaction, then write its row inside it.
+    let outbox_lead = crate::coreswift::LeadPayload {
+        email: email.clone(),
+        phone: phone.clone(),
+        name: Some(name.clone()),
+        company: company.clone(),
+        source: Some("kinetic_card".to_string()),
+        ..Default::default()
+    };
+    let outbox = crate::coreswift::lead_event(&state.pool, tenant_id, &outbox_lead).await;
+
     let lead_id = Uuid::new_v4();
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         r#"INSERT INTO leads (id, tenant_id, name, email, phone, company, source, status, notes, custom_fields, created_by)
            VALUES ($1, $2, $3, $4, $5, $6, 'kinetic_card', 'new', $7, $8, $9)"#,
@@ -2947,8 +2959,24 @@ pub async fn submit_lead(
     .bind(&notes)
     .bind(&custom_fields)
     .bind(owner)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+    if let crate::coreswift::LeadEvent::Body { body, note } = &outbox {
+        crate::coreswift::enqueue_in_tx(
+            &mut tx,
+            tenant_id,
+            "lead",
+            "lead.captured",
+            Some(lead_id),
+            body,
+            note.as_deref(),
+        )
+        .await;
+    }
+    tx.commit().await?;
+    if let crate::coreswift::LeadEvent::Skipped(reason) = &outbox {
+        crate::coreswift::record_sync(&state.pool, Some(lead_id), "skipped", Some(reason)).await;
+    }
 
     // Outbound webhook delivery (kanban t_431faa99): a Kinetic card submission is a captured lead,
     // so it emits the same `lead.created` as every other writer of a `leads` row.
@@ -3119,21 +3147,8 @@ pub async fn submit_lead(
     }
 
     // INBOUND CoreSwift push (fleet standard 2026-09-20 §R2): every captured opt-in must be able
-    // to land in CoreSwift as a contact. Fire-and-forget, and a no-op unless the workspace switched
-    // sync ON (kanban t_934b3a07 — absent means off) and holds a `coreswift` BYOK key.
-    crate::coreswift::spawn_lead_push(
-        state.pool.clone(),
-        tenant_id,
-        Some(lead_id),
-        crate::coreswift::LeadPayload {
-            email,
-            phone,
-            name: Some(name),
-            company,
-            source: Some("kinetic_card".to_string()),
-            ..Default::default()
-        },
-    );
+    // to land in CoreSwift as a contact. Queued in the capture's own transaction above (F-B), so
+    // this door never POSTs; a workspace with sync off has no row and nothing is sent.
 
     Ok((
         StatusCode::CREATED,

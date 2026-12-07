@@ -411,6 +411,36 @@ pub async fn handle_web_to_lead(
     };
 
     let id = Uuid::new_v4();
+    // F-B (2026-12-07): the lead and its CRM hand-off commit TOGETHER. The old flow inserted the
+    // lead here and POSTed from a detached task, so a process that died between the two left the
+    // lead in FunnelSwift with nothing anywhere saying its CRM contact was missing. The outbox row
+    // is now written in this same transaction, and the sweeper is the only sender.
+    let outbox_lead = crate::coreswift::LeadPayload {
+        email: payload
+            .get("email")
+            .and_then(|v| v.as_str())
+            .map(String::from),
+        phone: payload
+            .get("phone")
+            .and_then(|v| v.as_str())
+            .map(String::from),
+        name: payload
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(String::from),
+        company: payload
+            .get("company")
+            .and_then(|v| v.as_str())
+            .map(String::from),
+        tags: tag_names.clone(),
+        source: Some("web_to_lead".to_string()),
+        ..Default::default()
+    };
+    let outbox = crate::coreswift::lead_event(&state.pool, tenant_id, &outbox_lead).await;
+    if let crate::coreswift::LeadEvent::Skipped(reason) = &outbox {
+        crate::coreswift::record_sync(&state.pool, Some(id), "skipped", Some(reason)).await;
+    }
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         "INSERT INTO leads (id, tenant_id, name, email, phone, company, source, status, created_by, tags) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, 'new', $8, $9)",
@@ -441,8 +471,23 @@ pub async fn handle_web_to_lead(
     .bind(&source)
     .bind(affiliate_user)
     .bind(&tags_json)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+    // The row and the lead commit together (F-B). A queue failure is logged inside `enqueue_in_tx`
+    // and leaves the capture intact rather than losing the lead over CRM plumbing.
+    if let crate::coreswift::LeadEvent::Body { body, note } = &outbox {
+        crate::coreswift::enqueue_in_tx(
+            &mut tx,
+            tenant_id,
+            "lead",
+            "lead.captured",
+            Some(id),
+            body,
+            note.as_deref(),
+        )
+        .await;
+    }
+    tx.commit().await?;
 
     // THE KEYSTONE STEP: stamping the tag is what CREDITS the affiliate. Without this call the tag
     // would be pure decoration — the lead would carry it and no commission would ever exist.
@@ -495,36 +540,10 @@ pub async fn handle_web_to_lead(
     )
     .await;
 
-    // INBOUND CoreSwift push (fleet standard 2026-09-20 §R2): every captured opt-in must be
-    // able to land in CoreSwift as a contact. Fire-and-forget: the visitor's submission above
-    // already succeeded, and this is a no-op unless the workspace switched sync ON (kanban
-    // t_934b3a07 — absent means off) and holds a `coreswift` BYOK key.
-    crate::coreswift::spawn_lead_push(
-        state.pool.clone(),
-        tenant_id,
-        Some(id),
-        crate::coreswift::LeadPayload {
-            email: payload
-                .get("email")
-                .and_then(|v| v.as_str())
-                .map(String::from),
-            phone: payload
-                .get("phone")
-                .and_then(|v| v.as_str())
-                .map(String::from),
-            name: payload
-                .get("name")
-                .and_then(|v| v.as_str())
-                .map(String::from),
-            company: payload
-                .get("company")
-                .and_then(|v| v.as_str())
-                .map(String::from),
-            tags: tag_names.clone(),
-            source: Some("web_to_lead".to_string()),
-            ..Default::default()
-        },
-    );
+    // INBOUND CoreSwift push (fleet standard 2026-09-20 §R2): every captured opt-in must be able
+    // to land in CoreSwift as a contact. The hand-off was queued in the SAME transaction as the
+    // lead above (F-B), so this path never POSTs: the sweeper delivers it on the contract ladder.
+    // A workspace whose switch is off (absent = off) has no row and nothing is sent.
     Ok((
         StatusCode::CREATED,
         Json(json!({

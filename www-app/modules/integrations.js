@@ -314,7 +314,15 @@ function csSyncCard(root){
    +'<div id="cs-route"></div>'
    +'<button id="cs-route-add" class="btn" style="margin-top:6px">+ Add routing rule</button>'
    +'<button id="cs-route-save" class="btn" style="margin-top:6px">Save routing</button> <span id="cs-route-msg" style="font-size:13px;margin-left:8px"></span></div>'
-   +'<button id="cs-save" class="btn">Save</button> <span id="cs-msg" style="font-size:13px;margin-left:8px"></span>';
+   +'<button id="cs-save" class="btn">Save</button> <span id="cs-msg" style="font-size:13px;margin-left:8px"></span>'
+   // F-B (kanban t_5a156c82): the per-event delivery state. Every capture queues a hand-off in the
+   // same transaction as the lead, and the background job sends it on the contract ladder — so this
+   // table is where a customer sees what happened to a given lead's CRM contact, including the
+   // destination's own last error, without anyone reading an app log.
+   +'<div style="margin:14px 0 4px;border-top:1px solid #e2e8f0;padding-top:10px">'
+   +'<label style="font-size:13px;font-weight:600">Recent hand-offs to CoreSwift</label>'
+   +'<div style="font-size:12px;opacity:.7;margin:2px 0 6px">A captured lead is queued the moment it is saved; the background job sends it. A failed hand-off is retried 5 times — 1m, 5m, 30m, 2h, 6h — and the destination\\u2019s own reason is shown here. <button id="cs-ev-refresh" class="btn" style="margin-left:6px">Refresh</button></div>'
+   +'<div id="cs-ev"></div></div>';
   root.appendChild(wrap);
   var storedList="";
   function mapRow(from,to){
@@ -463,6 +471,29 @@ function csSyncCard(root){
       $("cs-msg").textContent="Could not save: "+((e&&(e.error||e.message))||"error");
     });
   };
+  // F-B: the per-event hand-off log. Status, attempt N/5 and the destination's last_error — the
+  // same rows the background job reads, so what a person sees here cannot drift from what it does.
+  function loadEvents(){
+    var box=$("cs-ev"); if(!box) return;
+    api("/api/v1/integrations/coreswift/events?limit=15").then(function(d){
+      var ev=(d&&d.events)||[];
+      var head='<div style="font-size:12px;margin-bottom:6px;opacity:.8">Queued: <strong>'+X(String(d.queued||0))+'</strong> · Failed: <strong>'+X(String(d.failed||0))+'</strong></div>';
+      if(!ev.length){box.innerHTML=head+'<p style="color:#64748b;font-size:13px">No CoreSwift hand-offs yet.</p>';return;}
+      var h=head+'<table><tr><th>When</th><th>Event</th><th>Lead</th><th>Status</th><th>Attempt</th><th>Last error</th></tr>';
+      ev.forEach(function(r){
+        var st=r.status||"";
+        var cls=(st==="sent")?"bg":((st==="failed")?"br":"bb");
+        var when=String(r.created_at||"").replace("T"," ").slice(0,19);
+        var err=r.last_error||"";
+        h+='<tr><td>'+X(when)+'</td><td>'+X(r.event||"-")+'</td><td style="font-size:11px" title="'+X(r.event_id||"")+'">'+(r.lead_id?X(String(r.lead_id).slice(0,8))+"&hellip;":"-")+'</td><td><span class="badge '+cls+'">'+X(st)+'</span></td><td>'+X(String(r.attempt||0))+' / '+X(String(r.max_attempts||5))+'</td><td style="max-width:360px;word-break:break-word;color:'+(st==="failed"?"#b91c1c":"#64748b")+'">'+(err?X(err):"-")+'</td></tr>';
+      });
+      box.innerHTML=h+"</table>";
+    }).catch(function(e){
+      box.innerHTML='<p style="color:#b91c1c;font-size:13px">Could not read the hand-off log: '+X((e&&(e.error||e.message))||"error")+'</p>';
+    });
+  }
+  $("cs-ev-refresh").onclick=loadEvents;
+  loadEvents();
 }
 function LW(){
   api("/api/v1/webhooks").then(function(d){

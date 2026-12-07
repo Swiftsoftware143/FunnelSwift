@@ -1045,6 +1045,12 @@ pub fn create_router(
             "/api/v1/integrations/coreswift/lists",
             get(coreswift_integration_handler::coreswift_lists),
         )
+        // F-B (kanban t_5a156c82): the per-event delivery state — what is queued, what failed, the
+        // ladder attempt and the hub's own last_error for each capture's CRM hand-off.
+        .route(
+            "/api/v1/integrations/coreswift/events",
+            get(coreswift_integration_handler::coreswift_events),
+        )
         .route(
             "/api/v1/integrations/coreswift/push",
             post(coreswift_integration_handler::coreswift_push),
