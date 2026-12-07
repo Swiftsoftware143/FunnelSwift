@@ -73,7 +73,8 @@ impl CredentialResolver for ApiKeyResolver {
             "SELECT k.id, k.tenant_id, k.key_prefix, k.created_by, t.status AS tenant_status, \
                     (SELECT u.id FROM users u WHERE u.id = k.created_by AND u.is_active = true) AS live_creator \
              FROM api_keys k JOIN tenants t ON t.id = k.tenant_id \
-             WHERE k.key_hash = $1 AND k.revoked_at IS NULL",
+             WHERE k.key_hash = $1 AND k.revoked_at IS NULL \
+             AND (k.expires_at IS NULL OR k.expires_at > now())",
         )
         .bind(&hash)
         .fetch_optional(&self.pool)

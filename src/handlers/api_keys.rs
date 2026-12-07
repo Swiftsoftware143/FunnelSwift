@@ -71,7 +71,8 @@ pub async fn resolve_api_key(db: &sqlx::PgPool, token: &str) -> Option<Claims> {
     let hash = hash_key(token);
     let row = sqlx::query(
         "SELECT id, tenant_id, created_by FROM api_keys \
-         WHERE key_hash = $1 AND revoked_at IS NULL",
+         WHERE key_hash = $1 AND revoked_at IS NULL \
+         AND (expires_at IS NULL OR expires_at > now())",
     )
     .bind(&hash)
     .fetch_optional(db)

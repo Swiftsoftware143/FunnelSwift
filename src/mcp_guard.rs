@@ -264,6 +264,7 @@ mod tests {
             "key_hash may only appear in the credential WHERE clause"
         );
         assert!(SRC.contains("WHERE k.key_hash = $1 AND k.revoked_at IS NULL"));
+        assert!(SRC.contains("k.expires_at IS NULL OR k.expires_at > now()"));
     }
 
     #[tokio::test]

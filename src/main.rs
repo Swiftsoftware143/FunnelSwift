@@ -70,6 +70,7 @@ mod state;
 mod system_tenant;
 mod tag_logic;
 mod templates;
+mod tracing_redact;
 // Source-level guard, test-only (never in the release binary): `tenant_id` is NULLABLE on eight
 // tables here, and `Row::get` on one of those NULLs PANICS (measured live 2026-11-24, kanban
 // t_b7c13d76). See the module for the census.
@@ -328,7 +329,11 @@ fn create_router(
         .layer(security_mw)
         .layer(cors)
         .layer(CompressionLayer::new())
-        .layer(TraceLayer::new_for_http())
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(crate::tracing_redact::RedactMakeSpan)
+                .on_response(crate::tracing_redact::RedactOnResponse),
+        )
 }
 
 /// The backfill arm of the automatic CoreSwift connection (kanban t_b7ec3e0d).

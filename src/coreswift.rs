@@ -763,10 +763,12 @@ fn lead_body(lead: &LeadPayload) -> Value {
 
 /// `GET {hub}/api/external/lists` — the tenant's CoreSwift lists (picker proxy).
 pub async fn hub_lists(conn: &CoreSwiftConn) -> Result<Value, String> {
-    let resp = reqwest::Client::new()
-        .get(format!("{}/api/external/lists", conn.base_url))
+    let url = format!("{}/api/external/lists", conn.base_url);
+    let client =
+        crate::security::ssrf_client::ssrf_safe_client(&url, std::time::Duration::from_secs(10))?;
+    let resp = client
+        .get(url)
         .header("Authorization", auth_header_value(&conn.api_key))
-        .timeout(std::time::Duration::from_secs(10))
         .send()
         .await
         .map_err(|e| format!("CoreSwift lists request failed: {e}"))?;
@@ -829,11 +831,13 @@ pub async fn push_body_to_coreswift(
         return Ok(false);
     };
 
-    let resp = reqwest::Client::new()
-        .post(format!("{}/api/external/contacts", conn.base_url))
+    let url = format!("{}/api/external/contacts", conn.base_url);
+    let client =
+        crate::security::ssrf_client::ssrf_safe_client(&url, std::time::Duration::from_secs(10))?;
+    let resp = client
+        .post(url)
         .header("Authorization", auth_header_value(&conn.api_key))
         .json(body)
-        .timeout(std::time::Duration::from_secs(10))
         .send()
         .await
         .map_err(|e| format!("CoreSwift contact push failed: {e}"))?;
@@ -1385,11 +1389,13 @@ async fn resolve_hub_tenant(
     if slug.trim().is_empty() {
         return Ok(None);
     }
-    let resp = reqwest::Client::new()
-        .post(format!("{base}{TENANT_LOOKUP_PATH}"))
+    let url = format!("{base}{TENANT_LOOKUP_PATH}");
+    let client =
+        crate::security::ssrf_client::ssrf_safe_client(&url, std::time::Duration::from_secs(10))?;
+    let resp = client
+        .post(url)
         .header("x-internal-key", internal_key)
         .json(&json!({ "slug": slug.trim() }))
-        .timeout(std::time::Duration::from_secs(10))
         .send()
         .await
         .map_err(|e| format!("CoreSwift tenant lookup failed: {e}"))?;
@@ -1410,11 +1416,13 @@ async fn resolve_hub_tenant(
 
 /// POST an already-built purchase body to the hub's purchase door.
 async fn post_purchase(base: &str, internal_key: &str, body: &Value) -> Result<(), String> {
-    let resp = reqwest::Client::new()
-        .post(format!("{base}{PURCHASE_PATH}"))
+    let url = format!("{base}{PURCHASE_PATH}");
+    let client =
+        crate::security::ssrf_client::ssrf_safe_client(&url, std::time::Duration::from_secs(15))?;
+    let resp = client
+        .post(url)
         .header("x-internal-key", internal_key)
         .json(body)
-        .timeout(std::time::Duration::from_secs(15))
         .send()
         .await
         .map_err(|e| format!("CoreSwift purchase push failed: {e}"))?;
@@ -1823,10 +1831,17 @@ enum LoginOutcome {
 
 /// Sign in to the hub as a portfolio company. The password is derived, never stored, never logged.
 async fn hub_login(base_url: &str, email: &str, password: &str) -> LoginOutcome {
-    let resp = match reqwest::Client::new()
-        .post(format!("{base_url}/api/auth/login"))
+    let url = format!("{base_url}/api/auth/login");
+    let client = match crate::security::ssrf_client::ssrf_safe_client(
+        &url,
+        std::time::Duration::from_secs(15),
+    ) {
+        Ok(c) => c,
+        Err(e) => return LoginOutcome::Failed(format!("CoreSwift could not be reached: {e}")),
+    };
+    let resp = match client
+        .post(url)
         .json(&json!({ "email": email, "password": password }))
-        .timeout(std::time::Duration::from_secs(15))
         .send()
         .await
     {
@@ -1857,11 +1872,13 @@ async fn hub_mint_key(
     token: &str,
     label: &str,
 ) -> Result<(String, String), String> {
-    let resp = reqwest::Client::new()
-        .post(format!("{base_url}/api/personal-api-keys"))
+    let url = format!("{base_url}/api/personal-api-keys");
+    let client =
+        crate::security::ssrf_client::ssrf_safe_client(&url, std::time::Duration::from_secs(15))?;
+    let resp = client
+        .post(url)
         .header("Authorization", auth_header_value(token))
         .json(&json!({ "name": label, "role": "workspace" }))
-        .timeout(std::time::Duration::from_secs(15))
         .send()
         .await
         .map_err(|e| format!("CoreSwift key mint request failed: {e}"))?;

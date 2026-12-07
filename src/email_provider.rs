@@ -768,11 +768,12 @@ async fn send_mailgun(
         params.push(("h:Reply-To", rt.to_string()));
     }
 
-    let resp = reqwest::Client::new()
+    let client =
+        crate::security::ssrf_client::ssrf_safe_client(&url, std::time::Duration::from_secs(20))?;
+    let resp = client
         .post(&url)
         .basic_auth("api", Some(&cfg.api_key))
         .form(&params)
-        .timeout(std::time::Duration::from_secs(20))
         .send()
         .await
         .map_err(|e| format!("Mailgun request failed: {}", e))?;
@@ -815,11 +816,12 @@ async fn send_sendgrid(
         payload["reply_to"] = json!({ "email": rt });
     }
 
-    let resp = reqwest::Client::new()
+    let client =
+        crate::security::ssrf_client::ssrf_safe_client(&url, std::time::Duration::from_secs(20))?;
+    let resp = client
         .post(&url)
         .bearer_auth(&cfg.api_key)
         .json(&payload)
-        .timeout(std::time::Duration::from_secs(20))
         .send()
         .await
         .map_err(|e| format!("SendGrid request failed: {}", e))?;
@@ -860,11 +862,12 @@ async fn send_sendiio(
         payload["reply_to"] = json!(rt);
     }
 
-    let resp = reqwest::Client::new()
+    let client =
+        crate::security::ssrf_client::ssrf_safe_client(&url, std::time::Duration::from_secs(20))?;
+    let resp = client
         .post(&url)
         .bearer_auth(&cfg.api_key)
         .json(&payload)
-        .timeout(std::time::Duration::from_secs(20))
         .send()
         .await
         .map_err(|e| format!("Sendiio request failed: {}", e))?;

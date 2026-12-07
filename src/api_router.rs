@@ -1651,6 +1651,10 @@ pub fn create_router(
         .layer(axum::middleware::from_fn(
             crate::body_rejection::body_rejection_is_app_json,
         ))
-        .layer(TraceLayer::new_for_http())
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(crate::tracing_redact::RedactMakeSpan)
+                .on_response(crate::tracing_redact::RedactOnResponse),
+        )
         .with_state(state)
 }
