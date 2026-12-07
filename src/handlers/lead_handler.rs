@@ -34,6 +34,18 @@ fn check_email_address(value: Option<&str>) -> AppResult<()> {
     email_addr::check_lead_address(value.unwrap_or("")).map_err(AppError::UnprocessableEntity)
 }
 
+/// Normalise a name field through the fleet contract (1–100 chars, control-stripped). Absent and
+/// blank stay `None`; a bad value answers the contract sentence (422).
+fn normalize_contract_name(value: Option<&str>, label: &str) -> AppResult<Option<String>> {
+    match value.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => Ok(Some(
+            crate::security::lead_capture::check_name(raw, label)
+                .map_err(|s| AppError::UnprocessableEntity(s.to_string()))?,
+        )),
+        None => Ok(None),
+    }
+}
+
 #[derive(Deserialize)]
 pub struct LeadQuery {
     pub page: Option<i64>,
@@ -190,31 +202,71 @@ pub async fn create_lead(
         lead_fields::TEXT_CHARS,
     )?;
     check_storable("email", req.email.as_deref(), lead_fields::TEXT_CHARS)?;
-    check_email_address(req.email.as_deref())?;
     check_storable("phone", req.phone.as_deref(), lead_fields::PHONE_CHARS)?;
     check_storable("company", req.company.as_deref(), lead_fields::TEXT_CHARS)?;
     check_storable("source", req.source.as_deref(), lead_fields::SOURCE_CHARS)?;
     check_storable("stage", req.stage.as_deref(), lead_fields::STAGE_CHARS)?;
+    // CONTRACT CONSTANT (2026-12-07): the fleet's lead-capture contract sentences replace this
+    // route's ad-hoc 'email: must look like …' text. A bad email/phone/name/business answers 422
+    // with the per-field sentence, and the normalised value (email lower-cased, phone `+digits`,
+    // names control-stripped and bounded) is what is stored.
+    let name = normalize_contract_name(req.name.as_deref(), "name")?;
+    let first_name = normalize_contract_name(req.first_name.as_deref(), "first name")?;
+    let last_name = normalize_contract_name(req.last_name.as_deref(), "last name")?;
+    let email = match req
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(
+            crate::security::lead_capture::check_email(raw)
+                .map_err(|s| AppError::UnprocessableEntity(s.to_string()))?,
+        ),
+        None => None,
+    };
+    let phone = match req
+        .phone
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(
+            crate::security::lead_capture::check_phone(raw)
+                .map_err(|s| AppError::UnprocessableEntity(s.to_string()))?,
+        ),
+        None => None,
+    };
+    let company = match req
+        .company
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(
+            crate::security::lead_capture::check_business(raw)
+                .map_err(|s| AppError::UnprocessableEntity(s.to_string()))?,
+        ),
+        None => None,
+    };
     features::enforce_feature_limit(&state, tenant_id, "max_leads", "Leads").await?;
 
-    // Check for duplicate email within tenant
-    if let Some(ref email) = req.email {
-        if !email.trim().is_empty() {
-            let existing: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM leads WHERE email = $1 AND tenant_id = $2)",
-            )
-            .bind(email)
-            .bind(tenant_id)
-            .fetch_one(&state.pool)
-            .await
-            .unwrap_or(false);
+    // Check for duplicate email within tenant (the lower-cased, normalised address)
+    if let Some(ref email) = email {
+        let existing: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM leads WHERE email = $1 AND tenant_id = $2)",
+        )
+        .bind(email)
+        .bind(tenant_id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or(false);
 
-            if existing {
-                return Err(AppError::BadRequest(format!(
-                    "A lead with email '{}' already exists in this workspace",
-                    email
-                )));
-            }
+        if existing {
+            return Err(AppError::BadRequest(format!(
+                "A lead with email '{}' already exists in this workspace",
+                email
+            )));
         }
     }
 
@@ -222,24 +274,18 @@ pub async fn create_lead(
     // the mobile capture screen sends `first_name`/`last_name` and has no combined `name` field
     // at all. Binding the absent `name` straight through put NULL into a NOT NULL column, so
     // EVERY lead captured from the app failed with a 500 "Database error". Compose the display
-    // name from whatever the caller actually gave us, and answer a genuinely nameless lead with
-    // a 400 instead of a database fault.
-    let display_name: Option<String> = req
-        .name
-        .as_deref()
-        .map(str::trim)
-        .filter(|n| !n.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            let joined = format!(
-                "{} {}",
-                req.first_name.as_deref().unwrap_or("").trim(),
-                req.last_name.as_deref().unwrap_or("").trim()
-            )
-            .trim()
-            .to_string();
-            (!joined.is_empty()).then_some(joined)
-        });
+    // name from whatever the caller actually gave us (already contract-normalised above), and
+    // answer a genuinely nameless lead with a 400 instead of a database fault.
+    let display_name: Option<String> = name.clone().or_else(|| {
+        let joined = format!(
+            "{} {}",
+            first_name.as_deref().unwrap_or(""),
+            last_name.as_deref().unwrap_or("")
+        )
+        .trim()
+        .to_string();
+        (!joined.is_empty()).then_some(joined)
+    });
     let Some(display_name) = display_name else {
         return Err(AppError::BadRequest(
             "A lead needs a name — supply `name`, or at least `first_name`".into(),
@@ -268,10 +314,10 @@ pub async fn create_lead(
     let mut synced_tags: Vec<String> = req.tags.clone().unwrap_or_default();
     synced_tags.extend(created_tag_names.iter().cloned());
     let outbox_lead = crate::coreswift::LeadPayload {
-        email: req.email.as_deref().map(str::to_string),
-        phone: req.phone.as_deref().map(str::to_string),
+        email: email.clone(),
+        phone: phone.clone(),
         name: Some(display_name.clone()),
-        company: req.company.as_deref().map(str::to_string),
+        company: company.clone(),
         tags: synced_tags.clone(),
         source: req.source.as_deref().map(str::to_string),
         list_id: None,
@@ -291,12 +337,12 @@ pub async fn create_lead(
     )
     .bind(lead_id)
     .bind(tenant_id)
-    .bind(&req.first_name)
-    .bind(&req.last_name)
+    .bind(&first_name)
+    .bind(&last_name)
     .bind(&display_name)
-    .bind(&req.email)
-    .bind(&req.phone)
-    .bind(&req.company)
+    .bind(&email)
+    .bind(&phone)
+    .bind(&company)
     .bind(&req.source)
     .bind(&req.stage)
     .bind(req.tags.clone().map(|t| serde_json::Value::Array(t.into_iter().map(serde_json::Value::String).collect())))
@@ -328,10 +374,10 @@ pub async fn create_lead(
         Some(lead_id),
         "lead.captured",
         &LeadPush {
-            email: req.email.clone(),
+            email: email.clone(),
             name: Some(display_name.clone()),
-            phone: req.phone.clone(),
-            company: req.company.clone(),
+            phone: phone.clone(),
+            company: company.clone(),
             source_entry_id: Some(lead_id.to_string()),
             campaign_slug: None,
             data: json!({
@@ -371,9 +417,9 @@ pub async fn create_lead(
         crate::webhooks::lead_created(
             lead_id,
             Some(display_name.as_str()),
-            req.email.as_deref(),
-            req.phone.as_deref(),
-            req.company.as_deref(),
+            email.as_deref(),
+            phone.as_deref(),
+            company.as_deref(),
             req.source.as_deref(),
             &created_tag_names,
         ),
@@ -1746,6 +1792,14 @@ fn column_of(headers: &[String], names: &[&str]) -> Option<usize> {
     })
 }
 
+/// Column lookup through the fleet label classifier: the first header whose `classify` maps to the
+/// given standard field. Handles "E-mail", "Phone Number", "Business Name" without a hard-coded list.
+fn classify_column(headers: &[String], field: &str) -> Option<usize> {
+    headers
+        .iter()
+        .position(|h| crate::security::lead_capture::classify(h) == Some(field))
+}
+
 /// `POST /api/v1/leads/import` — put a CSV file's leads into the caller's own workspace.
 ///
 /// WHY THIS EXISTS: the Agency plan advertises `has_import_export`, and until today only the EXPORT
@@ -1786,24 +1840,21 @@ pub async fn import_leads(
     }
 
     let headers: Vec<String> = records[0].clone();
-    let i_name = column_of(&headers, &["name", "fullname", "contactname", "contact"]);
-    let i_first = column_of(&headers, &["firstname", "givenname"]);
-    let i_last = column_of(&headers, &["lastname", "surname", "familyname"]);
-    let i_email = column_of(&headers, &["email", "emailaddress", "mail"]);
-    let i_phone = column_of(
-        &headers,
-        &["phone", "phonenumber", "mobile", "tel", "telephone", "cell"],
-    );
-    let i_company = column_of(
-        &headers,
-        &[
-            "company",
-            "companyname",
-            "organization",
-            "organisation",
-            "business",
-        ],
-    );
+    // CONTRACT CONSTANT (2026-12-07): header mapping goes through the fleet's label classifier
+    // FIRST, so "E-mail", "Phone Number", "Business Name" map by their contract synonym; the
+    // existing positional aliases stay as a fallback for non-standard spellings. Bare "Name" maps to
+    // `first_name` (contract §1), so the display name is composed from first+last as usual.
+    let i_name = column_of(&headers, &["fullname", "contactname", "contact"]);
+    let i_first = classify_column(&headers, "first_name")
+        .or_else(|| column_of(&headers, &["firstname", "givenname"]));
+    let i_last = classify_column(&headers, "last_name")
+        .or_else(|| column_of(&headers, &["lastname", "surname", "familyname"]));
+    let i_email = classify_column(&headers, "email")
+        .or_else(|| column_of(&headers, &["emailaddress", "mail"]));
+    let i_phone =
+        classify_column(&headers, "phone").or_else(|| column_of(&headers, &["phonenumber"]));
+    let i_company = classify_column(&headers, "business_name")
+        .or_else(|| column_of(&headers, &["companyname"]));
     let i_source = column_of(&headers, &["source", "leadsource", "channel"]);
     let i_stage = column_of(&headers, &["stage", "pipelinestage"]);
     let i_status = column_of(&headers, &["status"]);
@@ -1865,8 +1916,8 @@ pub async fn import_leads(
 
         let first_name = cell(i_first);
         let last_name = cell(i_last);
-        let email = cell(i_email);
-        let phone = cell(i_phone);
+        let mut email = cell(i_email);
+        let mut phone = cell(i_phone);
         let company = cell(i_company);
         let stage = cell(i_stage);
         let status = cell(i_status);
@@ -1890,7 +1941,33 @@ pub async fn import_leads(
         if display_name.is_none() && email.is_none() {
             reason = Some("no name and no email on this row".to_string());
         }
+        // CONTRACT CONSTANT (2026-12-07): a bad email/phone is recorded as this row's error with
+        // the fleet's per-field sentence (never a whole-file refusal), and the normalised value
+        // (email lower-cased, phone `+digits`) is what is stored. ABSENT is still allowed: a lead
+        // captured by phone alone, or with no address, is whole.
         if reason.is_none() {
+            match email
+                .as_deref()
+                .map(crate::security::lead_capture::check_email)
+            {
+                Some(Ok(normalized)) => email = Some(normalized),
+                Some(Err(sentence)) => reason = Some(sentence.to_string()),
+                None => {}
+            }
+        }
+        if reason.is_none() {
+            match phone
+                .as_deref()
+                .map(crate::security::lead_capture::check_phone)
+            {
+                Some(Ok(normalized)) => phone = Some(normalized),
+                Some(Err(sentence)) => reason = Some(sentence.to_string()),
+                None => {}
+            }
+        }
+        if reason.is_none() {
+            // The storage caps are checked on the NORMALISED values, so a phone that normalised to
+            // `+digits` longer than its column still refuses here instead of 500ing the INSERT.
             for (field, value, cap) in [
                 ("name", display_name.as_deref(), lead_fields::TEXT_CHARS),
                 ("email", email.as_deref(), lead_fields::TEXT_CHARS),
@@ -1903,20 +1980,6 @@ pub async fn import_leads(
                 if let Err(e) = lead_fields::check(field, value, cap) {
                     reason = Some(e);
                     break;
-                }
-            }
-        }
-        if reason.is_none() {
-            if let Some(e) = &email {
-                // The fleet's ONE address rule, not a hand-rolled `contains('@')`. Measured live
-                // 2026-10-29: this file's own check accepted `a@b` — an '@' with no dot in the
-                // domain, which no mail system can deliver to — and the import answered
-                // `{"imported":2,"invalid":0}` with that row stored, i.e. a lead the workspace could
-                // never mail (the exact class `create_lead` already refuses). A row that is not an
-                // address is reported by line like every other per-row refusal here, and nothing is
-                // written for it. ABSENT is still allowed: a lead captured by phone alone is whole.
-                if let Err(msg) = email_addr::check_lead_address(e) {
-                    reason = Some(msg);
                 }
             }
         }

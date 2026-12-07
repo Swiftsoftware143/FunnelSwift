@@ -2648,24 +2648,6 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
     ))
     .into_response()
 }
-/// The card `lead_form`'s field names this handler stores by hand. A form configures its own
-/// fields (`layout_blocks[].fields`), so every name NOT in here is kept in `custom_fields.extra`
-/// rather than being dropped on the floor.
-const CARD_LEAD_NAMED_FIELDS: [&str; 12] = [
-    "name",
-    "first_name",
-    "last_name",
-    "email",
-    "phone",
-    "company",
-    "message",
-    "notes",
-    "utm_source",
-    "utm_medium",
-    "utm_campaign",
-    "referrer_url",
-];
-
 /// A trimmed, non-empty string field of a card form submission.
 fn card_lead_field(body: &Value, key: &str) -> Option<String> {
     body.get(key)
@@ -2673,42 +2655,6 @@ fn card_lead_field(body: &Value, key: &str) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-}
-
-/// The lead's display name (`leads.name` is NOT NULL): the form's `name`, else
-/// `first_name`/`last_name`, else the email local part — one shipped `lead_form` template
-/// configures an email-only waitlist form, and a nameless row is worse than a derived one.
-fn card_lead_name(body: &Value, email: Option<&str>) -> Option<String> {
-    let joined = [
-        card_lead_field(body, "first_name"),
-        card_lead_field(body, "last_name"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" ");
-    card_lead_field(body, "name")
-        .or_else(|| (!joined.is_empty()).then_some(joined))
-        .or_else(|| {
-            email?
-                .split('@')
-                .next()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        })
-}
-
-/// Every field the form configured that this handler does not name by hand.
-fn card_lead_extra_fields(body: &Value) -> serde_json::Map<String, Value> {
-    body.as_object()
-        .map(|obj| {
-            obj.iter()
-                .filter(|(k, _)| !CARD_LEAD_NAMED_FIELDS.contains(&k.as_str()))
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// `GET /{k,b,m,c,f,h}/:slug/vcard` — the card as a downloadable contact file.
@@ -2863,14 +2809,45 @@ pub async fn submit_lead(
         return Ok((StatusCode::CREATED, Json(json!({ "status": "ok" }))));
     }
 
-    let email = card_lead_field(&body, "email");
-    // An address no mail system could deliver is refused while the visitor is still on the page:
-    // `leads.email` is what the customer's later mail steps send to, so a stored typo is a
-    // guaranteed bounce against the sending domain (measured 2026-10-29: this form took
-    // `"email":"not-an-email"` and wrote the row).
-    crate::security::email_addr::check_lead_address(email.as_deref().unwrap_or(""))
-        .map_err(AppError::Validation)?;
-    let Some(name) = card_lead_name(&body, email.as_deref()) else {
+    // CONTRACT CONSTANT (2026-12-07): harvest the posted body through `security::lead_capture`.
+    // A bad email/phone/name is refused with the fleet's sentence (422) while the visitor is still
+    // on the page (an address no mail system could deliver used to be stored — measured 2026-10-29:
+    // this form took `"email":"not-an-email"` and wrote the row). The card's own named fields are the
+    // standard five; every OTHER posted key is kept at the ROOT of `custom_fields` under its own
+    // label (no more `extra` nesting), never dropped.
+    let body_obj = body.as_object().cloned().unwrap_or_default();
+    let crate::security::lead_capture::Harvest {
+        first_name,
+        last_name,
+        email,
+        phone,
+        business_name,
+        mut custom_fields,
+    } = crate::security::lead_capture::harvest(
+        &body_obj,
+        &[
+            "website",
+            "message",
+            "notes",
+            "utm_source",
+            "utm_medium",
+            "utm_campaign",
+            "referrer_url",
+        ],
+    )
+    .map_err(|(_, sentence)| AppError::UnprocessableEntity(sentence))?;
+    let name = match (first_name, last_name) {
+        (Some(first), Some(last)) => Some(format!("{first} {last}")),
+        (Some(first), None) => Some(first),
+        (None, _) => email.as_deref().and_then(|e| {
+            e.split('@')
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        }),
+    };
+    let Some(name) = name else {
         return Err(AppError::Validation(
             "A card lead needs a name or an email".into(),
         ));
@@ -2882,8 +2859,6 @@ pub async fn submit_lead(
     // card, so the refusal must not carry the owner's plan sentence: `enforce_public_lead_limit`
     // answers a neutral 503 instead (the owner's own doors keep the 402 upsell).
     crate::features::enforce_public_lead_limit(&state, tenant_id, "max_leads").await?;
-    let phone = card_lead_field(&body, "phone");
-    let company = card_lead_field(&body, "company");
     // A stranger filled this public form, so every text value is trimmed to the width its column
     // holds instead of the capture dying on a raw 500 (`security::lead_fields::fit`).
     // `leads.name`/`email`/`company` are `varchar(255)` and `phone` is `varchar(50)`; measured live
@@ -2899,7 +2874,7 @@ pub async fn submit_lead(
         crate::security::lead_fields::PHONE_CHARS,
     );
     let company = crate::security::lead_fields::fit_opt(
-        company.as_deref(),
+        business_name.as_deref(),
         crate::security::lead_fields::TEXT_CHARS,
     );
     // A NUL byte in a visitor's message is not storable (Postgres answers `invalid byte sequence for
@@ -2913,15 +2888,14 @@ pub async fn submit_lead(
     let utm_campaign = card_lead_field(&body, "utm_campaign");
     let referrer_url = card_lead_field(&body, "referrer_url");
 
-    let custom_fields = json!({
-        "card_id": card_id.to_string(),
-        "card_slug": slug,
-        "utm_source": &utm_source,
-        "utm_medium": &utm_medium,
-        "utm_campaign": &utm_campaign,
-        "referrer_url": &referrer_url,
-        "extra": Value::Object(card_lead_extra_fields(&body)),
-    });
+    // The card's own attribution keys join the harvested custom fields at the root.
+    custom_fields.insert("card_id".to_string(), json!(card_id.to_string()));
+    custom_fields.insert("card_slug".to_string(), json!(slug));
+    custom_fields.insert("utm_source".to_string(), json!(utm_source));
+    custom_fields.insert("utm_medium".to_string(), json!(utm_medium));
+    custom_fields.insert("utm_campaign".to_string(), json!(utm_campaign));
+    custom_fields.insert("referrer_url".to_string(), json!(referrer_url));
+    let custom_fields = Value::Object(custom_fields);
 
     // `kinetic_cards.user_id` is NOT an FK to `users(id)` and 25 of the 27 live cards carry an
     // owner id with no `users` row behind it, so binding it straight into `leads.created_by`
@@ -3851,83 +3825,39 @@ mod tests {
         assert!(html2.contains("Before you continue"));
     }
 
-    /// kanban t_c7673a05 — the card lead form's submission parsing. `leads.name` is NOT NULL and
-    /// the name may legitimately arrive in three shapes; a submission with no identity at all must
-    /// be refused (the handler turns `None` into a 400, never a nameless row).
+    /// The card lead form harvests the posted body through the fleet contract: the five standard
+    /// fields are recognised (bare `name` → first_name), and every other configured field survives
+    /// at the root of `custom_fields` under its own label — nothing is dropped.
     #[test]
-    fn card_lead_name_prefers_typed_name_then_parts_then_the_email_local_part() {
-        let named = json!({"name": "  Ada Lovelace  ", "email": "ada@example.com"});
-        assert_eq!(
-            card_lead_name(&named, card_lead_field(&named, "email").as_deref()),
-            Some("Ada Lovelace".to_string())
-        );
-        // parts alone, in either order, and never a stray space when only one part is present
-        let parts = json!({"first_name": "Ada", "last_name": "Lovelace"});
-        assert_eq!(
-            card_lead_name(&parts, None),
-            Some("Ada Lovelace".to_string())
-        );
-        let one_part = json!({"last_name": "Lovelace"});
-        assert_eq!(
-            card_lead_name(&one_part, None),
-            Some("Lovelace".to_string())
-        );
-        // the email-only waitlist template: the local part becomes the display name
-        let email_only = json!({"email": "ada.lovelace@example.com"});
-        assert_eq!(
-            card_lead_name(
-                &email_only,
-                card_lead_field(&email_only, "email").as_deref()
-            ),
-            Some("ada.lovelace".to_string())
-        );
-        // a blank name is not a name, and no identity at all stays absent
-        assert_eq!(card_lead_name(&json!({"name": "   "}), None), None);
-        assert_eq!(
-            card_lead_name(&json!({"name": "", "email": ""}), None),
-            None
-        );
-        assert_eq!(card_lead_name(&json!({}), None), None);
-        assert_eq!(
-            card_lead_name(&json!({"email": "@example.com"}), Some("@example.com")),
-            None
-        );
-    }
-
-    /// The form's field list is configurable, so a field this handler does not name by hand has to
-    /// survive on the lead — that is `custom_fields.extra`, asserted here against a real card's
-    /// `lead_form` field names.
-    #[test]
-    fn card_lead_extra_fields_keeps_configured_fields_and_drops_the_handled_ones() {
+    fn card_harvest_recognises_standard_fields_and_keeps_the_rest() {
         let body = json!({
-            "name": "Ada", "email": "ada@example.com", "company": "Analytical Engines",
-            "budget": "5000", "message": "hello", "referrer_url": "https://x.test",
-            "extra": {"nested": true},
+            "name": "Ada Lovelace",
+            "email": "Ada@Example.com",
+            "phone": "+1 (813) 555-0197",
+            "company": "Analytical Engines",
+            "budget": "5000",
+            "message": "hello",
         });
-        let extra = card_lead_extra_fields(&body);
-        assert_eq!(extra.get("budget").and_then(|v| v.as_str()), Some("5000"));
-        assert_eq!(extra.get("extra"), Some(&json!({"nested": true})));
-        for handled in [
-            "name",
-            "email",
-            "company",
-            "message",
-            "referrer_url",
-            "first_name",
-            "last_name",
-            "phone",
-            "notes",
-            "utm_source",
-            "utm_medium",
-            "utm_campaign",
-        ] {
-            assert!(
-                !extra.contains_key(handled),
-                "{handled} is stored by hand and must not be duplicated"
-            );
-        }
-        assert_eq!(card_lead_extra_fields(&json!({})).len(), 0);
-        assert_eq!(card_lead_extra_fields(&json!("not an object")).len(), 0);
+        let body = body.as_object().cloned().unwrap_or_default();
+        let h = crate::security::lead_capture::harvest(
+            &body,
+            &[
+                "website",
+                "message",
+                "notes",
+                "utm_source",
+                "utm_medium",
+                "utm_campaign",
+                "referrer_url",
+            ],
+        )
+        .unwrap();
+        assert_eq!(h.first_name.as_deref(), Some("Ada Lovelace"));
+        assert_eq!(h.email.as_deref(), Some("ada@example.com"));
+        assert_eq!(h.phone.as_deref(), Some("+18135550197"));
+        assert_eq!(h.business_name.as_deref(), Some("Analytical Engines"));
+        assert_eq!(h.custom_fields.get("budget"), Some(&json!("5000")));
+        assert!(!h.custom_fields.contains_key("message"));
     }
 
     /// Every named field is trimmed and blank-as-absent, and `notes` falls back to `message` —

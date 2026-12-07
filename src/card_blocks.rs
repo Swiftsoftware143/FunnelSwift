@@ -277,12 +277,32 @@ fn lead_form_html(block: &Value, action: &str, index: usize) -> String {
         } else {
             ""
         };
+        // CONTRACT CONSTANT (2026-12-07): the browser hint layer. The configured field name is
+        // classified against the fleet's standard labels, so email → `type=email`, phone →
+        // `type=tel inputmode=tel`, and the matching autocomplete token (§3). Server validation
+        // still decides; these hints only shape the keyboard and the browser's autofill.
+        let raw_name = s(&f, "name").unwrap_or("");
+        let std_field = crate::security::lead_capture::classify(raw_name);
+        let ty = match std_field {
+            Some("email") => "email",
+            Some("phone") => "tel",
+            _ => input_type(&f),
+        };
+        let inputmode = if std_field == Some("phone") {
+            " inputmode=\"tel\""
+        } else {
+            ""
+        };
+        let autocomplete = match std_field.and_then(crate::security::lead_capture::autocomplete_for)
+        {
+            Some(tok) => format!(" autocomplete=\"{tok}\""),
+            None => String::new(),
+        };
         let input = if is_textarea(&f) {
             format!("<textarea name=\"{name}\" rows=\"3\" placeholder=\"{ph}\"{req}></textarea>")
         } else {
             format!(
-                "<input type=\"{}\" name=\"{name}\" placeholder=\"{ph}\"{req}>",
-                input_type(&f)
+                "<input type=\"{ty}\"{inputmode}{autocomplete} name=\"{name}\" placeholder=\"{ph}\"{req}>",
             )
         };
         fields_html.push_str(&format!(

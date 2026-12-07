@@ -281,13 +281,13 @@ pub async fn get_web_to_lead_embed(
     // The public endpoint resolves the tenant from public_key, so a snippet without the key
     // (and pointing at a /embed.js that does not exist) could never capture a lead.
     let embed_code = format!(
-        "<div id=\"fsw-wtl-{id}\">\n<form id=\"fsw-wtl-{id}-form\" onsubmit=\"return fswWtl(event,this,'{public_key}')\">\n  <input name=\"name\" placeholder=\"Name\" required />\n  <input name=\"email\" type=\"email\" placeholder=\"Email\" required />\n  <button type=\"submit\">Send</button>\n</form>\n<p class=\"fsw-wtl-msg\" style=\"font:14px/1.4 system-ui,sans-serif;margin:6px 0\"></p>\n</div>\n"
+        "<div id=\"fsw-wtl-{id}\">\n<form id=\"fsw-wtl-{id}-form\" onsubmit=\"return fswWtl(event,this,'{public_key}')\">\n  <input name=\"name\" autocomplete=\"given-name\" placeholder=\"Name\" required />\n  <input name=\"email\" type=\"email\" autocomplete=\"email\" placeholder=\"Email\" required />\n  <input name=\"phone\" type=\"tel\" inputmode=\"tel\" autocomplete=\"tel\" placeholder=\"Phone (optional)\" />\n  <button type=\"submit\">Send</button>\n</form>\n<p class=\"fsw-wtl-msg\" style=\"font:14px/1.4 system-ui,sans-serif;margin:6px 0\"></p>\n</div>\n"
     ) + r#"<script>
 function fswWtl(e,f,k){
   e.preventDefault();
   var m=f.parentNode.querySelector('.fsw-wtl-msg');
   m.textContent='Sending...';m.style.color='#475569';
-  fetch('https://funnelswift.net/api/v1/web-to-lead',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({public_key:k,name:f.name.value,email:f.email.value})})
+  fetch('https://funnelswift.net/api/v1/web-to-lead',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({public_key:k,name:f.name.value,email:f.email.value,phone:f.phone.value})})
   .then(function(r){return r.json().catch(function(){return{};}).then(function(j){
     if(!r.ok){
       var raw = j.error || ('Error ' + r.status);
@@ -334,11 +334,22 @@ pub async fn handle_web_to_lead(
             .fetch_optional(&state.pool)
             .await?;
     let tenant_id = tenant_id.ok_or_else(|| AppError::BadRequest("Unknown public_key".into()))?;
-    // FIRST, before any write: an address no mail system could deliver is refused while the
-    // visitor is on the page. The form is embedded on a customer's own landing page, and a stored
-    // `not-an-email` is a guaranteed bounce against the sending domain.
-    crate::security::email_addr::check_lead_address(payload["email"].as_str().unwrap_or(""))
-        .map_err(AppError::Validation)?;
+    // CONTRACT CONSTANT (2026-12-07): harvest the posted body through `security::lead_capture`.
+    // A bad email/phone is refused with the fleet's sentence (422) while the visitor is on the
+    // page, and every unmapped posted key is kept in `leads.custom_fields` under its own label —
+    // never dropped. `public_key` is this door's own key and is skipped.
+    let payload_obj = payload.as_object().cloned().unwrap_or_default();
+    let harvested = crate::security::lead_capture::harvest(&payload_obj, &["public_key"])
+        .map_err(|(_, sentence)| AppError::UnprocessableEntity(sentence))?;
+    let lead_name = match (harvested.first_name, harvested.last_name) {
+        (Some(first), Some(last)) => format!("{first} {last}"),
+        (Some(first), None) => first,
+        (None, _) => String::new(),
+    };
+    let lead_email = harvested.email;
+    let lead_phone = harvested.phone;
+    let lead_company = harvested.business_name;
+    let lead_custom_fields = harvested.custom_fields;
     // ── THE FORM IS THE ATTRIBUTION (David, 2026-10-01) ─────────────────────────────────────────
     // David: *"that lead form that snippet of code or lead form gets assigned to a tag when it's
     // created so that way they can connect it to their own personal landing page"* and *"they are
@@ -416,24 +427,13 @@ pub async fn handle_web_to_lead(
     // lead in FunnelSwift with nothing anywhere saying its CRM contact was missing. The outbox row
     // is now written in this same transaction, and the sweeper is the only sender.
     let outbox_lead = crate::coreswift::LeadPayload {
-        email: payload
-            .get("email")
-            .and_then(|v| v.as_str())
-            .map(String::from),
-        phone: payload
-            .get("phone")
-            .and_then(|v| v.as_str())
-            .map(String::from),
-        name: payload
-            .get("name")
-            .and_then(|v| v.as_str())
-            .map(String::from),
-        company: payload
-            .get("company")
-            .and_then(|v| v.as_str())
-            .map(String::from),
+        email: lead_email.clone(),
+        phone: lead_phone.clone(),
+        name: (!lead_name.is_empty()).then(|| lead_name.clone()),
+        company: lead_company.clone(),
         tags: tag_names.clone(),
         source: Some("web_to_lead".to_string()),
+        fields: lead_custom_fields.clone(),
         ..Default::default()
     };
     let outbox = crate::coreswift::lead_event(&state.pool, tenant_id, &outbox_lead).await;
@@ -442,8 +442,8 @@ pub async fn handle_web_to_lead(
     }
     let mut tx = state.pool.begin().await?;
     sqlx::query(
-        "INSERT INTO leads (id, tenant_id, name, email, phone, company, source, status, created_by, tags) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'new', $8, $9)",
+        "INSERT INTO leads (id, tenant_id, name, email, phone, company, source, status, created_by, tags, custom_fields) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'new', $8, $9, $10)",
     )
     .bind(id)
     .bind(tenant_id)
@@ -452,25 +452,25 @@ pub async fn handle_web_to_lead(
     // (`security::lead_fields::fit`). Measured live 2026-10-17: the 255/50 columns were
     // unguarded, so `POST /api/v1/leads` with a 300-character name answered 500.
     .bind(crate::security::lead_fields::fit(
-        payload["name"].as_str().unwrap_or(""),
+        &lead_name,
         crate::security::lead_fields::TEXT_CHARS,
     ))
-    .bind(crate::security::lead_fields::fit(
-        payload["email"].as_str().unwrap_or(""),
-        crate::security::lead_fields::TEXT_CHARS,
-    ))
-    // phone and company were being dropped on the floor even when the form sent them.
     .bind(crate::security::lead_fields::fit_opt(
-        payload["phone"].as_str(),
+        lead_email.as_deref(),
+        crate::security::lead_fields::TEXT_CHARS,
+    ))
+    .bind(crate::security::lead_fields::fit_opt(
+        lead_phone.as_deref(),
         crate::security::lead_fields::PHONE_CHARS,
     ))
     .bind(crate::security::lead_fields::fit_opt(
-        payload["company"].as_str(),
+        lead_company.as_deref(),
         crate::security::lead_fields::TEXT_CHARS,
     ))
     .bind(&source)
     .bind(affiliate_user)
     .bind(&tags_json)
+    .bind(serde_json::Value::Object(lead_custom_fields))
     .execute(&mut *tx)
     .await?;
     // The row and the lead commit together (F-B). A queue failure is logged inside `enqueue_in_tx`
@@ -514,10 +514,10 @@ pub async fn handle_web_to_lead(
         crate::webhooks::LEAD_CREATED,
         crate::webhooks::lead_created(
             id,
-            payload["name"].as_str(),
-            payload["email"].as_str(),
-            payload["phone"].as_str(),
-            payload["company"].as_str(),
+            (!lead_name.is_empty()).then_some(lead_name.as_str()),
+            lead_email.as_deref(),
+            lead_phone.as_deref(),
+            lead_company.as_deref(),
             Some(&source),
             &tag_names,
         ),
@@ -535,7 +535,7 @@ pub async fn handle_web_to_lead(
             crate::activity::PUBLIC_ACTOR
         },
         id,
-        payload["name"].as_str().unwrap_or(""),
+        lead_name.as_str(),
         Some(&source),
     )
     .await;

@@ -882,7 +882,7 @@ pub async fn render_funnel(
     // byte-for-byte as it did before migration 117 (the block is an empty string).
     let phone_field = if ask_phone {
         "<label for=\"fn-phone-input\">Phone number</label>\n\
-<input id=\"fn-phone-input\" name=\"phone\" type=\"tel\" autocomplete=\"tel\" maxlength=\"50\" placeholder=\"+1 305 555 0100\">\n"
+<input id=\"fn-phone-input\" name=\"phone\" type=\"tel\" inputmode=\"tel\" autocomplete=\"tel\" maxlength=\"50\" placeholder=\"+1 305 555 0100\">\n"
     } else {
         ""
     };
@@ -936,7 +936,7 @@ pub async fn render_funnel(
             "<form id=\"fn-form\" novalidate>\n\
 <div class=\"hp\" aria-hidden=\"true\"><label for=\"fn-website\">Website</label><input id=\"fn-website\" name=\"website\" type=\"text\" tabindex=\"-1\" autocomplete=\"off\"></div>\n\
 <label for=\"fn-name-input\">Your name</label>\n\
-<input id=\"fn-name-input\" name=\"name\" autocomplete=\"name\" maxlength=\"120\" placeholder=\"Alex Doe\">\n\
+<input id=\"fn-name-input\" name=\"name\" autocomplete=\"given-name\" maxlength=\"120\" placeholder=\"Alex Doe\">\n\
 <label for=\"fn-email-input\">Email</label>\n\
 <input id=\"fn-email-input\" name=\"email\" type=\"email\" autocomplete=\"email\" maxlength=\"200\" placeholder=\"alex@example.com\" required>\n\
 {product_field}\
@@ -1163,40 +1163,46 @@ pub async fn submit_funnel_lead(
         }
     }
 
-    // The EMAIL is the point of the form — the page's own field is `required`, so the server must
+    // THE EMAIL IS THE POINT OF THE FORM — the page's own field is `required`, so the server must
     // not accept a submission the browser would have refused: a lead with no address cannot be
     // followed up, and storing one would make the panel's funnel count a lie. The name is optional
     // (a visitor who types only an address still becomes a usable lead, named from that address).
-    let Some(raw_email) = public_field(&body, "email") else {
-        return Err(AppError::Validation(
-            "Please enter your email address.".into(),
-        ));
+    //
+    // CONTRACT CONSTANT (2026-12-07): the fleet's lead-capture contract replaces this door's
+    // per-field ad-hoc rules. The posted body is harvested through `security::lead_capture`: a bad
+    // email/phone/name is REFUSED with the contract sentence (422), every unmapped posted key is
+    // kept as a custom field, and the server is authoritative.
+    let body_obj = body.as_object().cloned().unwrap_or_default();
+    // `product` (the pick) and `website` (the bot trap) are this door's own reserved keys.
+    let harvested = crate::security::lead_capture::harvest(&body_obj, &["product", "website"])
+        .map_err(|(_, sentence)| AppError::UnprocessableEntity(sentence))?;
+    let email = match harvested.email {
+        Some(email) => email,
+        None => {
+            return Err(AppError::Validation(
+                "Please enter your email address.".into(),
+            ))
+        }
     };
-    // A visitor typed this address, so it is validated BEFORE the write with the same normaliser
-    // the panel's create uses: a lead nobody could ever mail is worse than a refusal.
-    let email = crate::security::email_addr::normalize(&raw_email).map_err(AppError::Validation)?;
-    let name = public_field(&body, "name").unwrap_or_else(|| {
-        email
+    let name = match (harvested.first_name, harvested.last_name) {
+        (Some(first), Some(last)) => format!("{first} {last}"),
+        (Some(first), None) => first,
+        (None, _) => email
             .split('@')
             .next()
             .filter(|p| !p.is_empty())
             .unwrap_or("Funnel visitor")
-            .to_string()
-    });
-    // THE PHONE (migration 117). Optional everywhere: a funnel only shows the field when its owner
-    // asked for one, and a visitor who leaves it blank is still a complete lead. A value that is not
-    // a phone number is DROPPED, not refused — this is a public capture door and the lead is the
-    // product (the same rule `lead_fields::fit` documents for every other stranger-facing path), so
-    // one fat-fingered field must never cost the capture. `None` means "no number we can dial".
-    let phone = public_field(&body, "phone")
-        .as_deref()
-        .and_then(clean_phone_number);
+            .to_string(),
+    };
+    // THE PHONE (migration 117, now the contract constant). Optional: a funnel only shows the
+    // field when its owner asked for one, and a visitor who leaves it blank is still a complete
+    // lead. A value that is not a phone number is REFUSED with the contract sentence (422) — this
+    // REPLACES the earlier "a bad phone is silently dropped" behaviour recorded in the previous
+    // comment here: a fat-fingered field is now told to the visitor instead of the number being
+    // discarded while the lead is stored without it.
+    let phone = harvested.phone;
 
-    let name = crate::security::lead_fields::fit(&name, crate::security::lead_fields::TEXT_CHARS); // The same rule the panel and the other capture doors apply: an address no mail system could
-                                                                                                   // deliver is refused now, while the visitor can still fix it, instead of being stored and
-                                                                                                   // bounced by every later step.
-    crate::security::email_addr::check_lead_address(&email).map_err(AppError::Validation)?;
-
+    let name = crate::security::lead_fields::fit(&name, crate::security::lead_fields::TEXT_CHARS);
     let email = crate::security::lead_fields::fit_opt(
         Some(email.as_str()),
         crate::security::lead_fields::TEXT_CHARS,
@@ -1210,11 +1216,13 @@ pub async fn submit_funnel_lead(
         .and_then(canonical_product);
     let picked_tag = picked_product.map(product_tag);
 
-    let custom_fields = json!({
-        "funnel_id": funnel_id.to_string(),
-        "funnel_slug": slug,
-        "product": picked_product,
-    });
+    // The reserved keys win: funnel_id/funnel_slug/product overwrite any same-named custom field,
+    // and every OTHER posted key (a custom question) survives under its own label — never dropped.
+    let mut custom_fields = harvested.custom_fields;
+    custom_fields.insert("funnel_id".to_string(), json!(funnel_id.to_string()));
+    custom_fields.insert("funnel_slug".to_string(), json!(slug));
+    custom_fields.insert("product".to_string(), json!(picked_product));
+    let custom_fields = Value::Object(custom_fields);
 
     // ONE LEAD PER PERSON PER FUNNEL PAGE (2026-11-21). A visitor who presses the button twice, or a
     // browser/network that retries, used to leave TWO identical rows and mail the owner twice —
@@ -1534,37 +1542,6 @@ fn public_field(body: &Value, key: &str) -> Option<String> {
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-}
-
-/// A visitor's phone number, kept only if it is one.
-///
-/// The form field is free text on a page a stranger fills in, so this accepts the shapes people
-/// actually type — `+1 (305) 555-0100`, `305.555.0100`, `3055550100` — and normalises the
-/// separators to single spaces while keeping a leading `+`. Anything with FEWER than 7 digits
-/// (a stray letter, a lone "1") or MORE than 15 (beyond E.164) is `None`: the lead is still
-/// captured, it simply carries no number the panel could dial and mis-dial.
-fn clean_phone_number(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    let digits = trimmed.chars().filter(|c| c.is_ascii_digit()).count();
-    if !(7..=15).contains(&digits) {
-        return None;
-    }
-    let mut out = String::with_capacity(trimmed.len());
-    for ch in trimmed.chars() {
-        match ch {
-            '+' if out.is_empty() => out.push('+'),
-            c if c.is_ascii_digit() => out.push(c),
-            // Separators collapse to ONE space: "305 . 555" must not become two.
-            ' ' | '-' | '(' | ')' | '.' | '/' if !out.ends_with(' ') => out.push(' '),
-            _ => {}
-        }
-    }
-    let cleaned = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    if cleaned.is_empty() {
-        None
-    } else {
-        Some(cleaned)
-    }
 }
 
 /// A Rust string as a JavaScript string LITERAL, safe inside an inline `<script>`: JSON quoting
