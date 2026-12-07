@@ -61,7 +61,7 @@
 //! Profile screen. It is a plain `require_auth` route scoped to the SESSION's tenant (no id in the
 //! path), so the public and internal buckets did NOT move: only the numbers.
 //!
-//! 265 `.route(..)` mounts / 265 unique paths, classified three ways (re-measured 2026-12-07):
+//! 267 `.route(..)` mounts / 267 unique paths, classified three ways (re-measured 2026-12-07):
 //!
 //! (The 2026-11-06 recount also folds in TWO public `/api` mounts that the same day's contact-page
 //! work landed without bumping this census — `POST /api/v1/public/support-request` (a visitor with
@@ -678,7 +678,14 @@ mod tests {
             // `limit`). Session-scoped like its siblings and reads only the caller's workspace, so
             // `private`: 265 mounts, 265 unique, 233 on the API surface, 26 public, 3 internal,
             // 204 private, 32 served.
-            (265, 265, 233, 26, 3, 204, 32),
+            // 2026-12-07 (kanban t_93d4e854, F-C): +2 mounted API routes, both PRIVATE —
+            // `GET /api/v1/integrations/coreswift/contact-fields` (the field mapper's live
+            // right-hand column, read with the caller's own BYOK key) and
+            // `GET /api/v1/integrations/workflowswift/events` (the WorkflowSwift outbox's
+            // per-event state). Both take the tenant from the session and read only the caller's
+            // workspace: 267 mounts, 267 unique, 235 on the API surface, 26 public, 3 internal,
+            // 206 private, 32 served.
+            (267, 267, 235, 26, 3, 206, 32),
             "the census in the module docs no longer matches the router"
         );
     }

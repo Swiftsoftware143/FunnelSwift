@@ -742,6 +742,23 @@ window.FunnelSwiftConfig = {
       stable <strong>event id</strong> that stays the same through every retry, so a receiver can tell a
       retry from a new event.</p>
 
+      <h3>Which field a lead value lands in</h3>
+      <p>The <strong>Field mapping</strong> rows send one lead value to one CoreSwift field. The
+      right-hand box suggests the fields your CoreSwift account really has &mdash; the standard contact
+      fields plus every custom field you created there &mdash; read live from CoreSwift each time the card
+      opens, so a field added in the CRM appears here with nothing to rebuild or reconnect. You can still
+      type a field that is not listed: CoreSwift creates it the first time a value lands in it. If the list
+      cannot be read (no connection, or CoreSwift unreachable), the card says so in a sentence and the box
+      stays free text.</p>
+
+      <h3>Automations (WorkflowSwift)</h3>
+      <p>A lead you add in the panel is also offered to WorkflowSwift. That hand-off is queued in the same
+      transaction as the lead, so a WorkflowSwift outage costs a delay rather than the event: the background
+      job retries 5 times &mdash; after 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours &mdash; and the
+      card's <strong>Recent hand-offs to WorkflowSwift</strong> table shows each event's status, which
+      attempt it is on and the reason the destination gave. &ldquo;Accepted, no workflow matched&rdquo; means
+      WorkflowSwift received the lead and no active workflow is listening for FunnelSwift yet.</p>
+
       <h3>When you buy a plan</h3>
       <p>The moment a plan payment is confirmed, the buyer's card in CoreSwift CRM is created &mdash; or
       updated if they were already there &mdash; and carries the tag <strong>FunnelSwift Customer</strong>.

@@ -349,6 +349,70 @@ pub async fn coreswift_lists(
     })))
 }
 
+/// GET /api/v1/integrations/coreswift/contact-fields — the field mapper's LIVE right-hand column.
+///
+/// WHY (F-C, kanban t_93d4e854): the mapper's destination was a free-text box, so the only way to
+/// learn a valid CoreSwift field name was to go and look in the CRM, and a typo silently created a
+/// second custom field. The catalogue now comes from the hub's own
+/// `GET /api/external/contact-fields` with the workspace's own key, so a field created in CoreSwift
+/// shows up on the next open with no rebuild.
+///
+/// It answers 200 in every case and says what it could NOT do in `reason`: the screen must keep
+/// working as free text when no key is connected or the hub is down, and a sentence a person can
+/// read is more useful there than a 4xx the console would paint as a fault. `fields` is always an
+/// array; there is no hardcoded fallback list.
+pub async fn coreswift_contact_fields(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Value>> {
+    let tenant_id = tenant_of(&auth)?;
+    let conn = match coreswift::resolve_conn(&state.pool, tenant_id).await {
+        Ok(Some(conn)) => conn,
+        Ok(None) => {
+            return Ok(Json(json!({
+                "provider": "coreswift",
+                "available": false,
+                "fields": [],
+                "total": 0,
+                "reason": "CoreSwift is not connected, so there is no live field list to show. Type the field name yourself, or connect CoreSwift in the Integration Center above and reopen this page.",
+            })))
+        }
+        Err(e) => {
+            return Ok(Json(json!({
+                "provider": "coreswift",
+                "available": false,
+                "fields": [],
+                "total": 0,
+                "reason": format!("This workspace's CoreSwift connection could not be read: {e}"),
+            })))
+        }
+    };
+
+    match coreswift::hub_contact_fields(&conn).await {
+        Ok(catalogue) => {
+            let fields = catalogue
+                .get("fields")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            Ok(Json(json!({
+                "provider": "coreswift",
+                "available": true,
+                "base_url": conn.base_url,
+                "fields": fields,
+                "total": fields.len(),
+            })))
+        }
+        Err(e) => Ok(Json(json!({
+            "provider": "coreswift",
+            "available": false,
+            "fields": [],
+            "total": 0,
+            "reason": format!("CoreSwift's field list could not be read right now: {e}. Type the field name yourself, or try again in a moment."),
+        }))),
+    }
+}
+
 /// POST /api/v1/integrations/coreswift/push — manual fallback for the automatic capture push.
 pub async fn coreswift_push(
     auth: AuthUser,

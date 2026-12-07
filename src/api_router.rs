@@ -1051,6 +1051,18 @@ pub fn create_router(
             "/api/v1/integrations/coreswift/events",
             get(coreswift_integration_handler::coreswift_events),
         )
+        // F-C (kanban t_93d4e854): the field mapper's LIVE right-hand column — the workspace's own
+        // CoreSwift catalogue (standard keys + its active custom fields), read with its BYOK key.
+        .route(
+            "/api/v1/integrations/coreswift/contact-fields",
+            get(coreswift_integration_handler::coreswift_contact_fields),
+        )
+        // F-C: the WorkflowSwift hand-off's per-event state. Queued in the capture transaction,
+        // sent by the outbox worker on the contract ladder; this is the read the console shows.
+        .route(
+            "/api/v1/integrations/workflowswift/events",
+            get(crate::handlers::workflowswift_push::workflowswift_events),
+        )
         .route(
             "/api/v1/integrations/coreswift/push",
             post(coreswift_integration_handler::coreswift_push),

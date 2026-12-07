@@ -761,6 +761,35 @@ fn lead_body(lead: &LeadPayload) -> Value {
     Value::Object(body)
 }
 
+/// `GET {hub}/api/external/contact-fields` — the workspace's live contact field catalogue.
+///
+/// This is the RIGHT-HAND COLUMN of the console's field mapper (F-C, kanban t_93d4e854): the
+/// standard contact keys plus every active custom field the workspace owns, read at the moment the
+/// person opens the screen. A custom field created in CoreSwift appears here on the next open with
+/// no rebuild and no hardcoded list in this app.
+///
+/// The hub's own route is key-authenticated (`API_KEY_ROUTES`), so the tenant's BYOK credential is
+/// what reads it — the same key every contact push uses. A refusal or an outage is returned as an
+/// error sentence the console shows; it is never papered over with a fabricated catalogue.
+pub async fn hub_contact_fields(conn: &CoreSwiftConn) -> Result<Value, String> {
+    let url = format!("{}/api/external/contact-fields", conn.base_url);
+    let client =
+        crate::security::ssrf_client::ssrf_safe_client(&url, std::time::Duration::from_secs(10))?;
+    let resp = client
+        .get(url)
+        .header("Authorization", auth_header_value(&conn.api_key))
+        .send()
+        .await
+        .map_err(|e| format!("CoreSwift field list request failed: {e}"))?;
+
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("CoreSwift field list returned {status}"));
+    }
+    serde_json::from_str::<Value>(&text).map_err(|e| format!("CoreSwift field list: bad JSON: {e}"))
+}
+
 /// `GET {hub}/api/external/lists` — the tenant's CoreSwift lists (picker proxy).
 pub async fn hub_lists(conn: &CoreSwiftConn) -> Result<Value, String> {
     let url = format!("{}/api/external/lists", conn.base_url);
@@ -890,7 +919,9 @@ pub const PUSH_MAX_ATTEMPTS: i32 = 5;
 
 /// The wait after `attempted` (1-based) failures. Attempt 1 -> 5m, 2 -> 30m, 3 -> 2h, 4 -> 6h;
 /// attempt 5 is the last one and ends in `failed`.
-fn ladder_delay_after_failure(attempted: i32) -> i64 {
+///
+/// Shared with the WorkflowSwift outbox so the fleet has ONE ladder, not two that drift.
+pub(crate) fn ladder_delay_after_failure(attempted: i32) -> i64 {
     let idx = (attempted.max(1) as usize).min(PUSH_LADDER_SECS.len() - 1);
     PUSH_LADDER_SECS[idx]
 }
@@ -1574,6 +1605,27 @@ async fn sweep_pushes_once(
 // The push is fire-and-forget AFTER the plan has committed: a CRM card must never fail, delay or
 // unseat a purchase the customer paid for. A retryable failure (hub down, 5xx, timeout) is queued
 // in `coreswift_push_queue` with kind = 'purchase' and re-posted by the existing sweep.
+//
+// ⚠ NAMED EXCEPTION TO THE BYOK RULE (F-C, kanban t_93d4e854, 2026-12-07) — READ BEFORE CHANGING.
+//
+// The fleet outbound contract §7 says every destination call uses the workspace's OWN credential.
+// This purchase leg cannot, and it is the ONLY call in this app that does not:
+//
+//   * CoreSwift's purchase door is an INTERNAL route: it accepts only the shared `x-internal-key`
+//     (fail-closed when the hub has none) and reads the target tenant id from the REQUEST BODY. It
+//     has no per-workspace key arm, so a workspace's own BYOK key — which resolves to its own
+//     tenant — cannot be presented to it.
+//   * Inventing one is explicitly out of scope: the hub is parked with its own lane, and writing
+//     contacts through `/api/external/contacts` instead would skip the purchase door's structural
+//     idempotency (its `metadata.purchases[]` record), its audit line and its product-tag rule.
+//
+// So this leg keeps the shared key, ON THE RECORD, and the CoreSwift-side door is filed as
+// follow-up card **t_25519790** (per-workspace purchase auth: accept a personal API key and resolve
+// the tenant from it). Everything else in this app — leads, stage updates, the field-catalogue read
+// — is BYOK. Do not widen the shared key to a new caller to make this comment unnecessary; fix the
+// door.
+//
+// The tenant slug lookup above is part of the same exception: it is an internal route too.
 
 /// The product as the customer sees it. The hub names the tag `format!("{product} Customer")`.
 pub const PURCHASE_PRODUCT: &str = "FunnelSwift";

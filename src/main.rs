@@ -246,6 +246,15 @@ async fn main() -> Result<()> {
         app_state.internal_sync_key.clone(),
     );
 
+    // WorkflowSwift outbox worker (F-C, kanban t_93d4e854). The lead -> automation hand-off used to
+    // be a detached POST: a WorkflowSwift outage logged one warning and lost the event. It is now
+    // queued in the capture's own transaction and this sweeper is the only sender — same 1m/5m/30m/
+    // 2h/6h ladder as the CoreSwift outbox, with the destination's own reason kept per row.
+    handlers::workflowswift_push::spawn_retry_worker(
+        app_state.pool.clone(),
+        app_state.workflowswift_url.clone(),
+    );
+
     // Probe-workspace janitor (2026-11-06). Harnesses mint a real workspace through the real
     // signup route and mark it with `X-Swift-Harness`; they retire their identity but not the
     // workspace, so probe rows accumulate for ever. Measured live: 30 of them across five apps,

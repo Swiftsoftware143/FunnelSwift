@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::auth::middleware::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::features;
-use crate::handlers::workflowswift_push::{deliver_lead, LeadPush, PushOutcome};
+use crate::handlers::workflowswift_push::LeadPush;
 use crate::models::lead::*;
 use crate::security::email_addr;
 use crate::security::lead_fields;
@@ -318,6 +318,31 @@ pub async fn create_lead(
         )
         .await;
     }
+    // F-C (kanban t_93d4e854): the WorkflowSwift hand-off is queued in the SAME transaction as the
+    // lead, exactly like the CoreSwift one above. It used to be a detached POST after the commit —
+    // an outage at WorkflowSwift, or a process that died in between, silently lost the event. The
+    // enqueue is savepoint-protected, so a queue failure can never roll back the capture.
+    crate::handlers::workflowswift_push::enqueue_in_tx(
+        &mut tx,
+        tenant_id,
+        Some(lead_id),
+        "lead.captured",
+        &LeadPush {
+            email: req.email.clone(),
+            name: Some(display_name.clone()),
+            phone: req.phone.clone(),
+            company: req.company.clone(),
+            source_entry_id: Some(lead_id.to_string()),
+            campaign_slug: None,
+            data: json!({
+                "lead_id": lead_id,
+                "tenant_id": tenant_id,
+                "source": req.source,
+                "stage": req.stage,
+            }),
+        },
+    )
+    .await;
     tx.commit().await?;
     if let crate::coreswift::LeadEvent::Skipped(reason) = &outbox {
         crate::coreswift::record_sync(&state.pool, Some(lead_id), "skipped", Some(reason)).await;
@@ -366,46 +391,11 @@ pub async fn create_lead(
     )
     .await;
 
-    // Best-effort push to WorkflowSwift — the REAL POST {WORKFLOWSWIFT_URL}/api/v1/incoming call
-    // through `deliver_lead`, the app's ONE WorkflowSwift writer. (The /api/v1/push/workflowswift
-    // leg that also called it was removed 2026-11-25, kanban t_739722ac: it had no caller; this
-    // lead-create path is the only one.) Until 2026-09-25 this spawn
-    // was `push_to_workflowswift`, which only wrote a log line while the route beside it fabricated
-    // a success body (kanban t_0a6a93f1); a lead was "pushed" nowhere. Failures are logged and never
-    // fail the lead — the same best-effort contract MissedCallRespondr ships for its contacts.
-    tokio::spawn({
-        let url = state.workflowswift_url.clone();
-        let push = LeadPush {
-            email: req.email.clone(),
-            name: Some(display_name.clone()),
-            phone: req.phone.clone(),
-            company: req.company.clone(),
-            source_entry_id: Some(lead_id.to_string()),
-            campaign_slug: None,
-            data: json!({
-                "lead_id": lead_id,
-                "tenant_id": tenant_id,
-                "source": req.source,
-                "stage": req.stage,
-            }),
-        };
-        async move {
-            match deliver_lead(&url, &push).await {
-                PushOutcome::Pushed => {
-                    tracing::info!("workflowswift: lead {} delivered (workflow matched)", lead_id)
-                }
-                PushOutcome::NoWorkflow => tracing::info!(
-                    "workflowswift: lead {} accepted, no active workflow matches source 'funnelswift' — nothing written there",
-                    lead_id
-                ),
-                PushOutcome::Failed { status, message } => tracing::warn!(
-                    "workflowswift: lead {} not delivered (upstream status {:?}): {message}",
-                    lead_id,
-                    status
-                ),
-            }
-        }
-    });
+    // WorkflowSwift hand-off: QUEUED in the capture transaction above (F-C, kanban t_93d4e854).
+    // There is no HTTP call in the request path any more — `workflowswift_push::spawn_retry_worker`
+    // is the only sender, and a WorkflowSwift outage now costs a delay on the 1m/5m/30m/2h/6h
+    // ladder instead of the event. The console reads the per-event state at
+    // GET /api/v1/integrations/workflowswift/events, with the destination's own last_error.
 
     // Best-effort push to CoreSwift CRM — the ONE CoreSwift path is the tenant BYOK client in
     // `crate::coreswift` (fleet standard 2026-09-20). kanban t_934b3a07: the workspace's OWN switch

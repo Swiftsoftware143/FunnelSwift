@@ -304,6 +304,12 @@ function csSyncCard(root){
    +'<div style="font-size:12px;opacity:.7;margin:2px 0 6px">Send a value from your lead to a CoreSwift field. '
    +'Use <code>field:&lt;answer key&gt;</code> for a form answer — e.g. <code>field:company_size</code> → '
    +'<code>Company Size</code>. The CoreSwift field is created the first time a value lands in it.</div>'
+   // F-C (kanban t_93d4e854): the right-hand column is the CRM's OWN live field catalogue. Options are
+   // filled from /api/v1/integrations/coreswift/contact-fields when the card opens, so a field created
+   // in CoreSwift shows up next open with no rebuild — and when the list cannot be read the sentence
+   // saying why is shown instead of a hardcoded list.
+   +'<div id="cs-dst-note" style="font-size:12px;opacity:.7;margin:2px 0 6px">Loading your CoreSwift fields&hellip;</div>'
+   +'<datalist id="cs-dst"></datalist>'
    +'<datalist id="cs-src"><option value="name"><option value="email"><option value="phone"><option value="company">'
    +'<option value="field:"></datalist>'
    +'<div id="cs-map"></div>'
@@ -322,7 +328,13 @@ function csSyncCard(root){
    +'<div style="margin:14px 0 4px;border-top:1px solid #e2e8f0;padding-top:10px">'
    +'<label style="font-size:13px;font-weight:600">Recent hand-offs to CoreSwift</label>'
    +'<div style="font-size:12px;opacity:.7;margin:2px 0 6px">A captured lead is queued the moment it is saved; the background job sends it. A failed hand-off is retried 5 times — 1m, 5m, 30m, 2h, 6h — and the destination\\u2019s own reason is shown here. <button id="cs-ev-refresh" class="btn" style="margin-left:6px">Refresh</button></div>'
-   +'<div id="cs-ev"></div></div>';
+   +'<div id="cs-ev"></div></div>'
+   // F-C (kanban t_93d4e854): the same per-event view for the WorkflowSwift hand-off, which is now
+   // queued in the capture transaction too — a WorkflowSwift outage costs a delay, never the event.
+   +'<div style="margin:14px 0 4px;border-top:1px solid #e2e8f0;padding-top:10px">'
+   +'<label style="font-size:13px;font-weight:600">Recent hand-offs to WorkflowSwift</label>'
+   +'<div style="font-size:12px;opacity:.7;margin:2px 0 6px">Each new lead is queued for WorkflowSwift the moment it is saved, even while WorkflowSwift is unreachable. Retried 5 times — 1m, 5m, 30m, 2h, 6h — and the destination&rsquo;s own reason is shown here. “Accepted, no workflow matched” means WorkflowSwift took the lead and no active workflow is listening for FunnelSwift. <button id="cs-wf-refresh" class="btn" style="margin-left:6px">Refresh</button></div>'
+   +'<div id="cs-wf-ev"></div></div>';
   root.appendChild(wrap);
   var storedList="";
   function mapRow(from,to){
@@ -331,7 +343,7 @@ function csSyncCard(root){
     row.style.cssText="display:flex;gap:6px;margin:4px 0;align-items:center";
     row.innerHTML='<input class="cs-from" list="cs-src" placeholder="field:answer_key" style="flex:1" value="'+String(from||"").replace(/"/g,"&quot;")+'">'
       +'<span style="opacity:.6">→</span>'
-      +'<input class="cs-to" placeholder="CoreSwift field" style="flex:1" value="'+String(to||"").replace(/"/g,"&quot;")+'">'
+      +'<input class="cs-to" list="cs-dst" placeholder="CoreSwift field (start typing)" style="flex:1" value="'+String(to||"").replace(/"/g,"&quot;")+'">'
       +'<button class="btn cs-map-del" title="Remove">✕</button>';
     row.querySelector(".cs-map-del").onclick=function(){row.remove();};
     $("cs-map").appendChild(row);
@@ -492,6 +504,58 @@ function csSyncCard(root){
       box.innerHTML='<p style="color:#b91c1c;font-size:13px">Could not read the hand-off log: '+X((e&&(e.error||e.message))||"error")+'</p>';
     });
   }
+  // F-C: the mapper's right-hand column is the CRM's own live catalogue. Read once when the card
+  // opens; when it cannot be read the reason sentence is shown and the box stays free text.
+  function loadFieldCatalogue(){
+    var dl=$("cs-dst"), note=$("cs-dst-note");
+    if(!dl) return;
+    api("/api/v1/integrations/coreswift/contact-fields").then(function(d){
+      while(dl.firstChild) dl.removeChild(dl.firstChild);
+      var fields=(d&&d.fields)||[];
+      fields.forEach(function(f){
+        if(!f||!f.label) return;
+        var o=document.createElement("option");
+        o.value=f.label;
+        o.label=(f.custom?"custom · ":"")+(f.key||f.label);
+        dl.appendChild(o);
+      });
+      if(!note) return;
+      if(d&&d.available&&fields.length){
+        note.innerHTML="Suggestions come from your CoreSwift account right now ("+fields.length+" fields). Keep typing to use a field that is not listed yet — it is created when a value lands in it.";
+      }else{
+        note.textContent=(d&&d.reason)||"Your CoreSwift field list could not be read, so this box stays free text.";
+        note.style.color="#b45309";
+      }
+    }).catch(function(e){
+      if(!note) return;
+      note.textContent="Your CoreSwift field list could not be read, so this box stays free text: "+((e&&(e.error||e.message))||"error");
+      note.style.color="#b45309";
+    });
+  }
+  // F-C: the WorkflowSwift hand-off log — queued in the capture transaction, sent by the background
+  // job on the contract ladder. Outcome says what WorkflowSwift actually did with it.
+  function loadWfEvents(){
+    var box=$("cs-wf-ev"); if(!box) return;
+    api("/api/v1/integrations/workflowswift/events?limit=15").then(function(d){
+      var ev=(d&&d.events)||[];
+      var head='<div style="font-size:12px;margin-bottom:6px;opacity:.8">Queued: <strong>'+X(String(d.queued||0))+'</strong> · Failed: <strong>'+X(String(d.failed||0))+'</strong></div>';
+      if(!ev.length){box.innerHTML=head+'<p style="color:#64748b;font-size:13px">No WorkflowSwift hand-offs yet.</p>';return;}
+      var h=head+'<table><tr><th>When</th><th>Event</th><th>Lead</th><th>Status</th><th>Outcome</th><th>Attempt</th><th>Last error</th></tr>';
+      ev.forEach(function(r){
+        var st=r.status||"";
+        var cls=(st==="sent")?"bg":((st==="failed")?"br":"bb");
+        var when=String(r.created_at||"").replace("T"," ").slice(0,19);
+        var err=r.last_error||"";
+        h+='<tr><td>'+X(when)+'</td><td>'+X(r.event||"-")+'</td><td style="font-size:11px" title="'+X(r.event_id||"")+'">'+(r.lead_id?X(String(r.lead_id).slice(0,8))+"&hellip;":"-")+'</td><td><span class="badge '+cls+'">'+X(st)+'</span></td><td>'+X(r.outcome||"-")+'</td><td>'+X(String(r.attempt||0))+' / '+X(String(r.max_attempts||5))+'</td><td style="max-width:320px;word-break:break-word;color:'+(st==="failed"?"#b91c1c":"#64748b")+'">'+(err?X(err):"-")+'</td></tr>';
+      });
+      box.innerHTML=h+"</table>";
+    }).catch(function(e){
+      box.innerHTML='<p style="color:#b91c1c;font-size:13px">Could not read the hand-off log: '+X((e&&(e.error||e.message))||"error")+'</p>';
+    });
+  }
+  $("cs-wf-refresh").onclick=loadWfEvents;
+  loadWfEvents();
+  loadFieldCatalogue();
   $("cs-ev-refresh").onclick=loadEvents;
   loadEvents();
 }
