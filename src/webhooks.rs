@@ -417,17 +417,16 @@ async fn post_once(
     d: &Delivery,
     secret: Option<&str>,
 ) -> (Option<u16>, Option<String>, Option<String>) {
-    if let Err(e) = crate::handlers::webhook_handler::validate_webhook_url(&d.url) {
-        return (None, None, Some(format!("refused by the SSRF guard: {e}")));
-    }
-
-    let client = match reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(DELIVERY_TIMEOUT_SECS))
-        .build()
-    {
+    // The app's ONE SSRF-safe client (security::ssrf_client): it re-runs the guard on every
+    // attempt (a hostname that resolved publicly when the webhook was saved can be re-pointed at a
+    // private address later), refuses redirects, and bounds the whole request. The guard is inside
+    // the constructor, so there is no second call that a future edit could skip.
+    let client = match crate::security::ssrf_client::ssrf_safe_client(
+        &d.url,
+        Duration::from_secs(DELIVERY_TIMEOUT_SECS),
+    ) {
         Ok(c) => c,
-        Err(e) => return (None, None, Some(format!("http client error: {e}"))),
+        Err(e) => return (None, None, Some(e)),
     };
 
     let mut req = client

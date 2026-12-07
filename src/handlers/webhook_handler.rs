@@ -392,11 +392,13 @@ pub async fn test_webhook(
         None => None,
     };
 
-    // Disable redirects so a public URL can't bounce to an internal address.
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| AppError::Internal(format!("HTTP client error: {e}")))?;
+    // Disable redirects and re-run the SSRF guard at dial time, through the app's ONE client
+    // constructor: a public URL saved earlier can be re-pointed at an internal address later.
+    let client = crate::security::ssrf_client::ssrf_safe_client(
+        &webhook.url,
+        std::time::Duration::from_secs(10),
+    )
+    .map_err(AppError::Internal)?;
 
     let event_id = Uuid::new_v4();
     let now = chrono::Utc::now().to_rfc3339();
