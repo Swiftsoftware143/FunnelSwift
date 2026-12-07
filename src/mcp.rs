@@ -1283,8 +1283,10 @@ fn spec_create_webhook() -> ToolSpec {
 fn spec_update_webhook() -> ToolSpec {
     ToolSpec::write(
         "update_webhook",
-        "Change a webhook's name, URL, events or active switch. Only the fields you send are \
-         written. A foreign id answers not_found. Audited with the key id and the webhook id.",
+        "Change a webhook's name, URL, events, active switch or signing secret. Only the fields \
+         you send are written, so an absent `secret` keeps the stored one and an empty string \
+         clears it. A new secret is stored app-encrypted and never returned. A foreign id answers \
+         not_found. Audited with the key id and the webhook id.",
     )
     .title("Update webhook")
     .schema(json!({
@@ -1294,7 +1296,8 @@ fn spec_update_webhook() -> ToolSpec {
             "name": { "type": "string" },
             "url": { "type": "string" },
             "events": { "type": "array", "items": { "type": "string" } },
-            "is_active": { "type": "boolean" }
+            "is_active": { "type": "boolean" },
+            "secret": { "type": "string", "description": "New signing secret. Empty clears it. Never returned." }
         },
         "required": ["id"],
         "additionalProperties": false
@@ -2793,6 +2796,7 @@ pub fn registry(state: AppState) -> Registry {
                 url: None,
                 events: None,
                 is_active: Some(false),
+                secret: None,
             };
             let out =
                 webhook_handler::update_webhook(auth, State(st.clone()), Path(target), Json(req))

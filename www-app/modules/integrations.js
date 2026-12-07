@@ -469,7 +469,7 @@ function LW(){
     var a=Array.isArray(d)?d:(d&&d.data?d.data:[]);
     WHK=a;
     var gated=!LWGate();
-    $("ct").innerHTML='<div class="cc"><h3>Webhooks ('+a.length+') <span id="lw-add"></span></h3><p style="color:#64748b;font-size:13px;margin-bottom:10px">Your own endpoints. Name each one, give it an <strong>https://</strong> URL and the <strong>events</strong> it is registered for &mdash; <strong id="lw-ev">lead.created, tag.updated</strong>. An <strong>Active</strong> webhook is called automatically when one of those events happens; press <strong>Test</strong> to check the endpoint now, or <strong>Log</strong> to see its delivery history.</p><div id="lw-list"></div></div>';
+    $("ct").innerHTML='<div class="cc"><h3>Webhooks ('+a.length+') <span id="lw-add"></span></h3><p style="color:#64748b;font-size:13px;margin-bottom:10px">Your own endpoints. Name each one, give it an <strong>https://</strong> URL and the <strong>events</strong> it is registered for &mdash; <strong id="lw-ev">lead.created, tag.updated</strong>. An <strong>Active</strong> webhook is called automatically when one of those events happens; press <strong>Test</strong> to check the endpoint now, or <strong>Log</strong> to see its delivery history and the last error of each attempt. Every delivery is one contract envelope (<code>event</code>, <code>event_id</code>, <code>workspace_id</code>, <code>occurred_at</code>, <code>person</code>, <code>data</code>, <code>tags</code>, <code>source_app</code>, <code>metadata</code>) signed with <code>X-Event-Signature: sha256=&lt;HMAC-SHA256&gt;</code>; the older <code>X-FunnelSwift-Signature</code> carries the same value. A failed delivery is retried 5 times &mdash; 1m, 5m, 30m, 2h, 6h.</p><div id="lw-list"></div></div>';
     // kanban t_9ae9e586: this screen used to be viewer + delete only, while POST /api/v1/webhooks
     // (plan-gated) and PUT /api/v1/webhooks/:id were both live - a workspace that could only delete.
     // Create, Edit and Test are wired here; the routes already exist and are tenant-scoped.
@@ -492,7 +492,7 @@ function LW(){
       var tr=El("tr");
       // kanban t_9ae9e586: the cell read w.event - a key the Webhook model never serializes - so every
       // row printed "-" on a row that has events. `events` is a JSONB array; print its badges.
-      tr.innerHTML='<td><strong>'+X(w.name||"-")+'</strong></td><td>'+(Array.isArray(w.events)&&w.events.length?w.events.map(function(e){return '<span class="badge bb">'+X(e)+'</span>';}).join(" "):"-")+'</td><td style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+X(w.url||"-")+'</td><td><span class="badge '+(w.is_active===false?"br":"bg")+'">'+(w.is_active===false?"Inactive":"Active")+'</span>'+deliveryChip(w.last_delivery)+'</td><td>'+(w.created_at?TSFMT(w.created_at,0):"-")+'</td><td></td>';
+      tr.innerHTML='<td><strong>'+X(w.name||"-")+'</strong>'+(w.secret_set?' <span class="badge bb" title="A signing secret is stored (encrypted). Deliveries carry X-Event-Signature and X-FunnelSwift-Signature.">signed</span>':'')+'</td><td>'+(Array.isArray(w.events)&&w.events.length?w.events.map(function(e){return '<span class="badge bb">'+X(e)+'</span>';}).join(" "):"-")+'</td><td style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+X(w.url||"-")+'</td><td><span class="badge '+(w.is_active===false?"br":"bg")+'">'+(w.is_active===false?"Inactive":"Active")+'</span>'+deliveryChip(w.last_delivery)+'</td><td>'+(w.created_at?TSFMT(w.created_at,0):"-")+'</td><td></td>';
       var td=tr.querySelectorAll("td")[5];
       td.appendChild(El("button",{"class":"btn btn-sm",onclick:function(){MFW(w.id)}},"Edit"));
       td.appendChild(document.createTextNode(" "));
@@ -518,6 +518,18 @@ function MFW(id){
     var mb=$("mb");
     mb.appendChild(ff("Name", El("input",{id:"wn",value:w.name||"",placeholder:"Lead notifications"})));
     mb.appendChild(ff("URL", El("input",{id:"wu",value:w.url||"",placeholder:"https://example.com/hooks/funnelswift"})));
+    // Contract v1: the signing secret is write-only. The stored value is encrypted and never
+    // returned by any read, so the editor shows only whether one exists. Blank = keep (edit) or
+    // no secret (create); typing a value replaces it.
+    mb.appendChild(ff("Signing secret (optional)", El("input",{id:"ws",type:"password",autocomplete:"new-password",placeholder:(id&&w.secret_set)?"A secret is stored — type a new one to replace it":"Set a secret to sign every delivery"})));
+    var secNote=El("p",{style:"color:#64748b;font-size:12px;margin:-6px 0 10px"});
+    secNote.textContent=(id&&w.secret_set)
+      ?"A signing secret is stored encrypted and is never shown again. Leave this blank to keep it, or type a new value to replace it. Receivers verify X-Event-Signature: sha256=HMAC-SHA256(secret, raw body); X-FunnelSwift-Signature carries the same value."
+      :"Deliveries are unsigned until you set one. Receivers verify X-Event-Signature: sha256=HMAC-SHA256(secret, raw body); X-FunnelSwift-Signature carries the same value.";
+    mb.appendChild(secNote);
+    if(id&&w.secret_set){
+      mb.appendChild(ff("Clear stored secret", El("input",{id:"wsc",type:"checkbox"})));
+    }
     mb.appendChild(ff("Events (comma-separated)", El("input",{id:"we",value:(w.events||[]).join(", "),placeholder:(LWEV||["lead.created","tag.updated"]).join(", ")})));
     mb.appendChild(ff("Active", El("input",{id:"wa",type:"checkbox",checked:w.is_active!==false?"checked":null})));
     $("mf").appendChild(El("button",{"class":"btn btn-o",onclick:C},"Cancel"));
@@ -531,6 +543,12 @@ function SW(id){
   var ev=$("we").value.split(",").map(function(s){return s.trim();}).filter(Boolean);
   var d={name:$("wn").value.trim(),url:$("wu").value.trim(),events:ev,is_active:$("wa").checked};
   if(!d.name||!d.url){showMsg("Name and URL are required.","me");return;}
+  // The secret is write-only: send it only when the operator typed a new one, or when they ticked
+  // "Clear stored secret". An ABSENT key keeps the stored value, so a no-touch save never blanks
+  // a credential; an empty string is the explicit clear the API understands.
+  var ws=$("ws"), wsc=$("wsc");
+  if(wsc&&wsc.checked){d.secret="";}
+  else if(ws&&ws.value.trim()){d.secret=ws.value.trim();}
   var m=id?"PUT":"POST", u=id?"/api/v1/webhooks/"+id:"/api/v1/webhooks";
   showMsg("Saving...","mi");
   api(u,{method:m,body:JSON.stringify(d)}).then(function(){C();S("webhooks")})
@@ -564,12 +582,14 @@ function LWL(id){
       var a=Array.isArray(d)?d:(d&&d.data?d.data:[]);
       var box=$("mb");
       if(!a.length){box.innerHTML='<p style="color:#64748b;font-size:13px">No deliveries recorded yet. This log fills the first time an event fires the webhook.</p>';return;}
-      var h='<table><tr><th>When</th><th>Event</th><th>Status</th><th>Code</th><th>Attempt</th></tr>';
+      var h='<table><tr><th>When</th><th>Event</th><th>Event ID</th><th>Status</th><th>Code</th><th>Attempt</th><th>Last error</th></tr>';
       a.forEach(function(r){
         var st=r.status||"-";
         var cls=(st==="success")?"bg":((st==="failed")?"br":"bb");
         var when=TSFMT(r.delivered_at,1);
-        h+='<tr><td>'+X(when||"-")+'</td><td><span class="badge bb">'+X(r.event||"-")+'</span></td><td><span class="badge '+cls+'">'+X(st)+'</span></td><td>'+(r.status_code==null?"-":X(String(r.status_code)))+'</td><td>'+X(String(r.attempt||1))+' / '+X(String(r.max_attempts||3))+'</td></tr>';
+        var eid=r.event_id?String(r.event_id):"";
+        var err=r.last_error||"";
+        h+='<tr><td>'+X(when||"-")+'</td><td><span class="badge bb">'+X(r.event||"-")+'</span></td><td'+(eid?' title="'+X(eid)+'"':'')+'>'+(eid?X(eid.slice(0,8))+"&hellip;":"-")+'</td><td><span class="badge '+cls+'">'+X(st)+'</span></td><td>'+(r.status_code==null?"-":X(String(r.status_code)))+'</td><td>'+X(String(r.attempt||0))+' / '+X(String(r.max_attempts||5))+'</td><td style="max-width:340px;word-break:break-word;color:'+(st==="failed"?"#b91c1c":"#64748b")+'">'+(err?X(err):"-")+'</td></tr>';
       });
       h+='</table>';
       box.innerHTML=h;
@@ -618,7 +638,7 @@ var MCP_SPECS=[
   ["update_web_to_lead","change a capture form's copy, fields, redirect or tag binding"],
   ["archive_web_to_lead","switch a capture form off; the form and its key are kept"],
   ["create_webhook","make an outbound webhook — name, url and events required"],
-  ["update_webhook","change a webhook's name, url, events or active switch"],
+  ["update_webhook","change a webhook's name, url, events, active switch or signing secret"],
   ["archive_webhook","switch a webhook off so nothing is delivered to it"],
   ["create_qr_code","make a QR code for a landing page or funnel page"],
   ["update_qr_code","rename a QR code or switch it on/off"],

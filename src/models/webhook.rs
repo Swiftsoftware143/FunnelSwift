@@ -10,7 +10,13 @@ pub struct Webhook {
     pub name: String,
     pub url: String,
     pub events: serde_json::Value,
+    /// CIPHERTEXT at rest (`enc:v1:` through `security::provider_key_crypto`) or NULL/empty.
+    /// Never serialized: no read path returns a credential, and the console learns only whether
+    /// one is stored (`secret_set`, injected by `list_webhooks`).
+    #[serde(skip_serializing)]
     pub secret: Option<String>,
+    /// Which key generation sealed `secret` (NULL when no secret is stored).
+    pub secret_key_version: Option<i32>,
     pub is_active: bool,
     pub created_at: NaiveDateTime,
     pub updated_at: NaiveDateTime,
@@ -39,6 +45,11 @@ pub struct UpdateWebhookRequest {
     pub url: Option<String>,
     pub events: Option<Vec<String>>,
     pub is_active: Option<bool>,
+    /// The signing secret. ABSENT keeps the stored one, an empty string CLEARS it, any other
+    /// value is sealed with the app's credential envelope before the write. The console never
+    /// displays the stored value, so it can only ever send a new one or nothing.
+    #[serde(default)]
+    pub secret: Option<String>,
 }
 
 /// One row of `webhook_delivery_log`. `attempt` is the attempt this row is recording and
@@ -48,6 +59,9 @@ pub struct UpdateWebhookRequest {
 #[derive(Debug, Serialize, Deserialize, FromRow)]
 pub struct WebhookDelivery {
     pub id: Uuid,
+    /// The idempotency key of the BUSINESS event this row delivers. Stable across every retry
+    /// and shared by every webhook subscribed to that one event (migration 159).
+    pub event_id: Uuid,
     pub webhook_id: Uuid,
     pub tenant_id: Option<Uuid>,
     pub event: String,
@@ -57,6 +71,9 @@ pub struct WebhookDelivery {
     pub max_attempts: i32,
     pub request_body: Option<String>,
     pub response_body: Option<String>,
+    /// The sentence the last failed attempt produced — what the console shows per event so a
+    /// customer can act on WHY it failed, not only that it did.
+    pub last_error: Option<String>,
     pub delivered_at: NaiveDateTime,
     pub next_retry_at: Option<chrono::DateTime<chrono::Utc>>,
 }

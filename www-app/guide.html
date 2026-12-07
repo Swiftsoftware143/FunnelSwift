@@ -762,6 +762,11 @@ window.FunnelSwiftConfig = {
         <li>Enter the destination <strong>URL</strong>. It must be <code>http://</code> or
         <code>https://</code>: private, loopback, link-local and unresolvable hosts are refused.</li>
         <li>List the <strong>events</strong> as a comma-separated list.</li>
+        <li>Optionally set a <strong>signing secret</strong>. Every delivery is then signed with
+        <code>X-Event-Signature: sha256=&lt;hex HMAC-SHA256 of the exact body&gt;</code>, and the older
+        <code>X-FunnelSwift-Signature</code> header carries the same value while receivers migrate.
+        The secret is stored encrypted and is never shown again: leave the field blank to keep the
+        stored one, type a new value to replace it, or tick <strong>Clear stored secret</strong>.</li>
         <li>Leave <strong>Active</strong> ticked and press <strong>Create</strong>.</li>
       </ol>
 
@@ -791,19 +796,44 @@ window.FunnelSwiftConfig = {
       <div class="alert alert-info">
         <strong>What is delivered today:</strong> the two events above are sent automatically to every
         webhook that is <strong>Active</strong> and registered for them. A webhook switched off is never
-        called. A delivery that fails is retried up to three times in total, roughly 60s then 120s
-        apart, and only the HTTP status is surfaced &mdash; never the endpoint's response body.
+        called. Every send happens in a background delivery job, never while a visitor is waiting.
+        A failed delivery is retried <strong>5 times</strong> &mdash; 1 minute, 5 minutes, 30 minutes,
+        2 hours and 6 hours after the previous failure &mdash; and the sentence the endpoint produced
+        (or the transport error) is stored with the attempt and shown in the Log. Nothing is dropped
+        silently and nothing is retried forever.
       </div>
+
+      <h3>The delivered body</h3>
+      <p>Each delivery carries one event envelope, the same shape every SwiftSoftware app sends:</p>
+      <pre><code>{
+  "event": "lead.created",
+  "event_id": "&lt;uuid, the idempotency key&gt;",
+  "workspace_id": "&lt;your workspace&gt;",
+  "occurred_at": "2026-12-07T12:00:00Z",
+  "person": { "email": "...", "first_name": "...", "last_name": "...", "phone": "..." },
+  "data":   { "lead_id": "...", "name": "...", "email": "...", "phone": "...",
+              "company": "...", "source": "...", "tags": ["..."] },
+  "tags":   ["..."],
+  "source_app": "funnelswift",
+  "metadata": { "lead_id": "...", "delivery_id": "...", "webhook_id": "..." }
+}</code></pre>
+      <p><code>event_id</code> identifies the <em>business event</em>, not the attempt: every retry of
+      the same capture carries the same <code>event_id</code>, so de-duplicating on it makes a
+      receiver safe against retries. The previous top-level fields (<code>id</code>,
+      <code>tenant_id</code>, <code>created_at</code>) and the nested <code>data</code> object are
+      still present, so a receiver written against the old body keeps working unchanged.</p>
 
       <h3>Deliveries</h3>
       <p><strong>Log</strong> on a webhook's row shows its delivery history: when each attempt was
-      made, which event it carried, whether it succeeded, the HTTP status the endpoint answered, and
-      which attempt it was (of three). A webhook that never fires has an empty log.</p>
+      made, which event it carried, its <strong>event id</strong>, whether it succeeded, the HTTP
+      status the endpoint answered, which attempt it was (of five), and the <strong>last error</strong>
+      the endpoint produced. A webhook that never fires has an empty log.</p>
       <p>When the webhook has a <strong>secret</strong>, every delivery is signed. The request carries
-      <code>X-FunnelSwift-Signature: sha256=&lt;hex HMAC-SHA256 of the exact body&gt;</code> together
-      with <code>X-FunnelSwift-Event</code> and <code>X-FunnelSwift-Delivery</code> (the delivery id
-      also in the body). Verify a delivery by recomputing the HMAC over the raw request body with
-      your secret and comparing the two.</p>
+      <code>X-Event-Signature: sha256=&lt;hex HMAC-SHA256 of the exact body&gt;</code> and, for the
+      migration window, <code>X-FunnelSwift-Signature</code> with the same value, together with
+      <code>X-Event-Id</code>, <code>X-FunnelSwift-Event</code> and
+      <code>X-FunnelSwift-Delivery</code>. Verify a delivery by recomputing the HMAC over the raw
+      request body with your secret and comparing the two.</p>
 
       <h2 id="api-keys">🔑 API Keys</h2>
       <p>Your workspace already has an API key — FunnelSwift creates one with the account, named

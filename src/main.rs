@@ -123,6 +123,21 @@ async fn main() -> Result<()> {
     // Initialize database
     let database = Database::new().await?;
 
+    // Contract v1 (kanban t_42b44773): seal any LEGACY plaintext webhook signing secret BEFORE the
+    // migration that installs the fail-closed CHECK constraint on `webhooks.secret` (159). After
+    // the constraint exists a plaintext row can no longer be updated, so this is the only window
+    // in which a pre-release row can be converted. Idempotent, and a no-op on a from-zero database.
+    match webhooks::seal_legacy_secrets(database.pool()).await {
+        Ok(0) => {}
+        Ok(n) => tracing::warn!(
+            sealed = n,
+            "sealed legacy plaintext webhook signing secrets"
+        ),
+        Err(e) => {
+            tracing::error!(error = %e, "legacy webhook secret seal failed — migration 159 will refuse to validate if a plaintext row exists")
+        }
+    }
+
     // Run migrations
     database.migrate().await?;
 

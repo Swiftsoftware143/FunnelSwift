@@ -166,12 +166,20 @@ pub async fn list_webhooks(
     let out: Vec<serde_json::Value> = webhooks
         .into_iter()
         .map(|webhook| {
+            // The stored secret is ciphertext and is never serialized (models::webhook::Webhook
+            // skips it). The console only needs to know whether one is configured.
+            let secret_set = webhook
+                .secret
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
             let mut value =
                 serde_json::to_value(&webhook).unwrap_or_else(|_| json!({ "id": webhook.id }));
             let last = by_webhook
                 .remove(&webhook.id)
                 .unwrap_or(serde_json::Value::Null);
             if let Some(object) = value.as_object_mut() {
+                object.insert("secret_set".to_string(), json!(secret_set));
                 object.insert("last_delivery".to_string(), last);
             }
             value
@@ -196,15 +204,36 @@ pub async fn create_webhook(
     features::enforce_feature_limit(&state, tenant_id, "max_webhooks", "Webhooks").await?;
     let webhook_id = Uuid::new_v4();
 
+    // Contract v1: a signing secret is a customer credential, so it is sealed BEFORE the write
+    // through the app's ONE credential choke point (the same `enc:v1:` envelope as the CoreSwift
+    // key). `encrypt_for_storage` fails closed when the master key is not configured, so a
+    // plaintext secret can never reach the column — the CHECK in migration 159 is the second fence.
+    let secret_plain = req
+        .secret
+        .as_deref()
+        .map(crate::security::lead_fields::strip_nul)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let sealed_secret =
+        crate::security::provider_key_crypto::encrypt_for_storage(&state.pool, &secret_plain)
+            .await?;
+    let (secret, secret_key_version) = if sealed_secret.is_empty() {
+        (None, None)
+    } else {
+        (Some(sealed_secret), Some(1i32))
+    };
+
     sqlx::query(
-        "INSERT INTO webhooks (id, tenant_id, name, url, events, secret, is_active) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        "INSERT INTO webhooks (id, tenant_id, name, url, events, secret, secret_key_version, is_active) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(webhook_id)
     .bind(tenant_id)
     .bind(&req.name)
     .bind(&req.url)
     .bind(serde_json::to_value(&req.events).map_err(|e| AppError::Internal(format!("Events serialize error: {e}")))?)
-    .bind(req.secret.as_deref().map(crate::security::lead_fields::strip_nul))
+    .bind(secret.as_deref())
+    .bind(secret_key_version)
     // kanban t_ae907da8: the Add form's Active toggle used to be dropped on the floor (the key was
     // not in the request struct, so serde ignored it and every webhook was created active).
     .bind(req.is_active.unwrap_or(true))
@@ -265,15 +294,37 @@ pub async fn update_webhook(
     };
     let is_active = req.is_active.unwrap_or(existing.is_active);
 
+    // An ABSENT `secret` keeps the stored one (a no-touch save never blanks a credential), an
+    // empty value CLEARS it, and anything else is sealed. The console never shows the stored
+    // value, so it has nothing to send back.
+    let (secret, secret_key_version) = match req.secret.as_deref() {
+        None => (existing.secret, existing.secret_key_version),
+        Some(raw) => {
+            let plain = crate::security::lead_fields::strip_nul(raw);
+            let plain = plain.trim();
+            if plain.is_empty() {
+                (None, None)
+            } else {
+                let sealed =
+                    crate::security::provider_key_crypto::encrypt_for_storage(&state.pool, plain)
+                        .await?;
+                (Some(sealed), Some(1i32))
+            }
+        }
+    };
+
     let updated = sqlx::query_as::<_, Webhook>(
-        "UPDATE webhooks SET name = $1, url = $2, events = $3, is_active = $4, updated_at = NOW()
-         WHERE id = $5 AND tenant_id = $6
+        "UPDATE webhooks SET name = $1, url = $2, events = $3, is_active = $4, \
+         secret = $5, secret_key_version = $6, updated_at = NOW() \
+         WHERE id = $7 AND tenant_id = $8 \
          RETURNING *",
     )
     .bind(&name)
     .bind(&url)
     .bind(events)
     .bind(is_active)
+    .bind(secret.as_deref())
+    .bind(secret_key_version)
     .bind(id)
     .bind(tenant_id)
     .fetch_one(&state.pool)
@@ -324,14 +375,66 @@ pub async fn test_webhook(
 
     validate_webhook_url(&webhook.url)?;
 
+    // The manual Test uses the SAME contract body and the SAME pair of signature headers as a real
+    // delivery, so pressing Test tells the customer whether their receiver's verification code
+    // actually works. A stored secret that cannot be opened is an honest failure, never an
+    // unsigned request that would "pass" while the real delivery is refused.
+    let secret = match webhook.secret.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(stored) => Some(
+            crate::security::provider_key_crypto::decrypt_from_storage(&state.pool, stored.trim())
+                .await
+                .map_err(|e| {
+                    AppError::Internal(format!(
+                        "the stored signing secret could not be opened: {e}"
+                    ))
+                })?,
+        ),
+        None => None,
+    };
+
     // Disable redirects so a public URL can't bounce to an internal address.
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| AppError::Internal(format!("HTTP client error: {e}")))?;
-    let payload = json!({"event": "test", "message": "This is a test webhook from FunnelSwift"});
 
-    match client.post(&webhook.url).json(&payload).send().await {
+    let event_id = Uuid::new_v4();
+    let now = chrono::Utc::now().to_rfc3339();
+    let payload = json!({
+        // Contract v1 shape, with the event named "test" so no receiver mistakes it for a lead.
+        "event": "test",
+        "event_id": event_id.to_string(),
+        "workspace_id": tenant_id.to_string(),
+        "occurred_at": now,
+        "person": {},
+        "data": { "message": "This is a test webhook from FunnelSwift" },
+        "tags": [],
+        "source_app": crate::webhooks::SOURCE_APP,
+        "metadata": { "webhook_id": webhook.id.to_string(), "test": true },
+        // Legacy fields the old test body carried.
+        "id": event_id.to_string(),
+        "tenant_id": tenant_id.to_string(),
+        "created_at": now,
+        "message": "This is a test webhook from FunnelSwift",
+    });
+    let body = serde_json::to_vec(&payload)
+        .map_err(|e| AppError::Internal(format!("test payload serialize error: {e}")))?;
+    let mut request = client
+        .post(&webhook.url)
+        .header("content-type", "application/json")
+        .header("x-funnelswift-event", "test")
+        .header("x-funnelswift-delivery", event_id.to_string())
+        .header("x-event-id", event_id.to_string());
+    if let Some(sig) = secret
+        .as_deref()
+        .and_then(|s| crate::webhooks::sign(s, &body))
+    {
+        request = request
+            .header("x-event-signature", sig.clone())
+            .header("x-funnelswift-signature", sig);
+    }
+
+    match request.body(body).send().await {
         Ok(resp) => {
             let status = resp.status().as_u16();
             // Never echo the response body back to the caller (SSRF data-exfil guard).
@@ -378,8 +481,8 @@ pub async fn list_deliveries(
     }
 
     let rows = sqlx::query_as::<_, WebhookDelivery>(
-        "SELECT id, webhook_id, tenant_id, event, status, status_code, attempt, max_attempts, \
-         request_body, response_body, delivered_at, next_retry_at \
+        "SELECT id, event_id, webhook_id, tenant_id, event, status, status_code, attempt, \
+         max_attempts, request_body, response_body, last_error, delivered_at, next_retry_at \
          FROM webhook_delivery_log WHERE webhook_id = $1 \
          ORDER BY delivered_at DESC LIMIT 50",
     )
