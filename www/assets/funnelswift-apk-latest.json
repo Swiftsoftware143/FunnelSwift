@@ -1,22 +1,24 @@
 {
   "app": "FunnelSwift Mobile",
   "platform": "android",
-  "version": "1.0.31",
-  "version_source": "versionName 1.0.31 / versionCode 11 (android/app/build.gradle + app.json; aapt dump badging of the served APK reads versionCode='11' versionName='1.0.31')",
-  "size": 110974365,
-  "sha256": "c490ddbb05f947db1aa146b3b9756392b0a0fe548eacb48fdaf3d91acc9a04e8",
-  "md5": "0841b6b440c633d5fee0cb857e4ca1f4",
+  "version": "1.0.47",
+  "versionCode": 27,
+  "version_source": "versionName 1.0.47 / versionCode 27 from android/app/build.gradle + app.json; size/sha256/md5 measured from the served funnelswift.apk on this run",
+  "size": 111021057,
+  "sha256": "310132cc521d402f1329101889e6e9fb521da053b9486cb6eb113bf9d0d45fbd",
+  "md5": "20e82610042e4644151747f93c2678f2",
+  "build": "20e82610",
   "live_routes": [
-    "https://funnelswift.net/funnelswift-0841b6b4.apk",
-    "https://funnelswift.net/funnelswift.apk"
+    "https://funnelswift.net/funnelswift.apk",
+    "https://funnelswift.net/funnelswift-20e82610.apk"
   ],
   "mirrors_byte_identical": true,
   "naming": "funnelswift-<md5[0:8]>.apk is the immutable versioned mirror; funnelswift.apk is the stable alias (same bytes)",
   "binary_in_git": false,
-  "binary_location": "/opt/swift/nginx/www/funnelswift/{funnelswift.apk,funnelswift-0841b6b4.apk} (served by nginx)",
+  "binary_location": "/opt/swift/nginx/www/funnelswift/{funnelswift.apk,funnelswift-20e82610.apk} (served by nginx)",
   "guard_class": "ARTIFACT-MIRROR",
   "why_not_in_git": "110 MB served-only binary: guard class ARTIFACT-MIRROR. This record is the tracked provenance; the bytes stay out of both repos.",
-  "recorded_by": "cron default 2026-12-01",
+  "recorded_by": "scripts/sync-apk-manifest.py",
   "history": [
     {
       "build": "4b36d55a",
@@ -53,6 +55,12 @@
       "version": "1.0.31",
       "published": "2026-12-01",
       "note": "capture no longer demands an email (the API stores email NULL and only requires a name - measured live); a scanned website rides in custom_fields; an offline capture is queued instead of dropped; versionCode 11"
+    },
+    {
+      "build": "20e82610",
+      "version": "1.0.47",
+      "published": "2026-12-07",
+      "note": "recorded by scripts/sync-apk-manifest.py from the served bytes"
     }
   ]
 }
