@@ -1,21 +1,21 @@
 {
   "app": "FunnelSwift Mobile",
   "platform": "android",
-  "version": "1.0.49",
-  "versionCode": 29,
-  "version_source": "versionName 1.0.49 / versionCode 29 from android/app/build.gradle + app.json; size/sha256/md5 measured from the served funnelswift.apk on this run",
-  "size": 111028901,
-  "sha256": "080465a4e0622b5a2544a617fc758d43a405a761a17b69c399a88504cf53db7f",
-  "md5": "d28d6baa93a361cfe00a9b37badcebd6",
-  "build": "d28d6baa",
+  "version": "1.0.50",
+  "versionCode": 30,
+  "version_source": "versionName 1.0.50 / versionCode 30 from android/app/build.gradle + app.json; size/sha256/md5 measured from the served funnelswift.apk on this run",
+  "size": 111032357,
+  "sha256": "7f19c5034d898fe4089eda15b93b81b83df61113e8b55f29e1929078a3b3d9dd",
+  "md5": "2898bf8e238024997e90e958dba3f912",
+  "build": "2898bf8e",
   "live_routes": [
     "https://funnelswift.net/funnelswift.apk",
-    "https://funnelswift.net/funnelswift-d28d6baa.apk"
+    "https://funnelswift.net/funnelswift-2898bf8e.apk"
   ],
   "mirrors_byte_identical": true,
   "naming": "funnelswift-<md5[0:8]>.apk is the immutable versioned mirror; funnelswift.apk is the stable alias (same bytes)",
   "binary_in_git": false,
-  "binary_location": "/opt/swift/nginx/www/funnelswift/{funnelswift.apk,funnelswift-d28d6baa.apk} (served by nginx)",
+  "binary_location": "/opt/swift/nginx/www/funnelswift/{funnelswift.apk,funnelswift-2898bf8e.apk} (served by nginx)",
   "guard_class": "ARTIFACT-MIRROR",
   "why_not_in_git": "110 MB served-only binary: guard class ARTIFACT-MIRROR. This record is the tracked provenance; the bytes stay out of both repos.",
   "recorded_by": "scripts/sync-apk-manifest.py",
@@ -71,6 +71,12 @@
     {
       "build": "d28d6baa",
       "version": "1.0.49",
+      "published": "2026-12-07",
+      "note": "recorded by scripts/sync-apk-manifest.py from the served bytes"
+    },
+    {
+      "build": "2898bf8e",
+      "version": "1.0.50",
       "published": "2026-12-07",
       "note": "recorded by scripts/sync-apk-manifest.py from the served bytes"
     }
