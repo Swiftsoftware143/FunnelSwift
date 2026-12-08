@@ -4,6 +4,7 @@
 pub mod account_export;
 pub mod admin_handler;
 pub mod affiliate_commission_handler;
+pub mod affiliate_connect_handler;
 pub mod affiliate_handler;
 pub mod affiliate_lead_handler;
 pub mod affiliate_onboarding_handler;

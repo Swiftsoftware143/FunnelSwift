@@ -387,6 +387,25 @@ fn spec_list_affiliate_products() -> ToolSpec {
     }))
 }
 
+fn spec_list_affiliate_payouts() -> ToolSpec {
+    ToolSpec::read(
+        "list_affiliate_payouts",
+        "List the affiliate payouts recorded for THIS workspace's affiliates, newest first, plus \
+         what each affiliate is currently owed. Returns { count, items: [{id, affiliate_name, \
+         affiliate_user_id, amount, currency, status, provider, period, transfer_id, method, \
+         paid_at, last_error}], balances: [{affiliate_user_id, name, email, earned, paid, balance, \
+         connect_status, payouts_enabled}] } with money as decimal strings. A Stripe Connect payout \
+         is SENT from the operator console (admin only), never by an API key; this tool reports the \
+         ledger. Read-only and workspace-scoped.",
+    )
+    .title("Affiliate payouts")
+    .schema(json!({
+        "type": "object",
+        "properties": { "limit": { "type": "integer", "description": "1-200, default 50" } },
+        "additionalProperties": false
+    }))
+}
+
 fn spec_apply_card_palette() -> ToolSpec {
     ToolSpec::write(
         "apply_card_palette",
@@ -1897,6 +1916,94 @@ pub fn registry(state: AppState) -> Registry {
         })
     };
 
+    let p = pool.clone();
+    let list_affiliate_payouts = move |ctx: mcp_door::Ctx, args: Value| -> mcp_door::tool::BoxFut {
+        let pool = p.clone();
+        Box::pin(async move {
+            let limit = ctx.limit(args.get("limit"), 50, 200);
+            let tenants = ctx.scope.as_text_array();
+            // A payout belongs to the workspace through the affiliate's own user row
+            // (`affiliates.user_id` -> `users.tenant_id`). Scoping here means one workspace's key
+            // can never read another workspace's affiliate names or amounts.
+            let rows = sqlx::query(
+                "SELECT p.id, p.affiliate_user_id, p.amount::text AS amount, p.currency, p.status, \
+                        p.provider, p.period, p.transfer_id, p.method, p.paid_at, p.last_error, \
+                        COALESCE(NULLIF(TRIM(a.name), ''), u.email) AS affiliate_name \
+                   FROM affiliate_payouts p \
+                   LEFT JOIN users u ON u.id = p.affiliate_user_id \
+                   LEFT JOIN affiliates a ON a.user_id = p.affiliate_user_id \
+                  WHERE u.tenant_id::text = any($2::text[]) \
+                  ORDER BY COALESCE(p.paid_at, p.created_at) DESC NULLS LAST, p.id \
+                  LIMIT $1",
+            )
+            .bind(limit)
+            .bind(&tenants)
+            .fetch_all(&pool)
+            .await
+            .map_err(db_error)?;
+            let items: Vec<Value> = rows
+                .iter()
+                .map(|r| {
+                    json!({
+                        "id": uuid(r, "id"),
+                        "affiliate_user_id": uuid(r, "affiliate_user_id"),
+                        "affiliate_name": text(r, "affiliate_name"),
+                        "amount": text(r, "amount"),
+                        "currency": text(r, "currency"),
+                        "status": text(r, "status"),
+                        "provider": text(r, "provider"),
+                        "period": text(r, "period"),
+                        "transfer_id": text(r, "transfer_id"),
+                        "method": text(r, "method"),
+                        "paid_at": stamp(r, "paid_at"),
+                        "last_error": text(r, "last_error"),
+                    })
+                })
+                .collect();
+            // What each of THIS workspace's affiliates is owed right now. Same arithmetic the
+            // operator panel uses (earned commissions minus every payout already recorded).
+            let balances = sqlx::query(
+                "SELECT u.id, COALESCE(NULLIF(TRIM(a.name), ''), u.email) AS name, u.email, \
+                        (COALESCE((SELECT SUM(c.amount) FROM affiliate_commissions c \
+                                    WHERE c.affiliate_id = a.id AND c.status = 'earned'), 0) * 100)::text AS earned_cents, \
+                        (COALESCE((SELECT SUM(pp.amount) FROM affiliate_payouts pp \
+                                    WHERE pp.affiliate_user_id = u.id \
+                                      AND pp.status IN ('pending', 'paid')), 0) * 100)::text AS paid_cents, \
+                        COALESCE(ca.onboarding_status, 'none') AS connect_status, \
+                        COALESCE(ca.payouts_enabled, false) AS payouts_enabled \
+                   FROM affiliates a \
+                   JOIN users u ON u.id = a.user_id \
+                   LEFT JOIN affiliate_connect_accounts ca \
+                          ON ca.affiliate_user_id = u.id AND ca.provider = 'stripe_connect' \
+                  WHERE a.is_active AND u.tenant_id::text = any($2::text[]) \
+                  ORDER BY u.email",
+            )
+            .bind(&tenants)
+            .fetch_all(&pool)
+            .await
+            .map_err(db_error)?;
+            let owed: Vec<Value> = balances
+                .iter()
+                .map(|r| {
+                    json!({
+                        "affiliate_user_id": uuid(r, "id"),
+                        "name": text(r, "name"),
+                        "email": text(r, "email"),
+                        "earned": text(r, "earned_cents"),
+                        "paid": text(r, "paid_cents"),
+                        "connect_status": text(r, "connect_status"),
+                        "payouts_enabled": boolean(r, "payouts_enabled"),
+                    })
+                })
+                .collect();
+            let mut out = list_payload(items, "affiliate payouts");
+            if let Some(o) = out.as_object_mut() {
+                o.insert("balances".into(), json!(owed));
+            }
+            Ok(out)
+        })
+    };
+
     // ── write arms: each calls the app's own handler, then records one activity row ──────────
 
     let st = state.clone();
@@ -3006,6 +3113,7 @@ pub fn registry(state: AppState) -> Registry {
         .with_fn(spec_list_email_domains(), list_email_domains)
         .with_fn(spec_list_invoices(), list_invoices)
         .with_fn(spec_list_affiliate_products(), list_affiliate_products)
+        .with_fn(spec_list_affiliate_payouts(), list_affiliate_payouts)
         .with_fn(spec_get_coreswift_mappings(), get_coreswift_mappings)
         .with_fn(spec_create_funnel(), create_funnel)
         .with_fn(spec_update_funnel(), update_funnel)
@@ -3043,7 +3151,7 @@ pub fn registry(state: AppState) -> Registry {
 
 /// The tool names, in registration order. The console's MCP screen must print exactly these, and
 /// `src/mcp_guard.rs` fails the build's tests when the two drift.
-pub const TOOL_NAMES: [&str; 44] = [
+pub const TOOL_NAMES: [&str; 45] = [
     "list_funnels",
     "list_pages",
     "get_page",
@@ -3055,6 +3163,7 @@ pub const TOOL_NAMES: [&str; 44] = [
     "list_email_domains",
     "list_invoices",
     "list_affiliate_products",
+    "list_affiliate_payouts",
     "get_coreswift_mappings",
     "create_funnel",
     "update_funnel",

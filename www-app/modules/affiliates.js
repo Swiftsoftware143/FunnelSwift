@@ -145,17 +145,86 @@ function LMA(){
         +(d.affiliate&&d.affiliate.rate_reason?'<p style="font-size:12px;color:#64748b;margin-top:6px">How your rate was set: '+X(d.affiliate.rate_reason)+'.</p>':'')
         +(d.next_band?'<p style="font-size:12px;color:#64748b;margin-top:6px">Next step: '+X(d.next_band.label)+' at '+X(d.next_band.rate)+'% once you have '+X(d.next_band.min_paying_customers)+' paying customer(s) with '+X(d.next_band.min_apps_per_customer)+' app(s) each &mdash; you have '+X(d.next_band.paying_customers)+' customer(s) across '+X(d.next_band.apps_per_customer)+' app(s).</p>':'')
         +'</div>';
+      h+='<div class="card" style="margin-top:14px"><h3>Payout account</h3><div id="aff-connect" class="loading">Loading...</div></div>';
       h+='<div class="card" style="margin-top:14px"><h3>Earnings</h3><div id="aff-earn" class="loading">Loading...</div></div>';
       h+=affGuideLink();
       c.innerHTML=h;
       affEarn();
       affLinks();
+      affConnect();
       // The deselect route had no caller: a promoted product could only be dropped by unticking
       // and re-saving the whole form. One button per promoted row calls the route directly.
       c.querySelectorAll('[data-aff-remove]').forEach(function(b){
         b.onclick=function(){ affRemove(b.getAttribute('data-aff-remove'), b); };
       });
     }).catch(function(e){ c.innerHTML='<div class="card"><p>Could not load products: '+X((e&&e.message)||"unknown")+'</p></div>'; });
+  });
+}
+
+
+/* === AFFILIATE PAYOUT ACCOUNT (kanban t_bf3ee1c2) ===
+   The rail that actually pays an affiliate is Stripe Connect: they onboard ONCE with Stripe (identity
+   and tax), and the operator's transfers land in their own account. This panel is the affiliate's own
+   view of that account — never another affiliate's, because the server takes the identity from the
+   session. No key, account number or balance of the platform is exposed here: only the tail of the
+   connected account id and the state Stripe reports. */
+function affConnect(){
+  var box=$("aff-connect"); if(!box) return;
+  api("/api/v1/affiliate/connect").then(function(d){
+    box=$("aff-connect"); if(!box||!box.parentNode) return;
+    d=d||{};
+    box.className="";
+    if(!d.is_affiliate){
+      box.innerHTML='<p style="opacity:.8;margin:0">Join the affiliate programme first — then you can connect a payout account.</p>';
+      return;
+    }
+    var h="";
+    if(!d.connected){
+      h+='<p style="opacity:.85;margin:0 0 8px">'+X(d.message||"Connect a payout account so your commissions can be paid to you.")+'</p>';
+      if(d.can_connect){
+        h+='<button class="btn btn-p" id="aff-connect-start">Connect payout account</button>';
+      } else {
+        h+='<p style="opacity:.7;margin:0">Your earnings are recorded and safe. The operator has not switched payouts on yet.</p>';
+      }
+    } else {
+      var badge = d.status==="active" ? '<span class="badge bg">ready</span>'
+                : d.status==="restricted" ? '<span class="badge" style="background:#b45309;color:#fff">Stripe needs more information</span>'
+                : '<span class="badge bb">onboarding not finished</span>';
+      h+='<p style="margin:0 0 6px">'+badge+' <span style="font-size:12px;opacity:.75">account &hellip;'+X(d.account_tail||"")+'</span></p>';
+      h+='<p style="opacity:.85;margin:0 0 8px">'+X(d.message||"")+'</p>';
+      var due = d.requirements_due||[];
+      if(due.length){
+        h+='<p style="font-size:12px;opacity:.8;margin:0 0 8px">Still needed by Stripe: '+X(due.join(", "))+'</p>';
+      }
+      if(d.disabled_reason){ h+='<p style="font-size:12px;color:#b45309;margin:0 0 8px">'+X(d.disabled_reason)+'</p>'; }
+      h+='<div style="display:flex;gap:6px;flex-wrap:wrap">'
+        +(d.status==="active"?"":'<button class="btn btn-p" id="aff-connect-start">Finish connecting</button>')
+        +'<button class="btn btn-o" id="aff-connect-refresh">Refresh status</button>'
+        +'<span id="aff-connect-msg" style="font-size:12px;opacity:.8;align-self:center"></span></div>';
+    }
+    box.innerHTML=h;
+    var start=$("aff-connect-start");
+    if(start){ start.onclick=function(){
+      start.disabled=true;
+      api("/api/v1/affiliate/connect",{method:"POST"}).then(function(r){
+        if(r&&r.url){ window.location.href=r.url; return; }
+        affConnect();
+      }).catch(function(e){
+        start.disabled=false;
+        var m=$("aff-connect-msg")||box;
+        m.innerHTML='<span style="color:#b91c1c">'+X((e&&e.message)||"That could not be started.")+'</span>';
+      });
+    };}
+    var rf=$("aff-connect-refresh");
+    if(rf){ rf.onclick=function(){
+      rf.disabled=true;
+      api("/api/v1/affiliate/connect/refresh",{method:"POST"}).then(function(){ affConnect(); })
+        .catch(function(e){ rf.disabled=false; var m=$("aff-connect-msg"); if(m) m.innerHTML='<span style="color:#b91c1c">'+X((e&&e.message)||"Could not refresh.")+'</span>'; });
+    };}
+  }).catch(function(){
+    box=$("aff-connect"); if(!box||!box.parentNode) return;
+    box.className="";
+    box.innerHTML='<p style="color:#b91c1c;margin:0">Could not load your payout account.</p>';
   });
 }
 
@@ -752,24 +821,80 @@ function LREF(){
   });
 }
 
-/* === AFFILIATE PAYOUTS (DOM-based) === */
+/* === AFFILIATE PAYOUTS (DOM-based) ===
+   kanban t_bf3ee1c2: this screen is the operator's LEDGER plus the two things an operator actually
+   does — "Run payouts now" (one Stripe Connect transfer per eligible affiliate, idempotent per
+   period) and "Reverse" (a recorded reversal, never an edit of history). The payout ACCOUNT and the
+   minimum live in Settings, where the operator connects the rail; a manual row still exists for
+   anyone paid outside Stripe, and it is labelled as manual so nobody confuses the two. */
 function LPA(){
   if(!U||!U.is_admin) return; // platform console: refused in S() via ADMIN_ONLY (kanban t_619533e2)
   api("/api/v1/affiliate-payouts").then(function(d){
     var a=Array.isArray(d)?d:(d&&d.data?d.data:[]);
-    $("ct").innerHTML='<div class="cc"><h3>Affiliate Payouts</h3><p style="color:#64748b;font-size:13px;margin-bottom:12px">Review and process affiliate commission payouts.</p><div id="lpa-list"></div></div>';
-    if(!a.length){$("lpa-list").innerHTML='<div class="card"><p style="color:#64748b;font-size:13px;margin:0">No payouts yet. A payout row appears here once an affiliate’s commission is approved for payment; review commissions on <strong>Affiliates</strong>, then mark each payout <strong>Paid</strong> here.</p></div>';return;}
+    $("ct").innerHTML='<div class="cc"><h3>Affiliate Payouts</h3>'
+      +'<p style="color:#64748b;font-size:13px;margin-bottom:10px">Commissions paid to affiliates. A Stripe Connect payout carries its transfer id; a manual row is money you paid outside Stripe.</p>'
+      +'<div id="lpa-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">'
+      +'<button class="btn btn-p" id="lpa-run">Run payouts now</button>'
+      +'<button class="btn btn-o" id="lpa-settings">Payout account &amp; minimum</button>'
+      +'<span id="lpa-msg" style="font-size:12px;color:#64748b"></span></div>'
+      +'<div id="lpa-list"></div></div>';
+    var runBtn=document.getElementById("lpa-run");
+    if(runBtn) runBtn.onclick=function(){
+      runBtn.disabled=true;
+      var m=document.getElementById("lpa-msg");
+      if(m) m.textContent="Paying…";
+      api("/api/v1/affiliate-payouts/run",{method:"POST"}).then(function(r){
+        var outs=(r&&r.outcomes)||[];
+        var paid=outs.filter(function(o){return o.status==="paid";});
+        var failed=outs.filter(function(o){return o.status==="failed";});
+        var skipped=outs.filter(function(o){return o.status==="skipped";});
+        var line=paid.length+" paid";
+        if(failed.length) line+=", "+failed.length+" failed";
+        if(skipped.length) line+=", "+skipped.length+" skipped";
+        if(!outs.length) line="Nothing to pay for "+(r&&r.period||"this period")+".";
+        if(m) m.innerHTML='<span style="color:'+(failed.length?"#b91c1c":"#047857")+'">'+X(line)+'</span>'
+          +(failed.length?' &mdash; '+X(failed.map(function(o){return o.name+": "+o.message;}).join("; ")):'')
+          +(skipped.length?' <span style="opacity:.75">&mdash; '+X(skipped.map(function(o){return o.name+": "+o.message;}).join("; "))+'</span>':'');
+        runBtn.disabled=false;
+        S("payouts");
+      }).catch(function(e){
+        runBtn.disabled=false;
+        if(m) m.innerHTML='<span style="color:#b91c1c">'+X((e&&e.message)||"The payout run was refused.")+'</span>';
+      });
+    };
+    var setBtn=document.getElementById("lpa-settings");
+    if(setBtn) setBtn.onclick=function(){ S("settings"); };
+
+    var list=document.getElementById("lpa-list");
+    if(!a.length){ if(list) list.innerHTML='<div class="card"><p style="color:#64748b;font-size:13px;margin:0">No payouts yet. Press <strong>Run payouts now</strong> once an affiliate has an active payout account and a balance above your minimum; commission rows appear here with their transfer id.</p></div>';return;}
     var tbl=El("table");
-    tbl.innerHTML='<tr><th>Affiliate</th><th>Amount</th><th>Period</th><th>Status</th><th></th></tr>';
+    tbl.innerHTML='<tr><th>Affiliate</th><th>Amount</th><th>Period</th><th>Rail</th><th>Status</th><th>Transfer</th><th></th></tr>';
     a.forEach(function(p){
       var tr=El("tr");
-      tr.innerHTML='<td>'+X(p.affiliate_name||p.affiliate_id||"-")+'</td><td>$'+(p.amount||"0")+'</td><td>'+X(p.period||"-")+'</td><td><span class="badge '+(p.status==="paid"?"bg":"bb")+'">'+X(p.status||"pending")+'</span></td><td></td>';
-      var td=tr.querySelectorAll("td")[4];
-      if(p.status!=="paid") td.appendChild(El("button",{"class":"btn btn-sm",onclick:function(){MPP(p.id)}},"Mark Paid"));
+      var rail=p.provider==="stripe_connect"?"Stripe Connect":"manual";
+      var more=p.last_error?'<div style="font-size:11px;color:#b91c1c">'+X(p.last_error)+'</div>':'';
+      tr.innerHTML='<td>'+X(p.affiliate_name||p.affiliate_id||"-")+'</td><td>$'+(p.amount||"0")+'</td><td>'+X(p.period||"-")+'</td>'
+        +'<td style="font-size:12px">'+X(rail)+'</td>'
+        +'<td><span class="badge '+(p.status==="paid"?"bg":(p.status==="failed"||p.status==="reversed")?"bb":"")+'">'+X(p.status||"pending")+'</span></td>'
+        +'<td style="font-size:11px;color:#475569">'+(p.transfer_id?X(p.transfer_id):"-")+(p.reversal_ref?'<div style="color:#b45309">reversal '+X(p.reversal_ref)+'</div>':'')+more+'</td><td></td>';
+      var td=tr.querySelectorAll("td")[6];
+      if(p.provider!=="stripe_connect" && p.status!=="paid" && p.status!=="reversed"){
+        td.appendChild(El("button",{"class":"btn btn-sm",onclick:function(){MPP(p.id)}},"Mark Paid"));
+      }
+      if(p.provider==="stripe_connect" && p.status==="paid"){
+        td.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:function(){MPR(p.id)}},"Reverse"));
+      }
       tbl.appendChild(tr);
     });
-    $("lpa-list").appendChild(tbl);
+    if(list) list.appendChild(tbl);
   });
+}
+/* Reversing is a money movement, so it is confirmed. The row is never edited: it keeps its amount
+   and transfer id and records the reversal reference next to them. */
+function MPR(id){
+  if(!confirm("Reverse this transfer at Stripe? The money comes back to the payout account and the affiliate is owed it again.")) return;
+  api("/api/v1/affiliate-payouts/"+id+"/reverse",{method:"POST"}).then(function(){S("payouts")})
+    .catch(function(e){ alert((e&&e.message)||"That reversal was refused."); });
 }
 function MPP(id){if(confirm("Mark payout as paid?")) api("/api/v1/affiliate-payouts/"+id+"/pay",{method:"POST"}).then(function(){S("payouts")});}
 

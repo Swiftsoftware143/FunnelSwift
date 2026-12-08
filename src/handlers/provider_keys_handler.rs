@@ -35,8 +35,9 @@ pub async fn list_provider_keys(
         Option<String>,
         bool,
         Option<chrono::DateTime<chrono::Utc>>,
+        String,
     )> = sqlx::query_as(
-        "SELECT provider, COALESCE(api_key,''), base_url, COALESCE(is_active, true) AS is_active, created_at \
+        "SELECT provider, COALESCE(api_key,''), base_url, COALESCE(is_active, true) AS is_active, created_at, kind \
              FROM provider_keys WHERE tenant_id = $1 ORDER BY provider",
     )
     .bind(tenant_id)
@@ -47,12 +48,15 @@ pub async fn list_provider_keys(
     // returned to a client and a row that cannot be decrypted is a hard error, not a silent
     // "****" mask.
     let mut out: Vec<Value> = Vec::with_capacity(rows.len());
-    for (provider, api_key, base_url, is_active, created_at) in rows {
+    for (provider, api_key, base_url, is_active, created_at, kind) in rows {
         let plain =
             crate::security::provider_key_crypto::decrypt_from_storage(&state.pool, api_key.trim())
                 .await?;
         out.push(json!({
             "provider": provider,
+            // WHAT MONEY THIS CREDENTIAL CAN MOVE (migration 165): `payout` can only send money to
+            // affiliates, `collection` can only take money from customers, `integration` is neither.
+            "kind": kind,
             "api_key_masked": mask(&plain),
             // At-rest posture of the SAVED key (kanban t_d1fcda7e family). The mask above comes
             // from the decrypted value and cannot tell a sealed row from a legacy plaintext one,
@@ -78,6 +82,17 @@ pub async fn upsert_provider_key(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| AppError::Validation("provider required".into()))?;
     let tenant_id = Uuid::parse_str(&auth.tenant_id).unwrap_or_default();
+    // A credential SAYS what money it can move (migration 165). The Stripe Connect row is the only
+    // payout credential; the collection processors keep their own kind; everything else is an
+    // integration key. The CHECKs in 165 refuse any other combination, so an operator cannot turn a
+    // collector into a payer by renaming a field.
+    let kind = if provider == crate::payouts::PROVIDER {
+        "payout"
+    } else if matches!(provider.as_str(), "stripe" | "nmi" | "epi") {
+        "collection"
+    } else {
+        "integration"
+    };
 
     // CATALOGUE GATE (kanban t_c10c05b6, extended by t_2a019b99). Until the first card this route
     // stored a credential for ANY string the caller sent, and the catalogue carried rows that NO code
@@ -176,13 +191,14 @@ pub async fn upsert_provider_key(
             .await?;
             sqlx::query(
                 "UPDATE provider_keys SET base_url = $3, metadata = metadata || $4::jsonb, \
-                 is_active = true, updated_at = NOW() \
+                 kind = $5, is_active = true, updated_at = NOW() \
                  WHERE tenant_id = $1 AND provider = $2",
             )
             .bind(tenant_id)
             .bind(&provider)
             .bind(&base_url)
             .bind(&metadata)
+            .bind(kind)
             .execute(&state.pool)
             .await?;
             ensure_coreswift_sync_default(&state.pool, tenant_id, &provider).await?;
@@ -220,11 +236,12 @@ pub async fn upsert_provider_key(
             .await?;
 
     sqlx::query(
-        "INSERT INTO provider_keys (id, tenant_id, provider, api_key, base_url, metadata, is_active) \
-         VALUES ($1, $2, $3, $4, $5, $6, true) \
+        "INSERT INTO provider_keys (id, tenant_id, provider, api_key, base_url, metadata, is_active, kind) \
+         VALUES ($1, $2, $3, $4, $5, $6, true, $7) \
          ON CONFLICT (tenant_id, provider) DO UPDATE SET \
            api_key = EXCLUDED.api_key, base_url = EXCLUDED.base_url, \
            metadata = provider_keys.metadata || EXCLUDED.metadata, \
+           kind = EXCLUDED.kind, \
            is_active = true, updated_at = NOW()",
     )
     .bind(Uuid::new_v4())
@@ -233,6 +250,7 @@ pub async fn upsert_provider_key(
     .bind(&stored_api_key)
     .bind(&base_url)
     .bind(&metadata)
+    .bind(kind)
     .execute(&state.pool)
     .await?;
 

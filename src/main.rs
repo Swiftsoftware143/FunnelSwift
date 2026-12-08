@@ -56,6 +56,7 @@ mod models;
 mod module_registry;
 mod path_rejection;
 mod payment_processors;
+mod payouts;
 mod personal_api_keys;
 mod plan_movement;
 mod plan_resolver;

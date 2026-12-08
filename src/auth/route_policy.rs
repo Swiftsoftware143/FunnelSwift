@@ -685,7 +685,15 @@ mod tests {
             // per-event state). Both take the tenant from the session and read only the caller's
             // workspace: 267 mounts, 267 unique, 235 on the API surface, 26 public, 3 internal,
             // 206 private, 32 served.
-            (267, 267, 235, 26, 3, 206, 32),
+            // 2026-12-07 (kanban t_bf3ee1c2, Stripe Connect affiliate payouts): +6 mounted API
+            // routes, all PRIVATE — `POST /api/v1/affiliate-payouts/run`,
+            // `POST /api/v1/affiliate-payouts/pay/:affiliate_user_id`,
+            // `POST /api/v1/affiliate-payouts/:id/reverse`, `GET|PUT /api/v1/payout-settings`,
+            // `GET|POST /api/v1/affiliate/connect`, `POST /api/v1/affiliate/connect/refresh`.
+            // The operator four are `is_admin`-gated and the affiliate two take their identity from
+            // the session (never a body id), so every one belongs in `private`: 273 mounts, 273
+            // unique, 241 on the API surface, 26 public, 3 internal, 212 private, 32 served.
+            (273, 273, 241, 26, 3, 212, 32),
             "the census in the module docs no longer matches the router"
         );
     }
@@ -747,6 +755,9 @@ mod tests {
             "/api/v1/affiliates",
             "/api/v1/affiliate/dashboard",
             "/api/v1/affiliate-payouts",
+            "/api/v1/affiliate-payouts/run",
+            "/api/v1/payout-settings",
+            "/api/v1/affiliate/connect",
             "/api/v1/settings",
             "/api/v1/settings/branding/logo",
             "/api/v1/tenant-settings",

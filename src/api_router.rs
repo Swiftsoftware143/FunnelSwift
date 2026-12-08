@@ -13,19 +13,19 @@ use crate::auth::handlers::{
     reset_password, update_profile, upload_avatar,
 };
 use crate::handlers::{
-    account_export, admin_handler, affiliate_commission_handler, affiliate_handler,
-    affiliate_lead_handler, affiliate_onboarding_handler, affiliate_payout_handler,
-    affiliate_portal_handler, affiliate_product_handler, affiliate_rate_band_handler,
-    affiliate_referral_handler, affiliate_tracking_handler, api_keys, branding_handler,
-    bulk_handler, campaigns_handler, checkout_handler, coreswift_integration_handler,
-    coreswift_push, cross_app_webhook_handler, dashboard_handler, email_template_handler,
-    funnel_handler, incentiveswift_handler, insight_handler, invoice_handler, kinetic_handler,
-    lead_handler, linkedin, mobile_notify_handler, ocr, plan_handler, plan_request_handler,
-    platform_settings_handler, portfolio_handler, product_category_handler, provider_keys_handler,
-    public_signup_handler, qr_handler, seo_handler, settings_handler, site_handler,
-    site_settings_handler, support_request_handler, tag_group_handler, tag_handler,
-    tag_rule_handler, template_gating_handler, tenant_handler, theme_endpoint, web_to_lead_handler,
-    webhook_handler,
+    account_export, admin_handler, affiliate_commission_handler, affiliate_connect_handler,
+    affiliate_handler, affiliate_lead_handler, affiliate_onboarding_handler,
+    affiliate_payout_handler, affiliate_portal_handler, affiliate_product_handler,
+    affiliate_rate_band_handler, affiliate_referral_handler, affiliate_tracking_handler, api_keys,
+    branding_handler, bulk_handler, campaigns_handler, checkout_handler,
+    coreswift_integration_handler, coreswift_push, cross_app_webhook_handler, dashboard_handler,
+    email_template_handler, funnel_handler, incentiveswift_handler, insight_handler,
+    invoice_handler, kinetic_handler, lead_handler, linkedin, mobile_notify_handler, ocr,
+    plan_handler, plan_request_handler, platform_settings_handler, portfolio_handler,
+    product_category_handler, provider_keys_handler, public_signup_handler, qr_handler,
+    seo_handler, settings_handler, site_handler, site_settings_handler, support_request_handler,
+    tag_group_handler, tag_handler, tag_rule_handler, template_gating_handler, tenant_handler,
+    theme_endpoint, web_to_lead_handler, webhook_handler,
 };
 use crate::personal_api_keys;
 use crate::state::AppState;
@@ -666,6 +666,38 @@ pub fn create_router(
         .route(
             "/api/v1/affiliate-payouts/cap/:affiliate_user_id",
             get(affiliate_payout_handler::get_cap),
+        )
+        // ── Stripe Connect affiliate payouts (kanban t_bf3ee1c2, David 2026-12-07) ──────────
+        // The payout rail is a DIFFERENT credential from the collector: `provider_keys` holds a
+        // `stripe_connect` row with kind='payout', and migration 165's CHECKs make it impossible to
+        // store that provider as anything else (or a payout row as stripe/nmi/epi). Every write
+        // below is admin-gated in the handler; the affiliate's own doors take their identity from
+        // the session, never a body id.
+        .route(
+            "/api/v1/affiliate-payouts/run",
+            post(affiliate_connect_handler::run_payouts),
+        )
+        .route(
+            "/api/v1/affiliate-payouts/pay/:affiliate_user_id",
+            post(affiliate_connect_handler::pay_affiliate),
+        )
+        .route(
+            "/api/v1/affiliate-payouts/:id/reverse",
+            post(affiliate_connect_handler::reverse_payout),
+        )
+        .route(
+            "/api/v1/payout-settings",
+            get(affiliate_connect_handler::get_settings)
+                .put(affiliate_connect_handler::update_settings),
+        )
+        .route(
+            "/api/v1/affiliate/connect",
+            get(affiliate_connect_handler::my_connect)
+                .post(affiliate_connect_handler::start_onboarding),
+        )
+        .route(
+            "/api/v1/affiliate/connect/refresh",
+            post(affiliate_connect_handler::refresh_my_account),
         )
         // ── David's commission model (2026-09-29, kanban FS-7) ──────────────────────────────
         // A group gives several products ONE rate ("select which products are the same"); the bulk

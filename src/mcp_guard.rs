@@ -110,7 +110,7 @@ mod tests {
         assert_eq!(names, expected, "the exposed tool set changed");
         assert_eq!(
             names.len(),
-            44,
+            45,
             "twelve reads plus thirty-two writes (§9 core + §10 parity families)"
         );
 
@@ -149,7 +149,7 @@ mod tests {
         // bound from the token's scope — never a post-fetch check, never a body argument.
         assert_eq!(
             SRC.matches("tenant_id::text = any($2::text[])").count(),
-            13,
+            15,
             "the predicate must appear in every statement (the two JOINs and page_stats' card join carry it twice)"
         );
 
@@ -172,7 +172,7 @@ mod tests {
             statements += 1;
         }
         assert_eq!(
-            statements, 14,
+            statements, 16,
             "eleven tool statements, the archive_page update, the credential lookup and its usage stamp"
         );
     }
@@ -201,7 +201,7 @@ mod tests {
         let statements = sql_literals();
         assert_eq!(
             statements.len(),
-            14,
+            16,
             "eleven reads, the page archive and the credential pair"
         );
         for sql in &statements {
@@ -271,7 +271,7 @@ mod tests {
     async fn the_door_builds_and_refuses_a_bad_registry() {
         // A real build validates names, descriptions, schemas, annotations and the config.
         let door = super::super::mcp::build_door(test_state()).expect("the door builds");
-        assert_eq!(door.registry().len(), 44);
+        assert_eq!(door.registry().len(), 45);
         assert_eq!(door.config().path, "/mcp");
         assert_eq!(door.config().server_name, "funnelswift");
     }

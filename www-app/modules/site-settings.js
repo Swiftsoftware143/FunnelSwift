@@ -405,6 +405,20 @@ function LM(){
     var cdDiv=El("div",{style:"border:1px solid #e2e8f0;border-radius:8px;padding:14px;margin-bottom:10px"});
     cdDiv.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><div><strong style="font-size:13px">Default Custom Domain</strong><br><span style="font-size:11px;color:#94a3b8">Used when a card has no custom domain of its own</span></div><div style="display:flex;gap:6px;align-items:center"><input id="lmcd" value="'+X(cd.value||"")+'" placeholder="optional" style="width:180px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px"><button class="btn btn-sm" onclick="var v=document.getElementById(\'lmcd\').value.trim();api(\'/api/v1/settings\',{method:\'PUT\',body:JSON.stringify({key:\'custom_domain\',value:v})}).then(function(){showMsg(\'Saved\',\'mk\');setTimeout(function(){$(\'mm\').className=\'msg\'},1500)})">Save</button></div></div>';
     list.appendChild(cdDiv);
+
+    /* Affiliate payouts (operator, kanban t_bf3ee1c2). The rail that PAYS affiliates is separate from
+       the processor that COLLECTS plan payments: this card shows the Connect account masked, the
+       automatic-payout switch, the minimum, and a Pay-now control per affiliate. It renders only for
+       an admin because the endpoints behind it are admin-only — a screen a tenant can see but cannot
+       use would be a lie. */
+    if(U&&U.is_admin){
+      var poDiv=El("div",{id:"lm-payouts",style:"border:1px solid #e2e8f0;border-radius:8px;padding:14px;margin-bottom:10px"});
+      poDiv.innerHTML='<strong style="font-size:13px">Affiliate payouts</strong>'
+        +'<p style="font-size:11px;color:#94a3b8;margin:4px 0 10px">The Stripe Connect account that PAYS affiliates. Your collection processor is a different account and can never pay anyone from here.</p>'
+        +'<div id="lm-payouts-body" class="loading">Loading...</div>';
+      list.appendChild(poDiv);
+      LMPAY();
+    }
     
     // Lead stages
     var lsVal=ls?ls.value:["New","Contacted","Qualified"];
@@ -659,3 +673,99 @@ function AKREVOKE(id){
    as plain `user`, the same value the invite door gives a teammate — so the server marks it
    `is_owner` (the oldest active person, the same rule the invite door enforces). Never print the bare
    enum word ("user") on this screen. */
+
+/* === AFFILIATE PAYOUTS — operator card in Settings (kanban t_bf3ee1c2) ===
+   Reads GET /api/v1/payout-settings (account masked, switches, every affiliate's balance and
+   onboarding state) and writes through two doors: PUT /api/v1/payout-settings and the payout run.
+   Everything that moves money is a real request — no cosmetic toggles. */
+function LMPAY(){
+  var box=document.getElementById("lm-payouts-body"); if(!box) return;
+  api("/api/v1/payout-settings").then(function(d){
+    box=document.getElementById("lm-payouts-body"); if(!box||!box.parentNode) return;
+    d=d||{};
+    var acct=d.account||{};
+    box.className="";
+    var h='<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">';
+    h+='<div style="flex:1;min-width:240px"><div style="font-size:11px;color:#94a3b8">Payout account</div>'
+      +'<div style="font-size:13px">'+(acct.connected
+          ? '<span class="badge bg">connected</span> <span style="color:#475569">'+(X(acct.key_masked||"")||"")+'</span>'
+          : '<span class="badge" style="background:#b45309;color:#fff">not connected</span> <button class="btn btn-sm" id="lmp-goto-int" type="button" style="margin-left:6px">Add Connect key</button>')+'</div>'
+      +(acct.error?'<div style="color:#b91c1c;font-size:11px">'+X(acct.error)+'</div>':'')
+      +'</div>';
+    h+='<div><label style="font-size:11px;color:#94a3b8" for="lmp-min">Minimum payout ('+X((d.currency||"usd").toUpperCase())+')</label><br>'
+      +'<input id="lmp-min" type="number" min="0" step="0.01" value="'+X(String(d.min_payout!=null?d.min_payout:25))+'" style="width:110px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px"></div>';
+    h+='</div>';
+    h+='<label style="display:flex;gap:8px;align-items:center;font-size:12px;margin-bottom:8px"><input id="lmp-auto" type="checkbox" style="width:16px;height:16px"'+(d.auto_payouts?" checked":"")+'> Automatic payouts &mdash; <span style="color:#94a3b8">off means nothing moves until you press Pay now</span></label>';
+    h+='<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px">'
+      +'<button class="btn btn-sm" id="lmp-save" type="button">Save settings</button>'
+      +'<button class="btn btn-sm btn-o" id="lmp-run" type="button"'+(acct.connected?"":" disabled")+'>Run payouts now</button>'
+      +'<span id="lmp-msg" style="font-size:12px;color:#64748b"></span></div>';
+    h+='<p style="font-size:11px;color:#94a3b8;margin:0 0 6px">Period '+X(d.period||"")+' &middot; a retry in the same period never pays twice.</p>';
+    var affs=d.affiliates||[];
+    if(!affs.length){
+      h+='<p style="font-size:12px;color:#64748b;margin:0">No affiliates with a linked account yet. An affiliate appears here once they join and link their own user account.</p>';
+    } else {
+      h+='<table class="tbl"><thead><tr><th>Affiliate</th><th>Earned</th><th>Paid</th><th>Owed</th><th>Payout account</th><th></th></tr></thead><tbody>';
+      affs.forEach(function(a){
+        var cents=function(n){return "$"+(Number(n||0)/100).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});};
+        var badge = !a.connect_account_id ? '<span style="color:#b45309">not connected</span>'
+                  : a.payouts_enabled ? '<span class="badge bg">ready</span>'
+                  : '<span class="badge bb">'+X(a.connect_status||"pending")+'</span>';
+        h+='<tr><td>'+X(a.name||a.email||"-")+'<div style="font-size:11px;color:#94a3b8">'+X(a.email||"")+'</div></td>'
+          +'<td>'+X(cents(a.earned_cents))+'</td><td>'+X(cents(a.paid_cents))+'</td><td><strong>'+X(cents(a.balance_cents))+'</strong></td>'
+          +'<td>'+badge+'</td><td>';
+        var eligible = a.payouts_enabled && a.balance_cents>0;
+        h+='<button class="btn btn-sm" data-pay-now="'+X(a.affiliate_user_id)+'" type="button"'+(eligible?"":" disabled")+'>Pay now</button>';
+        h+='</td></tr>';
+      });
+      h+='</tbody></table>';
+    }
+    box.innerHTML=h;
+
+    var gotoInt=document.getElementById("lmp-goto-int");
+    if(gotoInt) gotoInt.onclick=function(){ S("integrations"); };
+    var save=document.getElementById("lmp-save");
+    if(save) save.onclick=function(){
+      var min=parseFloat((document.getElementById("lmp-min")||{}).value);
+      var auto=!!(document.getElementById("lmp-auto")||{}).checked;
+      if(!isFinite(min)||min<0){ LMPAYMSG("Enter a minimum of zero or more.","bad"); return; }
+      save.disabled=true;
+      api("/api/v1/payout-settings",{method:"PUT",body:JSON.stringify({auto_payouts:auto,min_payout:min})})
+        .then(function(r){ save.disabled=false; LMPAYMSG("Saved — minimum "+((r&&r.min_payout)!=null?r.min_payout:min)+", automatic payouts "+(auto?"on":"off")+".","ok"); LMPAY(); })
+        .catch(function(e){ save.disabled=false; LMPAYMSG((e&&e.message)||"That setting could not be saved.","bad"); });
+    };
+    var run=document.getElementById("lmp-run");
+    if(run) run.onclick=function(){
+      run.disabled=true; LMPAYMSG("Paying…","");
+      api("/api/v1/affiliate-payouts/run",{method:"POST"}).then(function(r){
+        var outs=(r&&r.outcomes)||[];
+        var paid=outs.filter(function(o){return o.status==="paid";});
+        var failed=outs.filter(function(o){return o.status==="failed";});
+        run.disabled=false;
+        LMPAYMSG(paid.length+" paid"+(failed.length?", "+failed.length+" failed: "+failed.map(function(o){return o.name+" — "+o.message;}).join("; "):"")+(outs.length?"":" — nothing was due."),failed.length?"bad":"ok");
+        LMPAY();
+      }).catch(function(e){ run.disabled=false; LMPAYMSG((e&&e.message)||"The payout run was refused.","bad"); });
+    };
+    box.querySelectorAll("[data-pay-now]").forEach(function(b){
+      b.onclick=function(){
+        var uid=b.getAttribute("data-pay-now");
+        if(!confirm("Send this affiliate their balance now, through Stripe Connect?")) return;
+        b.disabled=true; LMPAYMSG("Sending…","");
+        api("/api/v1/affiliate-payouts/pay/"+encodeURIComponent(uid),{method:"POST"}).then(function(r){
+          var o=(r&&r.outcome)||{};
+          LMPAYMSG(o.status==="paid"?"Paid — transfer "+(o.transfer_id||"sent")+".":(o.message||"Nothing was sent."),o.status==="paid"?"ok":"bad");
+          LMPAY();
+        }).catch(function(e){ b.disabled=false; LMPAYMSG((e&&e.message)||"That payout was refused.","bad"); });
+      };
+    });
+  }).catch(function(e){
+    box=document.getElementById("lm-payouts-body"); if(!box||!box.parentNode) return;
+    box.className="";
+    box.innerHTML='<p style="font-size:12px;color:#b91c1c;margin:0">Could not load payout settings: '+X((e&&e.message)||"unknown")+'</p>';
+  });
+}
+function LMPAYMSG(text,kind){
+  var m=document.getElementById("lmp-msg"); if(!m) return;
+  m.style.color = kind==="bad" ? "#b91c1c" : (kind==="ok" ? "#047857" : "#64748b");
+  m.textContent = text;
+}

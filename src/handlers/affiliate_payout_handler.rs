@@ -40,18 +40,20 @@ pub async fn list_payouts(
     // payout. The write verbs below stay admin-only.
     let own_only = !auth.is_admin;
     let caller = auth.user_id.clone();
-    // `affiliate_payouts` (migration 021) is id / affiliate_user_id / amount / method / status /
-    // paid_at. The old SELECT asked for p.affiliate_id, p.period and p.created_at -- none of which
+    // `affiliate_payouts` (migration 021, extended by 165) is id / affiliate_user_id / amount /
+    // method / status / paid_at plus the Stripe Connect fields. The old SELECT asked for p.affiliate_id, p.period and p.created_at -- none of which
     // exist -- so the query errored on EVERY call and unwrap_or_default() reported the failure as
     // `200 []` (kanban t_4385aa2c). amount is NUMERIC while f64 decodes FLOAT8 only, hence the
     // cast; the join keys on affiliates.user_id (affiliates.id is varchar, this column is uuid).
     let sql = if own_only {
-        "SELECT p.id, p.affiliate_user_id, p.amount::float8 AS amount, p.status, p.method, p.paid_at, a.name AS affiliate_name \
+        "SELECT p.id, p.affiliate_user_id, p.amount::float8 AS amount, p.status, p.method, p.paid_at, a.name AS affiliate_name, \
+                p.provider, p.period, p.transfer_id, p.external_ref, p.reversal_ref, p.currency, p.last_error \
          FROM affiliate_payouts p LEFT JOIN affiliates a ON a.user_id = p.affiliate_user_id \
          WHERE p.affiliate_user_id = $1::uuid \
          ORDER BY p.paid_at DESC NULLS LAST, p.id"
     } else {
-        "SELECT p.id, p.affiliate_user_id, p.amount::float8 AS amount, p.status, p.method, p.paid_at, a.name AS affiliate_name \
+        "SELECT p.id, p.affiliate_user_id, p.amount::float8 AS amount, p.status, p.method, p.paid_at, a.name AS affiliate_name, \
+                p.provider, p.period, p.transfer_id, p.external_ref, p.reversal_ref, p.currency, p.last_error \
          FROM affiliate_payouts p LEFT JOIN affiliates a ON a.user_id = p.affiliate_user_id \
          ORDER BY p.paid_at DESC NULLS LAST, p.id"
     };
@@ -64,6 +66,13 @@ pub async fn list_payouts(
             Option<String>,
             Option<String>,
             Option<chrono::DateTime<chrono::Utc>>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
             Option<String>,
         ),
     >(sql);
@@ -86,9 +95,18 @@ pub async fn list_payouts(
                 "status": r.3,
                 "method": r.4,
                 "paid_at": r.5,
-                // no period column exists in affiliate_payouts; keep the key the SPA reads
-                "period": serde_json::Value::Null,
                 "affiliate_name": r.6,
+                // A Stripe Connect payout carries the rail, the period it paid for and the transfer
+                // id from Stripe. A row with no provider is a MANUAL payment — money the operator
+                // sent outside Stripe — and the console labels it as such rather than implying a
+                // transfer that never existed.
+                "provider": r.7,
+                "period": r.8,
+                "transfer_id": r.9,
+                "external_ref": r.10,
+                "reversal_ref": r.11,
+                "currency": r.12.clone().unwrap_or_else(|| "usd".to_string()),
+                "last_error": r.13,
             })
         })
         .collect();
