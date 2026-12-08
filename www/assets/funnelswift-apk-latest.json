@@ -1,21 +1,21 @@
 {
   "app": "FunnelSwift Mobile",
   "platform": "android",
-  "version": "1.0.52",
-  "versionCode": 32,
-  "version_source": "versionName 1.0.52 / versionCode 32 from android/app/build.gradle + app.json; size/sha256/md5 measured from the served funnelswift.apk on this run",
-  "size": 111033705,
-  "sha256": "de6d3d42ff942777db6c44db1a2876b59351af4ce7a66e2629d25005c8d58504",
-  "md5": "bf97104eeead2ad40a00512e1c134849",
-  "build": "bf97104e",
+  "version": "1.0.53",
+  "versionCode": 33,
+  "version_source": "versionName 1.0.53 / versionCode 33 from android/app/build.gradle + app.json; size/sha256/md5 measured from the served funnelswift.apk on this run",
+  "size": 111033753,
+  "sha256": "e407adea4aa6552de0b43fec550cb763b5c84857288ece4626411de81941ac74",
+  "md5": "d21d8344564eb16ef32b86902cf5dd21",
+  "build": "d21d8344",
   "live_routes": [
     "https://funnelswift.net/funnelswift.apk",
-    "https://funnelswift.net/funnelswift-bf97104e.apk"
+    "https://funnelswift.net/funnelswift-d21d8344.apk"
   ],
   "mirrors_byte_identical": true,
   "naming": "funnelswift-<md5[0:8]>.apk is the immutable versioned mirror; funnelswift.apk is the stable alias (same bytes)",
   "binary_in_git": false,
-  "binary_location": "/opt/swift/nginx/www/funnelswift/{funnelswift.apk,funnelswift-bf97104e.apk} (served by nginx)",
+  "binary_location": "/opt/swift/nginx/www/funnelswift/{funnelswift.apk,funnelswift-d21d8344.apk} (served by nginx)",
   "guard_class": "ARTIFACT-MIRROR",
   "why_not_in_git": "110 MB served-only binary: guard class ARTIFACT-MIRROR. This record is the tracked provenance; the bytes stay out of both repos.",
   "recorded_by": "scripts/sync-apk-manifest.py",
@@ -90,6 +90,12 @@
       "build": "bf97104e",
       "version": "1.0.52",
       "published": "2026-12-07",
+      "note": "recorded by scripts/sync-apk-manifest.py from the served bytes"
+    },
+    {
+      "build": "d21d8344",
+      "version": "1.0.53",
+      "published": "2026-12-08",
       "note": "recorded by scripts/sync-apk-manifest.py from the served bytes"
     }
   ]
