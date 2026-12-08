@@ -1052,6 +1052,45 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
       </div>
 
       <div class="card">
+        <h3>Paying affiliates &mdash; Stripe Connect, and why your bank details never touch us</h3>
+        <p>There are <strong>two separate accounts</strong>, and they must never be confused:</p>
+        <ul>
+          <li>The <strong>collection account</strong> (the processor panel above) charges buyers for plans.</li>
+          <li>The <strong>payout account</strong> &mdash; a <strong>Stripe Connect</strong> account &mdash;
+          pays affiliates their commission.</li>
+        </ul>
+        <p><strong>An affiliate never types a bank account number into this software.</strong> They press
+        <strong>Connect payout account</strong> in their affiliate panel and finish on a page
+        <em>Stripe</em> hosts: identity, tax details and their bank account are collected by Stripe, not by
+        us. What comes back to FunnelSwift is only a reference &mdash; Stripe&rsquo;s account id and its
+        state (onboarding started or complete, payouts enabled, details submitted, what is still
+        outstanding). <strong>No account number, routing number, SSN or tax id is stored here</strong>,
+        so a copy of this database cannot be used to move anyone&rsquo;s money, and this installation is
+        outside the card-and-bank custody chain entirely.</p>
+        <p>When a payout runs, we ask Stripe to send money from the platform balance to that connected
+        account; Stripe moves it to the affiliate&rsquo;s bank and issues the year-end tax forms. A
+        transfer that Stripe refuses comes back with its reason and is recorded &mdash; never retried in
+        a loop, never silently marked paid.</p>
+        <h4>Setup checklist</h4>
+        <ol>
+          <li><strong>You:</strong> have a Stripe account approved for <strong>Connect</strong> (Stripe asks
+          for business details and a bank account for the platform itself).</li>
+          <li><strong>You:</strong> enter the platform key once, through the one-time intake page &mdash;
+          never in chat, never in a card, never in the repository.</li>
+          <li><strong>Each affiliate:</strong> presses <em>Connect payout account</em> and finishes on
+          Stripe. Their row shows <em>pending</em> until Stripe says payouts are enabled.</li>
+          <li><strong>You:</strong> in Settings &rarr; Affiliate payouts, set the minimum, decide whether
+          automatic payouts are on, and use <em>Pay now</em> per affiliate until you trust the flow.</li>
+        </ol>
+        <p><strong>What the affiliate sees:</strong> their earnings, whether their payout account is
+        connected, and why it is not yet &mdash; the requirement Stripe is still waiting for, in words.
+        If nothing is connected, their balance is still recorded and safe; it simply is not paid yet.</p>
+        <p><strong>What you see:</strong> the masked payout account, the period, every affiliate&rsquo;s
+        balance and onboarding state, <em>Run payouts now</em>, and the result of each transfer. A retry
+        in the same period never pays twice.</p>
+      </div>
+
+      <div class="card">
         <h3>Taking payments (Stripe) &mdash; the plan-purchase till</h3>
         <p>The plan-purchase checkout charges through a <strong>Stripe</strong> row on the
         <strong>Payment providers</strong> panel. Two things are needed there:</p>
