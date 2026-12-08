@@ -679,7 +679,9 @@ window.FunnelSwiftConfig = {
 
       <h3>Smart Field Mapping</h3>
       <p>The JavaScript snippet automatically detects form fields by name and label. It maps common patterns like <code>email</code>, <code>name</code>, <code>phone</code>, <code>company</code>, <code>message</code>, and more. Unrecognized fields pass through as custom data.</p>
-
+      <h3>What a form should send</h3>
+      <p>Every capture form &mdash; a funnel page, a kinetic card&rsquo;s lead form, the Web-to-Lead snippet, or a CSV import &mdash; reads the same five fields, whatever the form calls them: <strong>first name</strong>, <strong>last name</strong>, <strong>email</strong>, <strong>phone</strong> and <strong>company</strong>. A field labelled just &ldquo;Name&rdquo; goes in as the first name. Every other question (&ldquo;What&rsquo;s your goal?&rdquo;, &ldquo;Shirt size&rdquo;) keeps its answer under that question&rsquo;s own label, so nothing a visitor typed is dropped.</p>
+      <p>We check the address and the phone number ourselves, even when the browser&rsquo;s own help is switched off. An email address must look like <code>name@example.com</code>. A phone number may carry spaces, dashes, dots and brackets, needs at least seven digits, and is saved in one standard shape. If a value cannot be used, the visitor is told plainly what to fix and the lead is not saved without it &mdash; they correct it and send again.</p>
       <h3>Duplicate Detection</h3>
       <p>If a submission has an email that already exists, the system returns success but does not create a duplicate lead. Duplicates are logged for your reference.</p>
 
