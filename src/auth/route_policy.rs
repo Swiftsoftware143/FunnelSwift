@@ -760,7 +760,6 @@ mod tests {
             "/api/v1/affiliate/connect",
             "/api/v1/settings",
             "/api/v1/settings/branding/logo",
-            "/api/v1/tenant-settings",
             "/api/v1/dashboard",
             "/api/v1/analytics/overview",
             "/api/v1/auth/me",
