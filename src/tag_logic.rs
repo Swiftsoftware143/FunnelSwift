@@ -1,4 +1,5 @@
 use crate::error::AppError;
+use rust_decimal::Decimal;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -467,29 +468,22 @@ pub async fn attribute_affiliate_on_tags(
         // which recomputes from the real sale amount.
         let resolved =
             crate::commission::resolve(pool, Some(product_id), Some(&affiliate_id)).await;
-        // The product's list price is `numeric(14,4)`: read it as the exact decimal it is, so the
-        // pending estimate below is computed in Decimal exactly like the conversion webhook does.
-        let list_price: Option<rust_decimal::Decimal> =
+        let list_price: Option<Decimal> =
             sqlx::query_scalar("SELECT price FROM affiliate_products WHERE id = $1")
                 .bind(product_id)
                 .fetch_optional(pool)
                 .await
                 .ok()
                 .flatten();
-        let estimate = crate::commission::commission_for(
-            list_price.unwrap_or(rust_decimal::Decimal::ZERO),
-            resolved.rate,
-        );
-        // The metadata block is a display record the admin panel renders, so every number in it stays
-        // a JSON number — the shape this row had before the decimal change.
-        use rust_decimal::prelude::ToPrimitive;
+        let estimate =
+            crate::commission::commission_for(list_price.unwrap_or(Decimal::ZERO), resolved.rate);
         let meta = sqlx::types::Json(serde_json::json!({
-            "rate": resolved.rate.to_f64().unwrap_or(0.0),
+            "rate": crate::commission::display_f64(resolved.rate),
             "rate_source": resolved.source,
             "rate_explanation": resolved.explanation,
             "rate_group": resolved.group_name,
-            "list_price": list_price.map(|p| p.to_f64().unwrap_or(0.0)),
-            "estimate": estimate.to_f64().unwrap_or(0.0),
+            "list_price": list_price.map(crate::commission::display_f64),
+            "estimate": crate::commission::display_f64(estimate),
             "note": "pending: computed from the product list price; the conversion webhook recomputes from the real sale amount",
         }));
 

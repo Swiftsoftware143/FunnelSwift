@@ -18,6 +18,7 @@ use axum::{
     http::StatusCode,
     Json,
 };
+use rust_decimal::prelude::FromPrimitive;
 use rust_decimal::Decimal;
 use serde_json::json;
 use std::collections::HashMap;
@@ -125,13 +126,7 @@ pub struct CreateGroupRequest {
     pub name: String,
     /// The one rate that covers every product in the group. NULL is legal and means "this group is
     /// only a label for now" — resolution then falls through to the products' own rates.
-    /// EXACT ENTRY (kanban t_72e1fae7): the typed text, parsed by `Decimal::from_str`.
-    #[serde(
-        default,
-        deserialize_with = "crate::exact_decimal::de_opt_decimal",
-        serialize_with = "crate::exact_decimal::ser_opt_decimal"
-    )]
-    pub commission_rate: Option<Decimal>,
+    pub commission_rate: Option<f64>,
     pub description: Option<String>,
     /// Products to put in the group at creation time. This is the "selecting which products are the
     /// same" half of the feature: the admin ticks products and gives them one rate.
@@ -141,13 +136,7 @@ pub struct CreateGroupRequest {
 #[derive(Debug, serde::Deserialize)]
 pub struct UpdateGroupRequest {
     pub name: Option<String>,
-    /// EXACT ENTRY (kanban t_72e1fae7): the typed text, parsed by `Decimal::from_str`.
-    #[serde(
-        default,
-        deserialize_with = "crate::exact_decimal::de_opt_decimal",
-        serialize_with = "crate::exact_decimal::ser_opt_decimal"
-    )]
-    pub commission_rate: Option<Decimal>,
+    pub commission_rate: Option<f64>,
     pub description: Option<String>,
     /// `true` clears the rate, distinct from omitting the field (`None` = leave alone). Without this,
     /// a rate could be set and never removed — the same one-way trap `clear_system_tag` exists to
@@ -163,12 +152,7 @@ pub struct AssignProductsRequest {
 #[derive(Debug, serde::Deserialize)]
 pub struct BulkRateRequest {
     pub product_ids: Vec<Uuid>,
-    /// EXACT ENTRY (kanban t_72e1fae7): the typed text, parsed by `Decimal::from_str`.
-    #[serde(
-        deserialize_with = "crate::exact_decimal::de_decimal",
-        serialize_with = "crate::exact_decimal::ser_decimal"
-    )]
-    pub commission_rate: Decimal,
+    pub commission_rate: f64,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -290,7 +274,7 @@ pub async fn create_group(
         return Err(AppError::BadRequest("name is required".into()));
     }
     if let Some(r) = req.commission_rate {
-        if r < Decimal::ZERO || r > Decimal::from(100) {
+        if !(0.0..=100.0).contains(&r) {
             return Err(AppError::BadRequest(
                 "commission_rate must be between 0 and 100".into(),
             ));
@@ -378,7 +362,7 @@ pub async fn update_group(
         return Err(AppError::Forbidden("Admin access required".into()));
     }
     if let Some(r) = req.commission_rate {
-        if r < Decimal::ZERO || r > Decimal::from(100) {
+        if !(0.0..=100.0).contains(&r) {
             return Err(AppError::BadRequest(
                 "commission_rate must be between 0 and 100".into(),
             ));
@@ -560,7 +544,7 @@ pub async fn bulk_set_product_rate(
     if !auth.is_admin {
         return Err(AppError::Forbidden("Admin access required".into()));
     }
-    if req.commission_rate < Decimal::ZERO || req.commission_rate > Decimal::from(100) {
+    if !(0.0..=100.0).contains(&req.commission_rate) {
         return Err(AppError::BadRequest(
             "commission_rate must be between 0 and 100".into(),
         ));
@@ -584,9 +568,9 @@ pub async fn bulk_set_product_rate(
         Option<Uuid>,
         Option<String>,
         Option<String>,
-        Option<Decimal>,
+        Option<f64>,
     )> = sqlx::query_as(
-        "SELECT ap.id, ap.plan_id, ap.name, p.name, p.commission_rate \
+        "SELECT ap.id, ap.plan_id, ap.name, p.name, p.commission_rate::float8 \
                FROM affiliate_products ap LEFT JOIN plans p ON p.id = ap.plan_id \
               WHERE ap.id = ANY($1) AND (ap.tenant_id = $2 OR ap.tenant_id = $3)",
     )
@@ -606,7 +590,7 @@ pub async fn bulk_set_product_rate(
         Option<Uuid>,
         Option<String>,
         Option<String>,
-        Option<Decimal>,
+        Option<f64>,
     )> = rows.iter().filter(|r| r.1.is_some()).collect();
     if !derived.is_empty() {
         let named: Vec<String> = derived
@@ -685,26 +669,23 @@ pub async fn preview_commission(
     Query(q): Query<PreviewQuery>,
 ) -> AppResult<Json<serde_json::Value>> {
     let resolved = commission::resolve(&state.pool, q.product_id, q.affiliate_id.as_deref()).await;
-    let amount = commission::commission_for(q.amount, resolved.rate);
-    // The response is read by a person (the admin panel's preview): every money figure stays a JSON
-    // number, exactly the shape it had when the math was f64. The value itself was computed in
-    // Decimal from the exact query string and the exact stored rate.
-    use rust_decimal::prelude::ToPrimitive;
+    let amount = commission::commission_for(
+        Decimal::from_f64(q.amount).unwrap_or_default(),
+        resolved.rate,
+    );
     Ok(Json(json!({
-        "amount": q.amount.to_f64().unwrap_or(0.0),
-        "rate": resolved.rate.to_f64().unwrap_or(0.0),
+        "amount": q.amount,
+        "rate": resolved.rate,
         "source": resolved.source,
         "explanation": resolved.explanation,
-        "commission": amount.to_f64().unwrap_or(0.0),
+        "commission": amount,
         "considered": resolved.considered,
     })))
 }
 
 #[derive(Debug, serde::Deserialize)]
 pub struct PreviewQuery {
-    /// Parsed straight from the query string into a Decimal, never through f64, so `amount=19.99`
-    /// is exactly nineteen ninety-nine.
-    pub amount: rust_decimal::Decimal,
+    pub amount: f64,
     pub product_id: Option<Uuid>,
     pub affiliate_id: Option<String>,
 }
