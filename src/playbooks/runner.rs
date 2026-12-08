@@ -340,7 +340,7 @@ async fn close_finished_runs(pool: &PgPool) -> AppResult<()> {
 
 /// A claim whose process died goes back to `pending` (or `failed` at the cap).
 async fn reap_stale_claims(pool: &PgPool) -> AppResult<()> {
-    sqlx::query(&format!(
+    sqlx::query(
         "UPDATE playbook_steps
             SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'pending' END,
                 next_attempt_at = now() + interval '1 minute',
@@ -348,8 +348,9 @@ async fn reap_stale_claims(pool: &PgPool) -> AppResult<()> {
                 last_error = COALESCE(last_error, 'the sender stopped mid-attempt (recovered)'),
                 updated_at = now()
           WHERE status = 'sending'
-            AND sending_at < now() - interval '{STALE_CLAIM_MINUTES} minutes'"
-    ))
+            AND sending_at < now() - ($1::int * interval '1 minute')",
+    )
+    .bind(STALE_CLAIM_MINUTES as i32)
     .execute(pool)
     .await?;
     Ok(())

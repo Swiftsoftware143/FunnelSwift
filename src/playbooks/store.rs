@@ -32,9 +32,6 @@ pub fn row_to_json(r: &sqlx::postgres::PgRow) -> Value {
     })
 }
 
-const COLUMNS: &str = "id, slug, name, enabled, goal_metric, goal_target::float8 AS goal_target, \
-                       version, variant_winner, doc, created_at, updated_at";
-
 /// The last-30-days result for one playbook, scored against its ONE goal.
 ///
 /// `runs` counts enrolments that started in the window, `messages_sent` counts steps that really
@@ -111,9 +108,11 @@ pub async fn result_30d(
 
 /// Every playbook in a workspace, newest first, each with its 30-day result.
 pub async fn list(pool: &PgPool, tenant: Uuid) -> AppResult<Vec<Value>> {
-    let rows = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM playbooks WHERE tenant_id = $1 ORDER BY created_at DESC"
-    ))
+    let rows = sqlx::query(
+        "SELECT id, slug, name, enabled, goal_metric, goal_target::float8 AS goal_target, version,
+                variant_winner, doc, created_at, updated_at
+           FROM playbooks WHERE tenant_id = $1 ORDER BY created_at DESC",
+    )
     .bind(tenant)
     .fetch_all(pool)
     .await?;
@@ -133,17 +132,21 @@ pub async fn list(pool: &PgPool, tenant: Uuid) -> AppResult<Vec<Value>> {
 /// One playbook by id or slug, with its result and its version history.
 pub async fn one(pool: &PgPool, tenant: Uuid, id_or_slug: &str) -> AppResult<Option<Value>> {
     let row = if let Ok(id) = Uuid::parse_str(id_or_slug) {
-        sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM playbooks WHERE tenant_id = $1 AND id = $2"
-        ))
+        sqlx::query(
+            "SELECT id, slug, name, enabled, goal_metric, goal_target::float8 AS goal_target,
+                    version, variant_winner, doc, created_at, updated_at
+               FROM playbooks WHERE tenant_id = $1 AND id = $2",
+        )
         .bind(tenant)
         .bind(id)
         .fetch_optional(pool)
         .await?
     } else {
-        sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM playbooks WHERE tenant_id = $1 AND slug = $2"
-        ))
+        sqlx::query(
+            "SELECT id, slug, name, enabled, goal_metric, goal_target::float8 AS goal_target,
+                    version, variant_winner, doc, created_at, updated_at
+               FROM playbooks WHERE tenant_id = $1 AND slug = $2",
+        )
         .bind(tenant)
         .bind(id_or_slug)
         .fetch_optional(pool)
