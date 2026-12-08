@@ -414,7 +414,7 @@ function LM(){
     if(U&&U.is_admin){
       var poDiv=El("div",{id:"lm-payouts",style:"border:1px solid #e2e8f0;border-radius:8px;padding:14px;margin-bottom:10px"});
       poDiv.innerHTML='<strong style="font-size:13px">Affiliate payouts</strong>'
-        +'<p style="font-size:11px;color:#94a3b8;margin:4px 0 10px">The Stripe Connect account that PAYS affiliates. Your collection processor is a different account and can never pay anyone from here.</p>'
+        +'<p style="font-size:11px;color:#94a3b8;margin:4px 0 10px">The Stripe Connect account that PAYS affiliates. Your collection processor is a different account and can never pay anyone from here. <a href="/guide-admin.html#paying-affiliates" target="_blank" rel="noopener" style="color:#4f46e5">How payouts work</a></p>'
         +'<div id="lm-payouts-body" class="loading">Loading...</div>';
       list.appendChild(poDiv);
       LMPAY();

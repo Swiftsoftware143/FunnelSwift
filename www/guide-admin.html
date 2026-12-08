@@ -694,6 +694,45 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
       </div>
 
       <div class="card">
+        <h3 id="paying-affiliates">Paying affiliates &mdash; Stripe Connect, and why your bank details never touch us</h3>
+        <p>Affiliate money moves through <strong>Stripe Connect</strong>, and that is a <em>separate</em>
+        connection from the account that charges customers for their plans. The collector can only take
+        money in; it can never send a payout. The payout account can only send money out. Keeping the two
+        apart is what makes it impossible for a customer's payment to land in an affiliate's balance, or
+        for an affiliate payment to be taken from the wrong pot.</p>
+        <p><strong>Two things only the platform owner can do</strong> &mdash; both are one-time:</p>
+        <ol>
+          <li><strong>Turn Connect on in Stripe.</strong> In your Stripe dashboard open
+          <strong>Connect</strong> and finish the platform setup: your business details, and the
+          platform's <em>own</em> bank account where Stripe holds the balance it pays affiliates from.
+          Stripe asks for this once and verifies it.</li>
+          <li><strong>Paste the Connect secret key once, in the console.</strong> Admin console &rarr;
+          <strong>Settings &rarr; Affiliate payouts &rarr; Add Connect key</strong>, which opens
+          <strong>Integration Center &rarr; Stripe Connect (affiliate payouts)</strong>. Paste the
+          platform's secret key (<code>sk_live_&hellip;</code>, from Stripe &rarr; Developers &rarr;
+          API keys) there, once. It is stored encrypted and the screen shows it masked. Never send that
+          key in an email, a chat message or a card &mdash; the box in the console is the only place it
+          belongs.</li>
+        </ol>
+        <p>Then, on the same <strong>Settings &rarr; Affiliate payouts</strong> panel, set the
+        <strong>minimum payout</strong> and choose whether <strong>automatic payouts</strong> are on
+        &mdash; off means nothing moves until you press <strong>Run payouts now</strong>. The panel lists
+        every affiliate with what they have <strong>earned</strong>, what has been <strong>paid</strong>,
+        what is <strong>owed</strong>, and whether their own payout account is ready.</p>
+        <p><strong>An affiliate's identity, tax and bank details are collected by Stripe, never by
+        this platform.</strong> We store only the affiliate's Stripe account reference and whether it is
+        ready to receive money, which is why no bank details ever sit in our database.</p>
+        <p><strong>What an affiliate does:</strong> on <strong>My Affiliate &rarr; Payout account</strong>
+        they press <strong>Connect payout account</strong> and finish on Stripe's own page. Until that
+        account says <em>ready</em>, their earnings are still recorded and safe &mdash; they simply cannot
+        be sent. <strong>Refresh status</strong> re-reads Stripe once they are done.</p>
+        <p><strong>A payout never pays twice:</strong> every payment carries its own reference on the row,
+        so a period that is run again is recognised as the same payment rather than a second one. A
+        returned payment is recorded as a new state on the same row with Stripe's own reason, and a
+        refund reverses the commission with a dated debit entry.</p>
+      </div>
+
+      <div class="card">
         <h3>Taking payments (Stripe)</h3>
         <p>FunnelSwift uses <strong>Stripe</strong>. Two things are needed, and both live on the
         <strong>Payment providers</strong> panel in the admin console:</p>
