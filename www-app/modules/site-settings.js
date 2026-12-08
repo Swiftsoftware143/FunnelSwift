@@ -419,6 +419,18 @@ function LM(){
       list.appendChild(poDiv);
       LMPAY();
     }
+
+    /* Collection processor (kanban: GET|PUT /api/v1/payment-processors had no console caller).
+       The account that CHARGES buyers for plans — deliberately separate from the Connect account
+       that pays affiliates. Admin-only, because the endpoints behind it are admin-only. */
+    if(U&&U.is_admin){
+      var prDiv=El("div",{id:"lm-processors",style:"border:1px solid #e2e8f0;border-radius:8px;padding:14px;margin-bottom:10px"});
+      prDiv.innerHTML='<strong style="font-size:13px">Payment processor (collects plan payments)</strong>'
+        +'<p style="font-size:11px;color:#94a3b8;margin:4px 0 10px">The account that charges buyers for plans. Affiliate payouts are a separate account and never use this one.</p>'
+        +'<div id="lm-processors-body" class="loading">Loading...</div>';
+      list.appendChild(prDiv);
+      LMPROC();
+    }
     
     // Lead stages
     var lsVal=ls?ls.value:["New","Contacted","Qualified"];
@@ -678,6 +690,74 @@ function AKREVOKE(id){
    Reads GET /api/v1/payout-settings (account masked, switches, every affiliate's balance and
    onboarding state) and writes through two doors: PUT /api/v1/payout-settings and the payout run.
    Everything that moves money is a real request — no cosmetic toggles. */
+function LMPROCMSG(p,text,kind){
+  var el=document.getElementById("lmp-pr-msg-"+p); if(!el) return;
+  el.style.color=kind==="ok"?"#059669":(kind==="bad"?"#dc2626":"#6b7280");
+  el.textContent=text;
+}
+/* Collection processor (kanban: GET|PUT /api/v1/payment-processors had NO console caller).
+   The account that CHARGES buyers for plans — separate from the Connect account that pays
+   affiliates. Admin-only, because the endpoints behind it are admin-only. */
+function LMPROC(){
+  var box=document.getElementById("lm-processors-body"); if(!box) return;
+  api("/api/v1/payment-processors").then(function(d){
+    box=document.getElementById("lm-processors-body"); if(!box||!box.parentNode) return;
+    var items=(d&&d.items)||[];
+    var h='<p style="font-size:11px;color:#4b5563;margin:0 0 8px">Collecting with: <strong>'+X((d&&d.active)||"nothing yet")+'</strong>'+(d&&d.active_source?' <span style="color:#94a3b8">('+X(d.active_source)+')</span>':'')+'</p>';
+    items.forEach(function(it){
+      var p=it.provider;
+      h+='<div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px;margin-bottom:8px">'
+       +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">'
+       +'<strong style="font-size:12px">'+X(String(it.name||p).toUpperCase())+'</strong>'
+       +(it.active?'<span style="font-size:11px;color:#059669;font-weight:600">Active</span>':'<button class="btn btn-sm" data-act="'+X(p)+'">Use this one</button>')
+       +'</div>'
+       +'<div style="font-size:11px;color:#4b5563;margin-bottom:6px">Key on file: <code>'+X(it.api_key_masked||"none")+'</code></div>'
+       +'<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px"><input id="lmp-key-'+X(p)+'" type="password" autocomplete="off" placeholder="Paste the new key (blank keeps the stored one)" style="flex:1;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px"><button class="btn btn-sm" data-save="'+X(p)+'">Save key</button></div>'
+       +'<div style="font-size:11px;color:#4b5563;line-height:1.6">Webhook to register with them: <code style="word-break:break-all">'+X(it.webhook_url||"")+'</code><br><button class="btn btn-sm" data-copy="'+X(p)+'">Copy webhook</button> <button class="btn btn-sm" data-test="'+X(p)+'">Test connection</button></div>'
+       +'<div id="lmp-pr-msg-'+X(p)+'" style="font-size:11px;margin-top:6px;color:#6b7280"></div>'
+       +'</div>';
+    });
+    box.innerHTML=h;
+    box.querySelectorAll("[data-act]").forEach(function(b){
+      b.onclick=function(){
+        b.disabled=true;
+        api("/api/v1/payment-processors",{method:"PUT",body:JSON.stringify({provider:b.getAttribute("data-act")})})
+          .then(function(){LMPROC();})
+          .catch(function(e){b.disabled=false;LMPROCMSG(b.getAttribute("data-act"),(e&&e.message)||"Refused.","bad");});
+      };
+    });
+    box.querySelectorAll("[data-save]").forEach(function(b){
+      b.onclick=function(){
+        var p=b.getAttribute("data-save"), inp=document.getElementById("lmp-key-"+p);
+        var v=inp?inp.value.trim():"";
+        if(!v){LMPROCMSG(p,"Paste the key first — a blank field keeps the stored one.","bad");return;}
+        b.disabled=true;LMPROCMSG(p,"Saving…","");
+        api("/api/v1/payment-processors/"+encodeURIComponent(p),{method:"PUT",body:JSON.stringify({api_key:v})})
+          .then(function(){LMPROCMSG(p,"Saved.","ok");LMPROC();})
+          .catch(function(e){b.disabled=false;LMPROCMSG(p,(e&&e.message)||"The key was refused.","bad");});
+      };
+    });
+    box.querySelectorAll("[data-copy]").forEach(function(b){
+      b.onclick=function(){
+        var p=b.getAttribute("data-copy");
+        var it=items.filter(function(x){return x.provider===p;})[0]||{};
+        if(it.webhook_url&&navigator.clipboard){navigator.clipboard.writeText(it.webhook_url);LMPROCMSG(p,"Webhook address copied.","ok");}
+      };
+    });
+    box.querySelectorAll("[data-test]").forEach(function(b){
+      b.onclick=function(){
+        var p=b.getAttribute("data-test"); b.disabled=true; LMPROCMSG(p,"Testing with a call that cannot move money…","");
+        api("/api/v1/payment-processors/"+encodeURIComponent(p)+"/test",{method:"POST"})
+          .then(function(r){b.disabled=false;LMPROCMSG(p,(r&&(r.message||r.detail))||("Connection OK"+(r&&r.account?" — "+r.account:"")+"."),"ok");})
+          .catch(function(e){b.disabled=false;LMPROCMSG(p,(e&&e.message)||"The test was refused.","bad");});
+      };
+    });
+  }).catch(function(e){
+    box=document.getElementById("lm-processors-body");
+    if(box&&box.parentNode) box.innerHTML='<p style="font-size:12px;color:#dc2626">'+(e&&e.message?e.message:"Could not read the processor settings.")+'</p>';
+  });
+}
+
 function LMPAY(){
   var box=document.getElementById("lm-payouts-body"); if(!box) return;
   api("/api/v1/payout-settings").then(function(d){
