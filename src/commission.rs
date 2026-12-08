@@ -35,23 +35,38 @@
 //! can read ([`ResolvedRate::explanation`]). That is deliberate: a number nobody can explain is a
 //! number nobody can trust, and "why is this affiliate on 25%?" has to be answerable after the fact.
 //!
-//! # Why every rate is read with `::float8`
+//! # Why every rate is read as `numeric`, never `::float8`
 //!
-//! The columns are `numeric(5,2)`. This fleet has already been bitten by decoding a Postgres type into
-//! a Rust type that does not match it, so each rate is cast in SQL rather than trusted to round-trip.
+//! The rate columns are `numeric(14,4)` (migration 164) and `affiliate_commissions.amount` is
+//! `numeric(14,4)` as well. A rate is decoded straight into [`Decimal`] — the exact decimal Postgres
+//! stores — and [`commission_for`] multiplies in `Decimal` too, so the figure written into the exact
+//! column is the exact product. It is rounded to cents only because a cent is the smallest unit this
+//! programme pays, and that rounding rule predates the exact columns.
+//!
+//! Display-only `::float8` casts elsewhere in the app (plan movement, checkout, invoice and product
+//! screens) are not this path: they render a figure, they never decide money.
 
+use rust_decimal::{Decimal, RoundingStrategy};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+/// The same human text the f64 implementation printed: `12.50` shows as `12.5` and `20.00` as `20`,
+/// so an explanation sentence an operator already knows does not change.
+fn pct(rate: Decimal) -> String {
+    rate.normalize().to_string()
+}
+
 /// Used only when nothing in the chain supplies a rate. Matches the value the pre-existing code
 /// hardcoded, so an empty database behaves exactly as it did before this module existed.
-pub const FALLBACK_RATE: f64 = 20.0;
+pub const FALLBACK_RATE: Decimal = Decimal::from_parts(20, 0, 0, false, 0);
 
 /// The rate that applies to one (product, affiliate) pair, plus where it came from.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ResolvedRate {
-    /// The percentage. `12.5` means 12.5%.
-    pub rate: f64,
+    /// The percentage. `12.5` means 12.5%. Kept a JSON **number** (the console contract) by
+    /// serialising the decimal at the float edge; the value itself never passes through f64.
+    #[serde(with = "rust_decimal::serde::float")]
+    pub rate: Decimal,
     /// Machine-readable rule name — stable, for code and tests.
     pub source: &'static str,
     /// One sentence a human can read, e.g. "the affiliate's own override (25%)".
@@ -69,7 +84,9 @@ pub struct ResolvedRate {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Considered {
     pub source: &'static str,
-    pub rate: Option<f64>,
+    /// Serialised as a JSON number, like every rate this module has ever returned.
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub rate: Option<Decimal>,
     pub detail: Option<String>,
     pub won: bool,
 }
@@ -89,12 +106,12 @@ pub async fn resolve(
     let mut group_name: Option<String> = None;
     // The affiliate's standing rate, used lower down the chain. Collected in step 1 so the affiliate
     // row is read once, not twice.
-    let mut affiliate_standing: Option<f64> = None;
+    let mut affiliate_standing: Option<Decimal> = None;
 
     // ── 1. the affiliate's deliberate override ───────────────────────────────────────────────────
     if let Some(aid) = affiliate_id {
-        let row: Option<(Option<f64>, Option<String>, Option<f64>)> = sqlx::query_as(
-            "SELECT override_commission_rate::float8, override_note, commission_rate::float8 \
+        let row: Option<(Option<Decimal>, Option<String>, Option<Decimal>)> = sqlx::query_as(
+            "SELECT override_commission_rate, override_note, commission_rate \
              FROM affiliates WHERE id = $1",
         )
         .bind(aid)
@@ -115,7 +132,7 @@ pub async fn resolve(
                 return finish(
                     r,
                     "affiliate_override",
-                    format!("this affiliate's personal override ({r}%)"),
+                    format!("this affiliate's personal override ({}%)", pct(r)),
                     product_id,
                     affiliate_id,
                     group_id,
@@ -130,19 +147,20 @@ pub async fn resolve(
     // The group arm below can only ever fire for a product whose `plan_id` is NULL: a plan-derived
     // product may not be a member of a group at all (kanban t_db5d07aa, migration 089), so for one of
     // those the group is None and the plan's rate — mirrored into rule 3's column — is what pays.
-    let mut product_default: Option<f64> = None;
-    let mut product_legacy: Option<f64> = None;
+    let mut product_default: Option<Decimal> = None;
+    let mut product_legacy: Option<Decimal> = None;
     let mut plan_id: Option<Uuid> = None;
 
     if let Some(pid) = product_id {
-        let row: Option<(Option<Uuid>, Option<f64>, Option<f64>, Option<Uuid>)> = sqlx::query_as(
-            "SELECT group_id, default_commission_rate::float8, commission_rate::float8, plan_id \
-             FROM affiliate_products WHERE id = $1",
-        )
-        .bind(pid)
-        .fetch_optional(pool)
-        .await
-        .unwrap_or(None);
+        let row: Option<(Option<Uuid>, Option<Decimal>, Option<Decimal>, Option<Uuid>)> =
+            sqlx::query_as(
+                "SELECT group_id, default_commission_rate, commission_rate, plan_id \
+                 FROM affiliate_products WHERE id = $1",
+            )
+            .bind(pid)
+            .fetch_optional(pool)
+            .await
+            .unwrap_or(None);
 
         if let Some((gid, def, legacy, plan)) = row {
             group_id = gid;
@@ -152,8 +170,8 @@ pub async fn resolve(
         }
 
         if let Some(gid) = group_id {
-            let grow: Option<(String, Option<f64>)> = sqlx::query_as(
-                "SELECT name, commission_rate::float8 FROM affiliate_product_groups WHERE id = $1",
+            let grow: Option<(String, Option<Decimal>)> = sqlx::query_as(
+                "SELECT name, commission_rate FROM affiliate_product_groups WHERE id = $1",
             )
             .bind(gid)
             .fetch_optional(pool)
@@ -173,7 +191,7 @@ pub async fn resolve(
                     return finish(
                         r,
                         "product_group",
-                        format!("the rate set for its product group ({r}%)"),
+                        format!("the rate set for its product group ({}%)", pct(r)),
                         product_id,
                         affiliate_id,
                         group_id,
@@ -194,7 +212,7 @@ pub async fn resolve(
             return finish(
                 r,
                 "product",
-                format!("this product's own rate ({r}%)"),
+                format!("this product's own rate ({}%)", pct(r)),
                 product_id,
                 affiliate_id,
                 group_id,
@@ -213,7 +231,7 @@ pub async fn resolve(
             return finish(
                 r,
                 "product_legacy",
-                format!("this product's older rate field ({r}%)"),
+                format!("this product's older rate field ({}%)", pct(r)),
                 product_id,
                 affiliate_id,
                 group_id,
@@ -238,7 +256,7 @@ pub async fn resolve(
         return finish(
             r,
             "affiliate_rate",
-            format!("this affiliate's standing rate ({r}%)"),
+            format!("this affiliate's standing rate ({}%)", pct(r)),
             product_id,
             affiliate_id,
             group_id,
@@ -249,8 +267,8 @@ pub async fn resolve(
 
     // ── 6. the plan the product is tied to ───────────────────────────────────────────────────────
     if let Some(plan) = plan_id {
-        let prow: Option<(String, Option<f64>)> =
-            sqlx::query_as("SELECT name, commission_rate::float8 FROM plans WHERE id = $1")
+        let prow: Option<(String, Option<Decimal>)> =
+            sqlx::query_as("SELECT name, commission_rate FROM plans WHERE id = $1")
                 .bind(plan)
                 .fetch_optional(pool)
                 .await
@@ -267,7 +285,7 @@ pub async fn resolve(
                 return finish(
                     r,
                     "plan",
-                    format!("the {pname} plan's rate ({r}%)"),
+                    format!("the {pname} plan's rate ({}%)", pct(r)),
                     product_id,
                     affiliate_id,
                     group_id,
@@ -288,7 +306,10 @@ pub async fn resolve(
     finish(
         FALLBACK_RATE,
         "default",
-        format!("no rate was set anywhere, so the default applies ({FALLBACK_RATE}%)"),
+        format!(
+            "no rate was set anywhere, so the default applies ({}%)",
+            pct(FALLBACK_RATE)
+        ),
         product_id,
         affiliate_id,
         group_id,
@@ -299,7 +320,7 @@ pub async fn resolve(
 
 #[allow(clippy::too_many_arguments)]
 fn finish(
-    rate: f64,
+    rate: Decimal,
     source: &'static str,
     explanation: String,
     product_id: Option<Uuid>,
@@ -322,44 +343,150 @@ fn finish(
 
 /// The commission owed on a sale: `base_amount * rate%`, rounded to cents.
 ///
-/// Rounded with `round()` on a 100-multiplied value rather than left as a float, because this number
-/// becomes money in `affiliate_commissions.amount` (`numeric(12,2)`) and a lingering
-/// `12.344999999999999` is not an acceptable payout.
-pub fn commission_for(base_amount: f64, rate_percent: f64) -> f64 {
-    if !base_amount.is_finite() || !rate_percent.is_finite() {
-        return 0.0;
-    }
-    ((base_amount * rate_percent / 100.0) * 100.0).round() / 100.0
+/// Both inputs are exact decimals — a `numeric(14,4)` sale amount and a `numeric(14,4)` rate — and
+/// the multiplication happens in `Decimal`, so no binary-float error can appear before the figure is
+/// stored in `affiliate_commissions.amount` (`numeric(14,4)`). The result is rounded to cents with
+/// half-away-from-zero, the same rule the f64 implementation used, because a cent is the smallest
+/// unit this programme pays and changing the granularity would change what the console shows for
+/// every existing row. Overflow (a nonsensically large product) earns zero rather than trapping.
+pub fn commission_for(base_amount: Decimal, rate_percent: Decimal) -> Decimal {
+    const ONE_HUNDRED: Decimal = Decimal::from_parts(100, 0, 0, false, 0);
+    base_amount
+        .checked_mul(rate_percent)
+        .and_then(|product| product.checked_div(ONE_HUNDRED))
+        .map(|raw| raw.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero))
+        .unwrap_or(Decimal::ZERO)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn commission_is_rounded_to_cents() {
-        // 33.33 * 7.5% = 2.49975 -> 2.50, not 2.49975
-        assert_eq!(commission_for(33.33, 7.5), 2.5);
-        // 123.45 * 17.5% = 21.60375 -> 21.60
-        assert_eq!(commission_for(123.45, 17.5), 21.6);
-        // a rate of 0 earns nothing — it must not be mistaken for "unset"
-        assert_eq!(commission_for(500.0, 0.0), 0.0);
-        // 20% of 100 is exactly 20, not 19.999999
-        assert_eq!(commission_for(100.0, 20.0), 20.0);
+    /// Decimal from an exact string — the test input never passes through f64.
+    fn d(s: &str) -> Decimal {
+        Decimal::from_str_exact(s).unwrap()
+    }
+
+    fn resolved(rate: Decimal) -> ResolvedRate {
+        ResolvedRate {
+            rate,
+            source: "default",
+            explanation: String::new(),
+            product_id: None,
+            affiliate_id: None,
+            group_id: None,
+            group_name: None,
+            considered: Vec::new(),
+        }
     }
 
     #[test]
-    fn nonsense_inputs_earn_zero_rather_than_nan() {
-        // NaN cast into numeric(12,2) would fail the insert; returning 0 keeps the write honest.
-        assert_eq!(commission_for(f64::NAN, 10.0), 0.0);
-        assert_eq!(commission_for(100.0, f64::INFINITY), 0.0);
-        assert_eq!(commission_for(f64::NEG_INFINITY, 10.0), 0.0);
+    fn commission_is_rounded_to_cents() {
+        // 33.33 * 7.5% = 2.49975 -> 2.50, not 2.49975
+        assert_eq!(
+            commission_for(d("33.33"), d("7.5")),
+            d("2.50"),
+            "33.33 at 7.5% must round to 2.50"
+        );
+        // 123.45 * 17.5% = 21.60375 -> 21.60
+        assert_eq!(commission_for(d("123.45"), d("17.5")), d("21.60"));
+        // a rate of 0 earns nothing — it must not be mistaken for "unset"
+        assert_eq!(commission_for(d("500.00"), d("0")), d("0"));
+        // 20% of 100 is exactly 20, not 19.999999
+        assert_eq!(commission_for(d("100.00"), d("20")), d("20"));
+        // half a cent rounds away from zero, the rule the f64 `round()` used
+        assert_eq!(commission_for(d("1.00"), d("0.5")), d("0.01"));
+    }
+
+    #[test]
+    fn a_three_decimal_rate_is_exact() {
+        // The card's proof: 12.345% of 10000.00 is 1234.5 to every digit — no 1234.4999999999998.
+        assert_eq!(
+            commission_for(d("10000.00"), d("12.345")),
+            d("1234.5000"),
+            "12.345% of 10000.00 must be exactly 1234.5000"
+        );
+        // The unrounded product is exact too, so a caller that needs sub-cent detail can have it.
+        let raw = d("10000.0000") * d("12.3450") / d("100");
+        assert_eq!(raw, d("1234.50000000"));
+        // A four-decimal rate (the width migration 164 allows) is exact as well.
+        assert_eq!(commission_for(d("10000.00"), d("12.3456")), d("1234.56"));
+    }
+
+    #[test]
+    fn a_thousand_row_sum_equals_the_sum_of_the_exact_per_row_amounts() {
+        // The reference is computed in integers, independent of Decimal and of the function under
+        // test. Base is whole cents B; rate is thousandths of a percent R. The exact commission in
+        // dollars is B*R / 10_000_000, so in cents it is B*R / 100_000, rounded half away from zero
+        // for a positive value: (B*R + 50_000) / 100_000 with integer division.
+        let mut exact_cents: i128 = 0;
+        let mut decimal_total = Decimal::ZERO;
+        // What the old f64 path would have accumulated: per-row floats summed, the drift the exact
+        // column used to inherit.
+        let mut float_total = 0.0f64;
+
+        for i in 0..1000i64 {
+            let base_cents = 1_000 + (i * 7_919) % 989_000; // 10.00 .. 9 899.99 (varies in the cents)
+            let rate_milli = 250 + (i * 613) % 3_000; // 0.250% .. 3.249%, varied to the thousandth
+            let base = Decimal::from(base_cents) / Decimal::from(100);
+            let rate = Decimal::from(rate_milli) / Decimal::from(1_000);
+
+            let amount = commission_for(base, rate);
+            decimal_total += amount;
+            float_total += ((base_cents as f64 / 100.0) * (rate_milli as f64 / 1_000.0) / 100.0
+                * 100.0)
+                .round()
+                / 100.0;
+
+            let n = base_cents as i128 * rate_milli as i128;
+            exact_cents += (n + 50_000) / 100_000;
+        }
+
+        let exact_total = Decimal::from(exact_cents) / Decimal::from(100);
+        assert_eq!(
+            decimal_total, exact_total,
+            "the Decimal sum of 1000 rows must equal the exact per-row total"
+        );
+
+        // Demonstrate what this replaces: the float accumulation drifts off the exact total.
+        let float_as_decimal = Decimal::from_str_exact(&format!("{float_total:.10}")).unwrap();
+        assert_ne!(
+            float_as_decimal, exact_total,
+            "the old f64 accumulation is expected to drift from the exact total"
+        );
+    }
+
+    #[test]
+    fn the_rate_still_serialises_as_a_json_number() {
+        // The console contract. A Decimal serialises as a JSON *string* by default; the float serde
+        // edge keeps `rate` a number so nothing on screen changes.
+        let value = serde_json::to_value(resolved(d("12.50"))).unwrap();
+        assert!(
+            value["rate"].is_number(),
+            "rate must serialise as a JSON number, got {value}"
+        );
+        assert_eq!(value["rate"].as_f64().unwrap(), 12.5);
+    }
+
+    #[test]
+    fn a_missing_rate_in_the_considered_list_stays_null() {
+        let mut r = resolved(d("10"));
+        r.considered.push(Considered {
+            source: "product_legacy",
+            rate: None,
+            detail: None,
+            won: false,
+        });
+        let value = serde_json::to_value(&r).unwrap();
+        assert!(value["considered"][0]["rate"].is_null());
     }
 
     #[test]
     fn the_fallback_matches_the_value_the_old_code_hardcoded() {
         // Guards against someone "tidying" this constant and silently changing what every unrated
         // product pays.
-        assert_eq!(FALLBACK_RATE, 20.0);
+        assert_eq!(FALLBACK_RATE, d("20"));
+        assert_eq!(pct(FALLBACK_RATE), "20");
+        assert_eq!(pct(d("12.50")), "12.5");
     }
 }

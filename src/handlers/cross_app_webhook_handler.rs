@@ -26,8 +26,23 @@
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use axum::{extract::State, http::HeaderMap, Json};
+use rust_decimal::Decimal;
 use serde_json::{json, Value};
+use std::str::FromStr;
 use uuid::Uuid;
+
+/// The sale amount as an exact decimal.
+///
+/// A JSON number is read from its literal text (`Number::to_string`) and a sender may also send a
+/// string; both parse without passing through f64, so `19.99` is nineteen ninety-nine and not
+/// `19.989999999999998436…` before it is multiplied by a rate.
+fn decimal_from_json(value: &Value) -> Option<Decimal> {
+    match value {
+        Value::Number(n) => Decimal::from_str(&n.to_string()).ok(),
+        Value::String(s) => Decimal::from_str(s.trim()).ok(),
+        _ => None,
+    }
+}
 
 /// Length-independent constant-time compare of the internal key.
 fn ct_eq(a: &str, b: &str) -> bool {
@@ -63,7 +78,7 @@ pub async fn handle_conversion_webhook(
         return Err(AppError::BadRequest("source_app is required".into()));
     }
     let event = payload["event"].as_str().unwrap_or("conversion");
-    let amount = payload["amount"].as_f64().unwrap_or(0.0);
+    let amount = decimal_from_json(&payload["amount"]).unwrap_or(Decimal::ZERO);
     let cookie_id = payload["cookie_id"].as_str().map(str::to_string);
     let provider_session_id = payload["provider_session_id"].as_str().map(str::to_string);
     let lead_email = payload["lead_email"]
@@ -200,6 +215,10 @@ pub async fn handle_conversion_webhook(
     let resolved = crate::commission::resolve(&state.pool, product_id, Some(&affiliate_id)).await;
     let rate = resolved.rate;
     let commission = crate::commission::commission_for(amount, rate);
+    // The metadata block and the response are display records (the row's explanation, the sender's
+    // receipt). Their figures stay JSON numbers; the money that is *stored* is `commission` above,
+    // computed in Decimal. `ToPrimitive` is used only at this edge.
+    use rust_decimal::prelude::ToPrimitive;
     let metadata = json!({
         "source_app": source_app,
         "event": event,
@@ -207,10 +226,10 @@ pub async fn handle_conversion_webhook(
         "provider_session_id": provider_session_id,
         "cookie_id": cookie_id,
         "product_name": payload["product_name"].as_str(),
-        "sale_amount": amount,
+        "sale_amount": amount.to_f64().unwrap_or(0.0),
         // Which rule produced this rate, in the row itself, so a payout can be explained long after
         // the rate that produced it has been changed.
-        "rate": rate,
+        "rate": rate.to_f64().unwrap_or(0.0),
         "rate_source": resolved.source,
         "rate_explanation": resolved.explanation,
         "rate_group": resolved.group_name,
@@ -245,7 +264,7 @@ pub async fn handle_conversion_webhook(
         "affiliate_id": affiliate_id,
         "lead_id": lead_id.map(|v| v.to_string()),
         "product_id": product_id.map(|v| v.to_string()),
-        "sale_amount": amount,
-        "commission": commission,
+        "sale_amount": amount.to_f64().unwrap_or(0.0),
+        "commission": commission.to_f64().unwrap_or(0.0),
     })))
 }

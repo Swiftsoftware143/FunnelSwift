@@ -467,21 +467,29 @@ pub async fn attribute_affiliate_on_tags(
         // which recomputes from the real sale amount.
         let resolved =
             crate::commission::resolve(pool, Some(product_id), Some(&affiliate_id)).await;
-        let list_price: Option<f64> =
-            sqlx::query_scalar("SELECT price::float8 FROM affiliate_products WHERE id = $1")
+        // The product's list price is `numeric(14,4)`: read it as the exact decimal it is, so the
+        // pending estimate below is computed in Decimal exactly like the conversion webhook does.
+        let list_price: Option<rust_decimal::Decimal> =
+            sqlx::query_scalar("SELECT price FROM affiliate_products WHERE id = $1")
                 .bind(product_id)
                 .fetch_optional(pool)
                 .await
                 .ok()
                 .flatten();
-        let estimate = crate::commission::commission_for(list_price.unwrap_or(0.0), resolved.rate);
+        let estimate = crate::commission::commission_for(
+            list_price.unwrap_or(rust_decimal::Decimal::ZERO),
+            resolved.rate,
+        );
+        // The metadata block is a display record the admin panel renders, so every number in it stays
+        // a JSON number — the shape this row had before the decimal change.
+        use rust_decimal::prelude::ToPrimitive;
         let meta = sqlx::types::Json(serde_json::json!({
-            "rate": resolved.rate,
+            "rate": resolved.rate.to_f64().unwrap_or(0.0),
             "rate_source": resolved.source,
             "rate_explanation": resolved.explanation,
             "rate_group": resolved.group_name,
-            "list_price": list_price,
-            "estimate": estimate,
+            "list_price": list_price.map(|p| p.to_f64().unwrap_or(0.0)),
+            "estimate": estimate.to_f64().unwrap_or(0.0),
             "note": "pending: computed from the product list price; the conversion webhook recomputes from the real sale amount",
         }));
 

@@ -668,19 +668,25 @@ pub async fn preview_commission(
 ) -> AppResult<Json<serde_json::Value>> {
     let resolved = commission::resolve(&state.pool, q.product_id, q.affiliate_id.as_deref()).await;
     let amount = commission::commission_for(q.amount, resolved.rate);
+    // The response is read by a person (the admin panel's preview): every money figure stays a JSON
+    // number, exactly the shape it had when the math was f64. The value itself was computed in
+    // Decimal from the exact query string and the exact stored rate.
+    use rust_decimal::prelude::ToPrimitive;
     Ok(Json(json!({
-        "amount": q.amount,
-        "rate": resolved.rate,
+        "amount": q.amount.to_f64().unwrap_or(0.0),
+        "rate": resolved.rate.to_f64().unwrap_or(0.0),
         "source": resolved.source,
         "explanation": resolved.explanation,
-        "commission": amount,
+        "commission": amount.to_f64().unwrap_or(0.0),
         "considered": resolved.considered,
     })))
 }
 
 #[derive(Debug, serde::Deserialize)]
 pub struct PreviewQuery {
-    pub amount: f64,
+    /// Parsed straight from the query string into a Decimal, never through f64, so `amount=19.99`
+    /// is exactly nineteen ninety-nine.
+    pub amount: rust_decimal::Decimal,
     pub product_id: Option<Uuid>,
     pub affiliate_id: Option<String>,
 }
