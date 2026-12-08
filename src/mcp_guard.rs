@@ -57,7 +57,7 @@ mod tests {
     /// The writes §9 adds: one create, one update and one archive per top-level entity the product
     /// owns (funnels, pages, leads, tags), plus the CoreSwift-mappings setter (kanban t_83b97e41).
     /// Any other write tool is a surface change.
-    const WRITE_TOOLS: [&str; 32] = [
+    const WRITE_TOOLS: [&str; 42] = [
         "create_funnel",
         "update_funnel",
         "archive_funnel",
@@ -90,10 +90,20 @@ mod tests {
         "archive_qr_code",
         "set_coreswift_mappings",
         "apply_card_palette",
+        "create_card",
+        "update_card",
+        "archive_card",
+        "update_seo_settings",
+        "update_site_settings",
+        "invite_team_member",
+        "update_team_member",
+        "remove_team_member",
+        "add_suppression",
+        "remove_suppression",
     ];
 
     #[tokio::test]
-    async fn the_door_offers_the_eleven_reads_and_the_twelve_writes() {
+    async fn the_door_offers_the_twenty_reads_and_the_forty_two_writes() {
         let reg = registry();
         assert_eq!(
             reg.validate(),
@@ -110,8 +120,9 @@ mod tests {
         assert_eq!(names, expected, "the exposed tool set changed");
         assert_eq!(
             names.len(),
-            45,
-            "twelve reads plus thirty-two writes (§9 core + §10 parity families)"
+            62,
+            "twenty reads plus forty-two writes (§9 core + §10 parity families + the six screens \
+             t_e85ae2aa closed)"
         );
 
         for name in &names {
@@ -173,7 +184,8 @@ mod tests {
         }
         assert_eq!(
             statements, 16,
-            "eleven tool statements, the archive_page update, the credential lookup and its usage stamp"
+            "the constant tool statements, archive_page's update, the credential lookup and its \
+             usage stamp (the actor lookups are typed `query_as` calls, checked by the tests above)"
         );
     }
 
@@ -271,7 +283,7 @@ mod tests {
     async fn the_door_builds_and_refuses_a_bad_registry() {
         // A real build validates names, descriptions, schemas, annotations and the config.
         let door = super::super::mcp::build_door(test_state()).expect("the door builds");
-        assert_eq!(door.registry().len(), 45);
+        assert_eq!(door.registry().len(), 62);
         assert_eq!(door.config().path, "/mcp");
         assert_eq!(door.config().server_name, "funnelswift");
     }

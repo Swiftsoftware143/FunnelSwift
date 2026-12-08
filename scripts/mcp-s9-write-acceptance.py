@@ -97,6 +97,18 @@ class Mcp:
             return True, text
 
 
+def tools_list(mcp) -> list:
+    """Every tool name, following tools/list's cursor (the door pages at 50)."""
+    names, cursor = [], None
+    while True:
+        params = {"cursor": cursor} if cursor else {}
+        result = mcp.call("tools/list", params).get("result", {})
+        names += [t["name"] for t in result.get("tools", [])]
+        cursor = result.get("nextCursor")
+        if not cursor:
+            return sorted(names)
+
+
 def http(base: str, method: str, path: str, key: str, body=None):
     data = None if body is None else json.dumps(body).encode()
     headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
@@ -171,9 +183,8 @@ def main() -> int:
         mcp = Mcp(args.base, secret)
         mcp.call("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                 "clientInfo": {"name": "s9-proof", "version": "1"}})
-        listed = mcp.call("tools/list").get("result", {}).get("tools", [])
-        names = sorted(t["name"] for t in listed)
-        check("tools/list offers 23 tools", len(names) == 23, str(len(names)))
+        names = tools_list(mcp)
+        check("tools/list offers the §9 tier (62 tools at t_e85ae2aa)", len(names) >= 62 and len(names) == len(set(names)), str(len(names)))
         check(
             "the write tier is present",
             all(n in names for n in ["create_funnel", "update_funnel", "archive_funnel",
