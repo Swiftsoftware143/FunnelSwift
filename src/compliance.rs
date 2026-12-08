@@ -56,6 +56,16 @@ const NOTIFICATION_TEMPLATES: &[&str] = &[
     // request is a relationship/transactional message in law and in sense; the sibling apps agree
     // (ADASwift's `support_request_receipt`, WorkflowSwift's single `workflow_notify` notification).
     "plan_ceiling",
+    // Playbook steps (kanban t_8d827f42) are MARKETING mail: they are notices we chose to send, so
+    // the do-not-mail gate applies and the sender appends a working opt-out link to each one. A
+    // recovery nudge that ignored a customer's opt-out would be the exact harm this class exists
+    // to prevent.
+    "playbook_recovery",
+    "playbook_recovery_sms",
+    "playbook_missed_call",
+    "playbook_missed_call_followup",
+    "playbook_no_show",
+    "playbook_no_show_second",
 ];
 
 /// Classify a template type. Anything not named above is transactional.

@@ -21,11 +21,11 @@ use crate::handlers::{
     coreswift_integration_handler, coreswift_push, cross_app_webhook_handler, dashboard_handler,
     email_template_handler, funnel_handler, incentiveswift_handler, insight_handler,
     invoice_handler, kinetic_handler, lead_handler, linkedin, mobile_notify_handler, ocr,
-    plan_handler, plan_request_handler, platform_settings_handler, portfolio_handler,
-    product_category_handler, provider_keys_handler, public_signup_handler, qr_handler,
-    seo_handler, settings_handler, site_handler, site_settings_handler, support_request_handler,
-    tag_group_handler, tag_handler, tag_rule_handler, template_gating_handler, tenant_handler,
-    theme_endpoint, web_to_lead_handler, webhook_handler,
+    plan_handler, plan_request_handler, platform_settings_handler, playbook_handler,
+    portfolio_handler, product_category_handler, provider_keys_handler, public_signup_handler,
+    qr_handler, seo_handler, settings_handler, site_handler, site_settings_handler,
+    support_request_handler, tag_group_handler, tag_handler, tag_rule_handler,
+    template_gating_handler, tenant_handler, theme_endpoint, web_to_lead_handler, webhook_handler,
 };
 use crate::personal_api_keys;
 use crate::state::AppState;
@@ -254,6 +254,14 @@ pub fn create_router(
             "/api/public/unsubscribe/:token",
             get(crate::compliance::show_unsubscribe).post(crate::compliance::one_click),
         )
+        // The page/checkout owner's ingest door (kanban t_8d827f42). Public by design and narrow:
+        // the token in the path names exactly ONE workspace and is signed with a value only this
+        // install holds. It writes one inbox row and answers 202 — it never calls a CRM, a mail
+        // provider or any customer system in the request that renders a buyer's page.
+        .route(
+            "/api/public/playbook-events/:token",
+            post(playbook_handler::public_event),
+        )
         .route("/api/v1/auth/forgot-password", post(forgot_password))
         .route("/api/v1/auth/reset-password", post(reset_password))
         .route("/api/v1/auth/me", get(me))
@@ -461,6 +469,38 @@ pub fn create_router(
         .route(
             "/api/v1/tag-change-log",
             get(tag_rule_handler::list_tag_change_log),
+        )
+        // ---------------------------------------------------------------- strategy-as-data
+        // The playbook library (kanban t_8d827f42). A playbook is a versioned RECORD, so saving
+        // one is a version write, never a deploy. Every route takes its workspace from the
+        // credential; there is no workspace id in any path for a caller to spoof.
+        .route(
+            "/api/v1/playbooks",
+            get(playbook_handler::list_playbooks).post(playbook_handler::create_playbook),
+        )
+        .route(
+            "/api/v1/playbooks/ingest-url",
+            get(playbook_handler::ingest_url_read),
+        )
+        .route(
+            "/api/v1/playbooks/seed",
+            post(playbook_handler::seed_playbooks),
+        )
+        .route(
+            "/api/v1/playbooks/:id",
+            get(playbook_handler::get_playbook).put(playbook_handler::update_playbook),
+        )
+        .route(
+            "/api/v1/playbooks/:id/enabled",
+            post(playbook_handler::set_enabled),
+        )
+        .route(
+            "/api/v1/playbooks/:id/runs",
+            get(playbook_handler::list_runs),
+        )
+        .route(
+            "/api/v1/playbook-events",
+            get(playbook_handler::list_events).post(playbook_handler::post_event),
         )
         .route(
             "/api/v1/tag-groups",

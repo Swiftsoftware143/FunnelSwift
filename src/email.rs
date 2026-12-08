@@ -945,6 +945,64 @@ fn get_inline(
             );
             (subject, Some(text), Some(html))
         }
+        // ---- Playbook templates (kanban t_8d827f42) -------------------------------------------
+        // These are the DEFAULTS a playbook step sends. Each one is overridable per workspace by
+        // saving an `email_templates` row of the same template_type on the Templates screen — the
+        // words are the customer's, the schedule is the playbook's. They are notification class,
+        // so the do-not-mail gate applies and an opt-out link is appended by the sender.
+        "playbook_recovery" => {
+            let playbook = vars.get("playbook").unwrap_or(&"your saved cart");
+            let item = vars
+                .get("product")
+                .or_else(|| vars.get("item"))
+                .unwrap_or(&"");
+            let item_line = if item.is_empty() {
+                String::new()
+            } else {
+                format!(" You were looking at: {item}.")
+            };
+            let subject = "Still thinking it over?".to_string();
+            let text = format!(
+                "Hi {name},\n\nWe kept your place — {playbook} was left half-finished.{item_line}\n\nIf something held you up (a question, a delivery date, a price), just reply to this email and a person will answer you.\n\nIf you have already ordered, ignore this and thank you.\n\n- The team\n",
+            );
+            (subject, Some(text), None)
+        }
+        "playbook_recovery_sms" => {
+            let subject = "Your cart is still saved".to_string();
+            let app_link = vars.get("cart_url").copied().unwrap_or(app_url);
+            let text = format!(
+                "Hi {name}, your cart is still saved. Reply here if you have a question — or pick up where you left off: {app_link} Reply STOP to opt out."
+            );
+            (subject, Some(text), None)
+        }
+        "playbook_missed_call" => {
+            let subject = "Sorry we missed your call".to_string();
+            let text = format!(
+                "Hi {name}, sorry we missed your call — reply to this text with a good time and we will call you back. Reply STOP to opt out."
+            );
+            (subject, Some(text), None)
+        }
+        "playbook_missed_call_followup" => {
+            let subject = "Still want us to call you back?".to_string();
+            let text = format!(
+                "Hi {name},\n\nWe tried to reach you after your call and did not get through. If you still want to talk, reply with two times that work and we will ring you.\n\nIf you would rather not hear from us again, reply STOP and we will stop.\n\n- The team\n"
+            );
+            (subject, Some(text), None)
+        }
+        "playbook_no_show" => {
+            let subject = "Sorry we missed you".to_string();
+            let text = format!(
+                "Hi {name},\n\nWe had time set aside for you today and it looks like we missed each other. That is fine — these things happen.\n\nReply with a day and time that suit you and we will re-book it, or reply STOP if you would rather not.\n\n- The team\n"
+            );
+            (subject, Some(text), None)
+        }
+        "playbook_no_show_second" => {
+            let subject = "One more try at finding a time".to_string();
+            let text = format!(
+                "Hi {name},\n\nOne last note about the appointment we missed. If a call would suit you better than a meeting, say so and we will just ring you.\n\nReply STOP and you will not hear from us about this again.\n\n- The team\n"
+            );
+            (subject, Some(text), None)
+        }
         _ => {
             let subject = "FunnelSwift Notification".to_string();
             (subject, Some(format!("{}", json!(vars))), None)

@@ -36,8 +36,16 @@ mod tests {
     /// Files that may decode `tenant_id` into a bare `Uuid` with `Row::get` (which unwraps), because
     /// the column they read is `NOT NULL` in `information_schema` — a NULL cannot reach the decode.
     /// Every other reader must say `Option<Uuid>` (or use `try_get`, which cannot panic).
-    const NON_NULL_COLUMN_READERS: [(&str, &str); 4] = [
+    const NON_NULL_COLUMN_READERS: [(&str, &str); 6] = [
         ("src/feedback.rs", "feedback.tenant_id is NOT NULL"),
+        (
+            "src/playbooks/inbox.rs",
+            "playbook_events.tenant_id is NOT NULL (migration 166)",
+        ),
+        (
+            "src/playbooks/runner.rs",
+            "playbook_steps.tenant_id is NOT NULL (migration 166)",
+        ),
         (
             "src/handlers/email_template_handler.rs",
             "users.tenant_id is NOT NULL",

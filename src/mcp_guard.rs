@@ -57,7 +57,7 @@ mod tests {
     /// The writes §9 adds: one create, one update and one archive per top-level entity the product
     /// owns (funnels, pages, leads, tags), plus the CoreSwift-mappings setter (kanban t_83b97e41).
     /// Any other write tool is a surface change.
-    const WRITE_TOOLS: [&str; 42] = [
+    const WRITE_TOOLS: [&str; 43] = [
         "create_funnel",
         "update_funnel",
         "archive_funnel",
@@ -100,6 +100,7 @@ mod tests {
         "remove_team_member",
         "add_suppression",
         "remove_suppression",
+        "set_playbook_enabled",
     ];
 
     #[tokio::test]
@@ -120,7 +121,7 @@ mod tests {
         assert_eq!(names, expected, "the exposed tool set changed");
         assert_eq!(
             names.len(),
-            62,
+            65,
             "twenty reads plus forty-two writes (§9 core + §10 parity families + the six screens \
              t_e85ae2aa closed)"
         );
@@ -283,7 +284,7 @@ mod tests {
     async fn the_door_builds_and_refuses_a_bad_registry() {
         // A real build validates names, descriptions, schemas, annotations and the config.
         let door = super::super::mcp::build_door(test_state()).expect("the door builds");
-        assert_eq!(door.registry().len(), 62);
+        assert_eq!(door.registry().len(), 65);
         assert_eq!(door.config().path, "/mcp");
         assert_eq!(door.config().server_name, "funnelswift");
     }

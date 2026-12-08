@@ -757,7 +757,10 @@ var MCP_SPECS=[
   ["list_suppressions","the do-not-mail list — who asked to stop receiving mail"],
   ["add_suppression","record a do-not-mail entry for an address"],
   ["remove_suppression","undo one do-not-mail entry"],
-  ["get_analytics","views, visitors, leads, clicks, shares and QR scans for this workspace"]
+  ["get_analytics","views, visitors, leads, clicks, shares and QR scans for this workspace"],
+  ["list_playbooks","the standing strategies this workspace runs, each with its ONE goal, its last-30-days result and its whole record"],
+  ["get_playbook","one playbook with its 30-day result and its full version history"],
+  ["set_playbook_enabled","switch one playbook on or off (off stops new enrolments; anyone mid-sequence keeps the rest)"]
 ];
 var MCP_ENDPOINT='https://app.funnelswift.net/mcp';
 var MCP_CONFIG_TEXT='{\n'

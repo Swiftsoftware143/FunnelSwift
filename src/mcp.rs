@@ -28,6 +28,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
@@ -44,8 +45,9 @@ use crate::compliance;
 use crate::error::AppError;
 use crate::handlers::{
     campaigns_handler, card_analytics_handler, coreswift_integration_handler, funnel_handler,
-    kinetic_handler, lead_handler, qr_handler, seo_handler, settings_handler, tag_group_handler,
-    tag_handler, tag_rule_handler, team_handler, web_to_lead_handler, webhook_handler,
+    kinetic_handler, lead_handler, playbook_handler, qr_handler, seo_handler, settings_handler,
+    tag_group_handler, tag_handler, tag_rule_handler, team_handler, web_to_lead_handler,
+    webhook_handler,
 };
 use crate::models::lead::{CreateLeadRequest, LeadStatusRequest, UpdateLeadRequest};
 use crate::models::setting::UpdateSettingsRequest;
@@ -1853,6 +1855,64 @@ fn spec_get_analytics() -> ToolSpec {
     .title("Analytics")
     .min_role(Role::ReadOnly)
     .schema(json!({ "type": "object", "properties": {}, "additionalProperties": false }))
+}
+
+fn spec_list_playbooks() -> ToolSpec {
+    ToolSpec::read(
+        "list_playbooks",
+        "List this workspace's playbooks — standing strategies the app RUNS, each with ONE goal \
+         and its last-30-days result. Returns { count, items: [{id, slug, name, enabled, version, \
+         goal: {metric, target}, variant_winner, result: {window_days, achieved, \
+         percent_of_target, runs, active_runs, messages_sent, messages_failed, revenue_cents, \
+         replies, bookings}, doc: {goal, audience, trigger, steps, stop_conditions, variants, \
+         learnings}}] }. `doc` is the whole record, so an agent can read the audience rule, the \
+         steps and the mandatory stop conditions. Read-only and workspace-scoped.",
+    )
+    .title("Playbooks")
+    .schema(json!({
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+    }))
+}
+
+fn spec_get_playbook() -> ToolSpec {
+    ToolSpec::read(
+        "get_playbook",
+        "Fetch ONE playbook from this workspace by id (or slug), with its 30-day result and its \
+         full VERSION HISTORY [{version, name, goal, changed_by, note, created_at}]. Use it to see \
+         what changed and when before editing. Read-only; another workspace's playbook answers \
+         not_found exactly like a missing one.",
+    )
+    .title("Playbook and versions")
+    .schema(json!({
+        "type": "object",
+        "properties": {
+            "id": { "type": "string", "description": "Playbook id (uuid) or slug." }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+    }))
+}
+
+fn spec_set_playbook_enabled() -> ToolSpec {
+    ToolSpec::write(
+        "set_playbook_enabled",
+        "Switch ONE playbook on or off in this workspace. Off stops NEW enrolments — a person \
+         already mid-sequence keeps the rest of what was promised — and on changes nothing that is \
+         already queued. Returns the playbook with its current state. Audited with the key id.",
+    )
+    .title("Switch a playbook on or off")
+    .idempotent()
+    .schema(json!({
+        "type": "object",
+        "properties": {
+            "id": { "type": "string", "description": "Playbook id (uuid) or slug." },
+            "enabled": { "type": "boolean", "description": "true to run it, false to stop new enrolments" }
+        },
+        "required": ["id", "enabled"],
+        "additionalProperties": false
+    }))
 }
 
 /// Build the registry. Every statement is a CONSTANT with the tenancy predicate spliced in as a
@@ -3920,6 +3980,101 @@ pub fn registry(state: AppState) -> Registry {
         })
     };
 
+    // ---- Playbooks (kanban t_8d827f42) ------------------------------------------------------
+    // Reads go through the SAME handlers the console and the API key use, so the tenancy rule, the
+    // result window and the version history can never disagree between doors.
+    let st = state.clone();
+    let list_playbooks = move |ctx: mcp_door::Ctx, _args: Value| -> mcp_door::tool::BoxFut {
+        let st = st.clone();
+        Box::pin(async move {
+            let actor = key_actor(&st, &ctx).await?;
+            response_json(
+                playbook_handler::list_playbooks(actor.auth, State(st.clone()))
+                    .await
+                    .into_response(),
+            )
+            .await
+        })
+    };
+
+    let st = state.clone();
+    let get_playbook = move |ctx: mcp_door::Ctx, args: Value| -> mcp_door::tool::BoxFut {
+        let st = st.clone();
+        Box::pin(async move {
+            refuse_unknown_args("get_playbook", &args, &spec_get_playbook().input_schema)?;
+            let target = args
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ToolError::Invalid("give the playbook id or slug".into()))?
+                .to_string();
+            let actor = key_actor(&st, &ctx).await?;
+            response_json(
+                playbook_handler::get_playbook(actor.auth, State(st.clone()), Path(target))
+                    .await
+                    .into_response(),
+            )
+            .await
+        })
+    };
+
+    let st = state.clone();
+    let set_playbook_enabled = move |ctx: mcp_door::Ctx, args: Value| -> mcp_door::tool::BoxFut {
+        let st = st.clone();
+        Box::pin(async move {
+            refuse_unknown_args(
+                "set_playbook_enabled",
+                &args,
+                &spec_set_playbook_enabled().input_schema,
+            )?;
+            let target = args
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ToolError::Invalid("give the playbook id or slug".into()))?
+                .to_string();
+            let enabled = args
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| ToolError::Invalid("give `enabled` as true or false".into()))?;
+            let actor = key_actor(&st, &ctx).await?;
+            let KeyActor {
+                auth,
+                key_id,
+                tenant,
+            } = actor;
+            let out = response_json(
+                playbook_handler::set_enabled(
+                    auth,
+                    State(st.clone()),
+                    Path(target.clone()),
+                    Json(json!({ "enabled": enabled })),
+                )
+                .await
+                .into_response(),
+            )
+            .await;
+            audit_write(
+                &st,
+                tenant,
+                key_id,
+                if enabled {
+                    "playbook.enabled"
+                } else {
+                    "playbook.disabled"
+                },
+                "playbook",
+                Some(
+                    out.as_ref()
+                        .ok()
+                        .and_then(id_of)
+                        .unwrap_or_else(|| target.parse().unwrap_or_default()),
+                ),
+                &out,
+            )
+            .await;
+            out
+        })
+    };
+
     Registry::new()
         .with_fn(spec_list_funnels(), list_funnels)
         .with_fn(spec_list_pages(), list_pages)
@@ -3985,11 +4140,14 @@ pub fn registry(state: AppState) -> Registry {
         .with_fn(spec_add_suppression(), add_suppression)
         .with_fn(spec_remove_suppression(), remove_suppression)
         .with_fn(spec_get_analytics(), get_analytics)
+        .with_fn(spec_list_playbooks(), list_playbooks)
+        .with_fn(spec_get_playbook(), get_playbook)
+        .with_fn(spec_set_playbook_enabled(), set_playbook_enabled)
 }
 
 /// The tool names, in registration order. The console's MCP screen must print exactly these, and
 /// `src/mcp_guard.rs` fails the build's tests when the two drift.
-pub const TOOL_NAMES: [&str; 62] = [
+pub const TOOL_NAMES: [&str; 65] = [
     "list_funnels",
     "list_pages",
     "get_page",
@@ -4052,6 +4210,9 @@ pub const TOOL_NAMES: [&str; 62] = [
     "add_suppression",
     "remove_suppression",
     "get_analytics",
+    "list_playbooks",
+    "get_playbook",
+    "set_playbook_enabled",
 ];
 
 /// Build the door ONCE. A bad registry (missing description, duplicate name, non-object schema)

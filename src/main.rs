@@ -64,6 +64,7 @@ mod personal_api_keys;
 mod plan_movement;
 mod plan_resolver;
 mod platform_settings;
+mod playbooks;
 mod private_email;
 mod probe_harness;
 mod probe_sweep;
@@ -267,6 +268,12 @@ async fn main() -> Result<()> {
     // touches a workspace whose owner is the fleet's own provider identity or a fleet-owned real
     // domain.
     probe_sweep::spawn_probe_sweeper(app_state.pool.clone());
+
+    // Playbook runner (kanban t_8d827f42). The strategy-as-data spine: a playbook is a versioned
+    // record, its events arrive in one inbox, and THIS worker is the only sender — never a request
+    // path. It drains the inbox, claims due steps with a stop-state re-check, sends over the
+    // workspace's own channels, and keeps the contract's 1m/5m/30m/2h/6h ladder.
+    playbooks::spawn_worker(app_state.pool.clone());
 
     // Undelivered-credential watch (2026-11-15). A signup mints the first password on the server and
     // mails it; when that mail does not go, the account exists with a password nobody has ever read.

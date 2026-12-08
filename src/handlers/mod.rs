@@ -47,6 +47,7 @@ pub mod ocr;
 // paid, so a workspace that asks to buy can be billed today with no card and no key.
 pub mod invoice_handler;
 pub mod plan_handler;
+pub mod playbook_handler;
 // A workspace ASKS to be moved onto a paid plan when the install has no payment provider
 // (migration 112). The row is the record both sides read.
 pub mod plan_request_handler;

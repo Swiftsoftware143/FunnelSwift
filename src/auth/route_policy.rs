@@ -218,6 +218,11 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // tenant owns (measured 2026-10-30 — the page claimed its prices were the install's, and they
     // were hand-authored HTML).
     "/api/v1/public/plans",
+    // The page/checkout owner's playbook event ingest (kanban t_8d827f42). The token in the path
+    // names exactly ONE workspace and is signed with a value only this install holds, so it is a
+    // credential, not an identifier. Narrow by construction: it writes ONE inbox row and answers
+    // 202 — no tenant data is read, nothing is sent, and no customer system is called.
+    "/api/public/playbook-events/:token",
     // The opt-out page a notification mail links to (kanban B214, 2026-11-21). Public on purpose:
     // the HMAC token in the path is the credential, and a mail client holds no session.
     "/api/public/unsubscribe/:token",
@@ -693,7 +698,15 @@ mod tests {
             // The operator four are `is_admin`-gated and the affiliate two take their identity from
             // the session (never a body id), so every one belongs in `private`: 273 mounts, 273
             // unique, 241 on the API surface, 26 public, 3 internal, 212 private, 32 served.
-            (273, 273, 241, 26, 3, 212, 32),
+            // 2026-12-08 (kanban t_8d827f42, playbooks): +8 mounted API routes — seven PRIVATE
+            // (`/api/v1/playbooks`, `/api/v1/playbooks/ingest-url`, `/api/v1/playbooks/seed`,
+            // `/api/v1/playbooks/:id`, `/api/v1/playbooks/:id/enabled`, `/api/v1/playbooks/:id/runs`,
+            // `/api/v1/playbook-events`) and one PUBLIC (`/api/public/playbook-events/:token`, the
+            // page/checkout owner's ingest door: the signed token in the path names exactly one
+            // workspace, and the handler writes one inbox row and answers 202). The private seven all
+            // take the tenant from the credential. 281 mounts, 281 unique, 249 on the API surface,
+            // 27 public, 3 internal, 219 private, 32 served.
+            (281, 281, 249, 27, 3, 219, 32),
             "the census in the module docs no longer matches the router"
         );
     }
