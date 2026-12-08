@@ -494,22 +494,23 @@ html[data-theme="dark"] [style*="border-left:3px"]{border-left-color:#818cf8!imp
   // occupied y 486..577, so the click hit the banner and the password never changed. Give the
   // document the banner's own height of bottom padding while it is up, so every control (this
   // screen's last Save included) can still be scrolled clear of it.
+  function bannerEl(){ return document.getElementById('cookie-banner'); }
   function cookieBannerReserve(on){
-    var bn = document.getElementById('cookie-banner');
-    document.body.style.paddingBottom = on ? (bn.offsetHeight || 0) + 'px' : '';
+    var bn = bannerEl();
+    document.body.style.paddingBottom = (on && bn) ? (bn.offsetHeight || 0) + 'px' : '';
   }
   if (!choice) {
-    document.getElementById('cookie-banner').style.display = 'block';
-    cookieBannerReserve(true);
+    var showBanner = bannerEl();
+    if (showBanner) { showBanner.style.display = 'block'; cookieBannerReserve(true); }
   }
   window.acceptCookies = function(){
     localStorage.setItem('cookie_consent','accepted');
-    document.getElementById('cookie-banner').style.display = 'none';
+    var bn = bannerEl(); if (bn) { bn.style.display = 'none'; }
     cookieBannerReserve(false);
   };
   window.declineCookies = function(){
     localStorage.setItem('cookie_consent','declined');
-    document.getElementById('cookie-banner').style.display = 'none';
+    var bn = bannerEl(); if (bn) { bn.style.display = 'none'; }
     cookieBannerReserve(false);
     // Disable GA/GTM if present
     if (typeof gtag === 'function') { window['ga-disable-all'] = true; }
@@ -867,5 +868,19 @@ window.appGuidePages = {
 })();
 
 </script>
+<!-- Cookie consent banner. Restored 2026-12-08: the script below referenced #cookie-banner while the
+     markup had been lost, so every signed-in load threw a TypeError and consent could never be recorded. -->
+<div id="cookie-banner" style="position:fixed;bottom:0;left:0;right:0;background:#ffffff;color:#1f2937;border-top:1px solid #e5e7eb;z-index:99999;padding:16px 24px;font-family:system-ui,sans-serif;font-size:13px;box-shadow:0 -4px 20px rgba(0,0,0,.08);display:none">
+  <div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+    <div style="flex:1;min-width:250px">
+      <strong style="font-size:14px">Cookies</strong>
+      <p style="margin:4px 0 0;color:#4b5563;line-height:1.5">We use cookies for analytics, security and to improve your experience. By continuing you agree to our <a href="/privacy.html" style="color:#2563eb">Privacy Policy</a> and <a href="/terms.html" style="color:#2563eb">Terms of Service</a>.</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-shrink:0">
+      <button onclick="acceptCookies()" style="background:#2563eb;color:#fff;border:none;padding:8px 20px;border-radius:6px;cursor:pointer;font-weight:600;font-size:13px">Accept all</button>
+      <button onclick="declineCookies()" style="background:#ffffff;color:#374151;border:1px solid #d1d5db;padding:8px 20px;border-radius:6px;cursor:pointer;font-size:13px">Decline</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>
