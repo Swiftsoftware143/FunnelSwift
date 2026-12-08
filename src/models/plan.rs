@@ -1,4 +1,5 @@
 use chrono::NaiveDateTime;
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
@@ -8,9 +9,12 @@ pub struct Plan {
     pub id: Uuid,
     pub name: String,
     pub slug: String,
-    pub price: f64,
-    pub annual_price: Option<f64>,
-    pub commission_rate: Option<f64>,
+    #[serde(with = "rust_decimal::serde::float")]
+    pub price: Decimal,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub annual_price: Option<Decimal>,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub commission_rate: Option<Decimal>,
     pub side: String,
     pub max_custom_domains: Option<i32>,
     pub max_cards: Option<i32>,
@@ -48,9 +52,12 @@ pub struct Plan {
 pub struct CreatePlanRequest {
     pub name: String,
     pub slug: String,
-    pub price: f64,
-    pub annual_price: Option<f64>,
-    pub commission_rate: Option<f64>,
+    #[serde(with = "rust_decimal::serde::float")]
+    pub price: Decimal,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub annual_price: Option<Decimal>,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub commission_rate: Option<Decimal>,
     pub side: Option<String>,
     pub max_custom_domains: Option<i32>,
     pub max_cards: Option<i32>,
@@ -81,9 +88,12 @@ pub struct CreatePlanRequest {
 pub struct UpdatePlanRequest {
     pub name: Option<String>,
     pub slug: Option<String>,
-    pub price: Option<f64>,
-    pub annual_price: Option<f64>,
-    pub commission_rate: Option<f64>,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub price: Option<Decimal>,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub annual_price: Option<Decimal>,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub commission_rate: Option<Decimal>,
     pub side: Option<String>,
     pub max_custom_domains: Option<i32>,
     pub max_cards: Option<i32>,
@@ -119,4 +129,69 @@ pub struct TenantPlanSubscription {
     pub end_date: Option<NaiveDateTime>,
     pub status: String,
     pub created_at: NaiveDateTime,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::str::FromStr;
+
+    /// A 3-decimal rate is the whole point of the numeric(14,4) migration: the model must hold
+    /// `12.345` exactly and emit it back as a JSON NUMBER (the console's contract), never truncate
+    /// to `12.34` or round to `12.35`.
+    #[test]
+    fn three_decimal_money_survives_json_round_trip_unchanged() {
+        let req = CreatePlanRequest {
+            name: "probe".into(),
+            slug: "probe".into(),
+            price: Decimal::from_str("12.345").unwrap(),
+            annual_price: Some(Decimal::from_str("299.9876").unwrap()),
+            commission_rate: Some(Decimal::from_str("12.345").unwrap()),
+            side: None,
+            max_custom_domains: None,
+            max_cards: None,
+            max_qr_codes: None,
+            max_action_buttons: None,
+            max_forms: None,
+            max_leads: None,
+            max_tags: None,
+            max_team_members: None,
+            max_ocr_scans: None,
+            has_webhooks: None,
+            has_api: None,
+            has_dual_routing: None,
+            has_mini_funnels: None,
+            has_card_gating: None,
+            has_remove_branding: None,
+            has_white_label: None,
+            has_multi_tenant: None,
+            has_analytics: None,
+            has_import_export: None,
+            billing_cycle: None,
+            purchase_url: None,
+            payment_provider: None,
+            features: None,
+        };
+
+        let json = serde_json::to_string(&req).unwrap();
+
+        // The wire shape is a NUMBER (not a string) and the 3-/4-decimal values are emitted
+        // verbatim, not rounded to 2 places.
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["price"], serde_json::json!(12.345));
+        assert_eq!(parsed["commission_rate"], serde_json::json!(12.345));
+        assert_eq!(parsed["annual_price"], serde_json::json!(299.9876));
+
+        let back: CreatePlanRequest = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.price, Decimal::from_str("12.345").unwrap());
+        assert_eq!(back.price.scale(), 3);
+        assert_eq!(
+            back.commission_rate,
+            Some(Decimal::from_str("12.345").unwrap())
+        );
+        assert_eq!(
+            back.annual_price,
+            Some(Decimal::from_str("299.9876").unwrap())
+        );
+    }
 }

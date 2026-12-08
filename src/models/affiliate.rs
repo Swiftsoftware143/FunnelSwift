@@ -1,4 +1,5 @@
 use chrono::{DateTime, NaiveDateTime, Utc};
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
@@ -10,11 +11,13 @@ pub struct Affiliate {
     pub name: String,
     pub email: String,
     pub industry: Option<String>,
-    pub commission_rate: Option<f64>,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub commission_rate: Option<Decimal>,
     /// A deliberate per-person override. Distinct from `commission_rate` on purpose: "their standing
     /// rate is 10%" and "they were given 25% as an override" must both stay recoverable. Wins over
     /// every product, group and plan rate.
-    pub override_commission_rate: Option<f64>,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub override_commission_rate: Option<Decimal>,
     /// Why the override exists, in the admin's own words.
     pub override_note: Option<String>,
     /// Why this affiliate's standing `commission_rate` is what it is, in the operator's own words.
@@ -43,8 +46,10 @@ pub struct CreateAffiliateRequest {
     pub name: String,
     pub email: String,
     pub industry: Option<String>,
-    pub commission_rate: Option<f64>,
-    pub override_commission_rate: Option<f64>,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub commission_rate: Option<Decimal>,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub override_commission_rate: Option<Decimal>,
     pub override_note: Option<String>,
     pub tax_docs: Option<serde_json::Value>,
     pub tags: Option<serde_json::Value>,
@@ -56,8 +61,10 @@ pub struct UpdateAffiliateRequest {
     pub name: Option<String>,
     pub email: Option<String>,
     pub industry: Option<String>,
-    pub commission_rate: Option<f64>,
-    pub override_commission_rate: Option<f64>,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub commission_rate: Option<Decimal>,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub override_commission_rate: Option<Decimal>,
     pub override_note: Option<String>,
     /// Explicitly remove the override. Needed because "send null" and "leave it alone" are the same
     /// JSON (`None`) — without this a raised rate could be set and never taken away.
@@ -73,7 +80,8 @@ pub struct AffiliateCommission {
     pub id: Uuid,
     pub affiliate_id: String,
     pub lead_id: Option<Uuid>,
-    pub amount: f64,
+    #[serde(with = "rust_decimal::serde::float")]
+    pub amount: Decimal,
     pub status: String,
     pub paid_at: Option<NaiveDateTime>,
     pub created_at: NaiveDateTime,

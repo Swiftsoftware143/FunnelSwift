@@ -1,4 +1,5 @@
 use chrono::NaiveDateTime;
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
@@ -53,8 +54,10 @@ pub struct AffiliateConversion {
     pub product_id: Option<Uuid>,
     pub lead_id: Option<Uuid>,
     pub source_app: Option<String>,
-    pub commission_amount: Option<f64>,
-    pub commission_rate: Option<f64>,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub commission_amount: Option<Decimal>,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub commission_rate: Option<Decimal>,
     pub status: String,
     pub cookie_id: Option<String>,
     pub converted_at: NaiveDateTime,
@@ -68,7 +71,8 @@ pub struct AffiliateStats {
     pub total_conversions: i64,
     pub total_pending: i64,
     pub total_paid: i64,
-    pub total_commission: f64,
+    #[serde(with = "rust_decimal::serde::float")]
+    pub total_commission: Decimal,
     pub conversion_rate: f64,
 }
 
@@ -78,7 +82,9 @@ pub struct TrackConversionRequest {
     pub lead_id: Option<Uuid>,
     pub product_id: Option<Uuid>,
     pub source_app: Option<String>,
-    pub commission_amount: Option<f64>,
-    pub commission_rate: Option<f64>,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub commission_amount: Option<Decimal>,
+    #[serde(with = "rust_decimal::serde::float_option")]
+    pub commission_rate: Option<Decimal>,
     pub cookie_id: Option<String>,
 }

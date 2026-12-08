@@ -78,11 +78,10 @@ fn generate_affiliate_id() -> String {
 
 /// Explicit column list for `affiliates`.
 ///
-/// `SELECT *` dies at runtime the moment a real row is decoded: `commission_rate` is NUMERIC in
-/// the live DB while `Affiliate::commission_rate` is `Option<f64>`, and sqlx-postgres maps f64 to
-/// FLOAT8 only (it has no `impl Type<Postgres>` for numeric) -> `GET /affiliates` answered HTTP 500
-/// "Database error" with `mismatched types ... `NUMERIC`` (kanban t_4385aa2c). Casting keeps the
-/// struct unchanged, exactly like `PLAN_COLS` in plan_handler.rs.
+/// The money columns (`commission_rate`, `override_commission_rate`) are selected WITHOUT a
+/// `::float8` cast so they decode straight into `Affiliate`'s `Decimal` fields (the migration that
+/// widens these columns to `numeric(14,4)`). The columns must be listed explicitly: `SELECT *` dies
+/// at runtime the moment a real row is decoded (kanban t_4385aa2c).
 ///
 /// A MACRO, not a `const`, since the widened gate rule 5d (2026-10-02) reports a statement BUILT at
 /// run time: `format!("SELECT {} FROM …", COLS)` assembles SQL in the binary. The sanctioned shape
@@ -93,18 +92,18 @@ fn generate_affiliate_id() -> String {
 macro_rules! affiliate_cols {
     () => {
         "id, tenant_id, name, email, industry, \
-    commission_rate::float8 AS commission_rate, tax_docs, is_active, is_visible, tags, \
-    created_at, updated_at, override_commission_rate::float8 AS override_commission_rate, \
+    commission_rate, tax_docs, is_active, is_visible, tags, \
+    created_at, updated_at, override_commission_rate, \
     override_note, rate_reason, rate_band_id, rate_updated_at, user_id"
     };
 }
 
-/// Same treatment for `affiliate_commissions.amount` NUMERIC(10,2) vs
-/// `AffiliateCommission::amount: f64`.
+/// `affiliate_commissions.amount` is NUMERIC and decodes into `AffiliateCommission`'s `Decimal`
+/// field without a cast.
 macro_rules! affiliate_commission_cols {
     () => {
         "id, affiliate_id, lead_id, \
-    amount::float8 AS amount, status, paid_at, created_at"
+    amount, status, paid_at, created_at"
     };
 }
 

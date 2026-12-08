@@ -3,6 +3,7 @@ use axum::{
     http::StatusCode,
     Json,
 };
+use rust_decimal::Decimal;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -161,12 +162,11 @@ pub async fn sync_plan_to_affiliate_product(
     plan_id: uuid::Uuid,
 ) -> Result<Option<uuid::Uuid>, crate::error::AppError> {
     // The values come from the PLAN, never from a caller (t_6d326447).
-    let plan: Option<(String, f64, f64)> = sqlx::query_as(
-        "SELECT name, price::float8, commission_rate::float8 FROM plans WHERE id = $1",
-    )
-    .bind(plan_id)
-    .fetch_optional(pool)
-    .await?;
+    let plan: Option<(String, Decimal, Decimal)> =
+        sqlx::query_as("SELECT name, price, commission_rate FROM plans WHERE id = $1")
+            .bind(plan_id)
+            .fetch_optional(pool)
+            .await?;
     let Some((plan_name, plan_price, commission_rate)) = plan else {
         return Err(crate::error::AppError::NotFound(format!(
             "plan {plan_id} not found — a plan-derived affiliate product takes its name, price and \
@@ -190,7 +190,7 @@ pub async fn sync_plan_to_affiliate_product(
     // PRODUCT row, and pricing a plan up writes only the PLAN row — so a product created while its
     // plan was free stays ACTIVE after the plan costs money, which would let an affiliate hand out a
     // plan the customer is now charged for. Retiring it here is the only writer of `plan_id` acting.
-    if price != 0.0 {
+    if !price.is_zero() {
         let retired = sqlx::query(
             "UPDATE affiliate_products SET is_active = false, updated_at = NOW() \
              WHERE plan_id = $1 AND is_active = true",
@@ -202,7 +202,7 @@ pub async fn sync_plan_to_affiliate_product(
             tracing::info!(
                 plan_id = %plan_id,
                 plan = name,
-                price = price,
+                price = %price,
                 retired = retired.rows_affected(),
                 "affiliate product retired: the plan is PAID, and an affiliate may only hand out a free plan"
             );
@@ -321,10 +321,9 @@ async fn deactivate_affiliate_product_for_plan(
 
 /// The `plans` column list and the `Plan` row shape, in ONE place.
 ///
-/// `SELECT *` broke at runtime because `commission_rate` is NUMERIC in the live DB while
-/// `Plan.commission_rate` is `Option<f64>` — sqlx fails the whole query with
-/// "Rust Option<f64> (FLOAT8) not compatible with SQL type NUMERIC", so `GET /api/v1/plans`
-/// returned HTTP 500. Casting the numeric columns to float8 keeps the struct unchanged.
+/// The money columns (`price`, `annual_price`, `commission_rate`) are selected WITHOUT a `::float8`
+/// cast so they decode straight into `Plan`'s `Decimal` fields — money never passes through an f64
+/// on the way out of the database (the migration that widens these columns to `numeric(14,4)`).
 ///
 /// This is a MACRO, not a `const` spliced in with `format!`: `concat!` takes literals, so the
 /// query text is assembled at COMPILE time and no SQL is built at run time (pre-build gate rule
@@ -332,8 +331,8 @@ async fn deactivate_affiliate_product_for_plan(
 macro_rules! plan_select {
     ($tail:literal) => {
         concat!(
-            "SELECT id, name, slug, price::float8 AS price, \
-    annual_price::float8 AS annual_price, commission_rate::float8 AS commission_rate, \
+            "SELECT id, name, slug, price, \
+    annual_price, commission_rate, \
     side, max_custom_domains, max_cards, max_qr_codes, max_action_buttons, max_forms, \
     max_leads, max_tags, max_team_members, max_ocr_scans, has_webhooks, has_api, \
     has_dual_routing, has_mini_funnels, has_card_gating, has_remove_branding, \
@@ -743,7 +742,7 @@ pub async fn update_plan(
     let sync_rate = req
         .commission_rate
         .or(existing.commission_rate)
-        .unwrap_or(20.0);
+        .unwrap_or(Decimal::from(20));
     // t_plan_fwd (2026-10-13): the console's plan editor sends EVERY numeric/flag field
     // (`max_cards`, `max_forms`, `max_qr_codes`, `max_action_buttons`, `max_team_members`,
     // `max_ocr_scans`, `max_custom_domains`, `annual_price`, …), but this UPDATE wrote only a
@@ -916,7 +915,7 @@ pub async fn admin_list_all_plans(
     // only feedback was the refusal afterwards. Measured live 2026-11-15 11:22 UTC: the delete
     // answered a bare 500 "violates foreign key constraint" for every in-use plan. The refusal was
     // made readable the same morning; this column is what lets the screen say it first.
-    let plans = sqlx::query("SELECT id, name, slug, price, annual_price, billing_cycle, max_leads, max_tags, max_cards, max_team_members, has_dual_routing, has_multi_tenant, has_white_label, has_webhooks, has_analytics, has_import_export, payment_provider, purchase_url, features, allowed_template_ids, created_at, updated_at, is_active, (SELECT COUNT(*) FROM tenant_plan_subscriptions s WHERE s.plan_id = plans.id) AS tenant_count FROM plans ORDER BY price")
+    let plans = sqlx::query("SELECT id, name, slug, price::float8 AS price, annual_price::float8 AS annual_price, billing_cycle, max_leads, max_tags, max_cards, max_team_members, has_dual_routing, has_multi_tenant, has_white_label, has_webhooks, has_analytics, has_import_export, payment_provider, purchase_url, features, allowed_template_ids, created_at, updated_at, is_active, (SELECT COUNT(*) FROM tenant_plan_subscriptions s WHERE s.plan_id = plans.id) AS tenant_count FROM plans ORDER BY price")
         .fetch_all(&state.pool)
         .await?;
 

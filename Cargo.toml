@@ -11,7 +11,13 @@ tower = { version = "0.4", features = ["full"] }
 tower-http = { version = "0.5", features = ["cors", "trace", "compression-gzip", "fs"] }
 
 # Database
-sqlx = { version = "0.7", features = ["runtime-tokio-native-tls", "postgres", "migrate", "uuid", "chrono"] }
+sqlx = { version = "0.7", features = ["runtime-tokio-native-tls", "postgres", "migrate", "uuid", "chrono", "rust_decimal"] }
+
+# Exact-decimal money (kanban: money-column migration to numeric(14,4)). `serde-with-float` keeps the
+# JSON contract a NUMBER (not a string) so the console does not change; `maths` gives round_dp /
+# checked_div / to_f64 for the display edge. sqlx's `rust_decimal` feature (above) maps Postgres
+# NUMERIC <-> Decimal, so a money column never passes through an f64 on the way to or from the DB.
+rust_decimal = { version = "1", features = ["serde-with-float", "maths"] }
 
 # Auth
 jsonwebtoken = "9"
