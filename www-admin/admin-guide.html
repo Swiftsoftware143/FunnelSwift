@@ -1539,7 +1539,7 @@ POST /api/v1/bulk/products     — Delete multiple products</pre>
         between FunnelSwift and an AI assistant you already use — Claude Code, Cursor, Hermes or your
         own agent. It shows the address your assistant connects to and the exact configuration block to
         paste, and it lists the forty-one tools the assistant can call: eleven reads and a create,
-        update and archive triple for each of ten action families (funnels, landing pages, leads, tags,
+        update and archive triple for each of ten action families (funnels, capture pages, leads, tags,
         campaigns, tag groups, tagging rules, web-to-lead forms, webhooks, QR codes). There is nothing to
         switch on: the door is open the moment the workspace has a live API key.</p>
         <p><strong>The credential is this workspace's own API key</strong> — the same key the
@@ -1550,8 +1550,8 @@ POST /api/v1/bulk/products     — Delete multiple products</pre>
         second half of the same door and are listed after them):</p>
         <ul>
           <li><strong>list_funnels</strong> — your funnels: name, slug, headline, views, live or paused.</li>
-          <li><strong>list_pages</strong> — landing pages: title, slug, template, block count, last edit.</li>
-          <li><strong>get_page</strong> — one landing page's settings. A page password hash and the page
+          <li><strong>list_pages</strong> — your Kinetic Card capture pages: title, slug, template, block count, last edit.</li>
+          <li><strong>get_page</strong> — one capture page's settings. A page password hash and the page
           layout are never included.</li>
           <li><strong>page_stats</strong> — per-page daily views, clicks, shares, QR scans and unique
           visitors.</li>
@@ -1565,7 +1565,7 @@ POST /api/v1/bulk/products     — Delete multiple products</pre>
           commission on each.</li>
         </ul>
         <p><strong>What an assistant can write</strong> — the same action families the console edits,
-        each with a create, update and archive tool: funnels, landing pages, leads, tags, campaigns,
+        each with a create, update and archive tool: funnels, capture pages, leads, tags, campaigns,
         tag groups, automatic tagging rules, web-to-lead capture forms, webhooks and QR codes. Archive
         means paused/inactive (the row is kept); a tag or tag group has no archive column, so its
         archive tool refuses unless the client explicitly confirms a delete. Every write runs the
