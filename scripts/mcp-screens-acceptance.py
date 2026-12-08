@@ -298,8 +298,8 @@ def main() -> int:
         )
         ok, refused = mcp.tool("remove_team_member", {"id": user})
         check(
-            "remove_team_member refuses the workspace owner in words",
-            not ok and "owner" in str(refused).lower(),
+            "remove_team_member refuses the caller's own login in words",
+            not ok and "own login" in str(refused).lower(),
             str(refused)[:120],
         )
 
@@ -379,7 +379,7 @@ def main() -> int:
             "the operator's own tool call is audited against the key",
             sql(
                 "SELECT count(*) FROM activity_log WHERE action = 'seo_settings.updated' "
-                f"AND actor = {q('mcp-key:' + admin_key_id)}"
+                f"AND user_id = {q('mcp-key:' + admin_key_id)}"
             )
             != "0",
         )
