@@ -914,6 +914,9 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
         <p>The same screen has a <strong>&ldquo;set a rate for selected products&rdquo;</strong> box for changing one
         product's own rate, or several at once, without making a group. Deleting a group never deletes its
         products &mdash; they simply go back to their own rates.</p>
+        <p><strong>Type rates and prices exactly.</strong> Every rate and price box stores what you type to four
+        decimal places (12.3456 is kept as 12.3456, not rounded to 12.35). A figure with more than four
+        decimal places is refused with a message instead of being silently rounded.</p>
         <p><strong>&ldquo;What would this pay?&rdquo;</strong> on the same screen answers the money question
         before you commit to a rate: type a sale amount (and optionally pick a product and an affiliate) and it
         shows the payout and which rule won &mdash; the affiliate's own override, a group rate, the product's
