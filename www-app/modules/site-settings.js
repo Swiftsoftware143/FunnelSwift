@@ -693,7 +693,7 @@ function LMPAY(){
       +(acct.error?'<div style="color:#b91c1c;font-size:11px">'+X(acct.error)+'</div>':'')
       +'</div>';
     h+='<div><label style="font-size:11px;color:#94a3b8" for="lmp-min">Minimum payout ('+X((d.currency||"usd").toUpperCase())+')</label><br>'
-      +'<input id="lmp-min" type="number" min="0" step="0.01" value="'+X(String(d.min_payout!=null?d.min_payout:25))+'" style="width:110px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px"></div>';
+      +'<input id="lmp-min" type="number" min="0" step="any" inputmode="decimal" value="'+X(String(d.min_payout!=null?d.min_payout:25))+'" style="width:110px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px"></div>';
     h+='</div>';
     h+='<label style="display:flex;gap:8px;align-items:center;font-size:12px;margin-bottom:8px"><input id="lmp-auto" type="checkbox" style="width:16px;height:16px"'+(d.auto_payouts?" checked":"")+'> Automatic payouts &mdash; <span style="color:#94a3b8">off means nothing moves until you press Pay now</span></label>';
     h+='<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px">'
@@ -726,12 +726,15 @@ function LMPAY(){
     if(gotoInt) gotoInt.onclick=function(){ S("integrations"); };
     var save=document.getElementById("lmp-save");
     if(save) save.onclick=function(){
-      var min=parseFloat((document.getElementById("lmp-min")||{}).value);
+      // MONEY BOX (kanban t_e2a6f982): the minimum is sent as the TEXT that was typed, so the
+      // server parses the exact decimal. parseFloat here (and step=0.01 on the box) used to turn
+      // or reject a four-place minimum before it reached the exact-decimal parser.
+      var minRaw=String(((document.getElementById("lmp-min")||{}).value||"")).trim();
       var auto=!!(document.getElementById("lmp-auto")||{}).checked;
-      if(!isFinite(min)||min<0){ LMPAYMSG("Enter a minimum of zero or more.","bad"); return; }
+      if(!/^\d+(\.\d{1,4})?$/.test(minRaw)){ LMPAYMSG("Enter a minimum of zero or more, with up to 4 decimal places (for example 25 or 12.3456).","bad"); return; }
       save.disabled=true;
-      api("/api/v1/payout-settings",{method:"PUT",body:JSON.stringify({auto_payouts:auto,min_payout:min})})
-        .then(function(r){ save.disabled=false; LMPAYMSG("Saved — minimum "+((r&&r.min_payout)!=null?r.min_payout:min)+", automatic payouts "+(auto?"on":"off")+".","ok"); LMPAY(); })
+      api("/api/v1/payout-settings",{method:"PUT",body:JSON.stringify({auto_payouts:auto,min_payout:minRaw})})
+        .then(function(r){ save.disabled=false; LMPAYMSG("Saved — minimum "+(((r&&r.min_payout_exact)!=null)?r.min_payout_exact:minRaw)+", automatic payouts "+(auto?"on":"off")+".","ok"); LMPAY(); })
         .catch(function(e){ save.disabled=false; LMPAYMSG((e&&e.message)||"That setting could not be saved.","bad"); });
     };
     var run=document.getElementById("lmp-run");

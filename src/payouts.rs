@@ -28,8 +28,10 @@
 
 use crate::error::{AppError, AppResult};
 use chrono::Utc;
+use rust_decimal::Decimal;
 use serde_json::{json, Value};
 use sqlx::PgPool;
+use std::str::FromStr;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -139,7 +141,12 @@ pub fn masked_account(cred: &Credential) -> Value {
 pub struct PayoutSettings {
     /// Automatic payouts ship OFF: nothing moves money until the operator turns this on.
     pub auto_payouts: bool,
-    pub min_payout_cents: i64,
+    /// The lowest balance an automatic payout will pay, in DOLLARS, held as an exact decimal
+    /// (kanban t_e2a6f982). It is written into `system_settings` as a jsonb NUMBER built from the
+    /// exact digits the operator typed (`($4::text)::jsonb` — jsonb keeps it as `numeric`), and it
+    /// is read back as text, so `12.3456` never passes through an f64 on either side.
+    /// `min_payout_cents` is the pre-decimal key: still READ for an older row, never written.
+    pub min_payout: Decimal,
     pub currency: String,
 }
 
@@ -147,32 +154,43 @@ impl Default for PayoutSettings {
     fn default() -> Self {
         Self {
             auto_payouts: false,
-            min_payout_cents: 2500,
+            // 25.00 — the same default the cents field carried (2500 cents).
+            min_payout: Decimal::new(2500, 2),
             currency: "usd".to_string(),
         }
     }
 }
 
 pub async fn load_settings(pool: &PgPool) -> PayoutSettings {
-    let row: Result<Option<Value>, sqlx::Error> =
-        sqlx::query_scalar("SELECT value FROM system_settings WHERE key = $1")
-            .bind(SETTINGS_KEY)
-            .fetch_optional(pool)
-            .await;
+    // Read the minimum as TEXT, never through `Value::as_f64`: the jsonb number is exact and the
+    // text form of it is the digits that were stored.
+    let row: Result<
+        Option<(Option<String>, Option<String>, Option<bool>, Option<String>)>,
+        sqlx::Error,
+    > = sqlx::query_as(
+        "SELECT value->>'min_payout', value->>'min_payout_cents', \
+                    (value->>'auto_payouts')::boolean, value->>'currency' \
+             FROM system_settings WHERE key = $1",
+    )
+    .bind(SETTINGS_KEY)
+    .fetch_optional(pool)
+    .await;
     match row {
-        Ok(Some(v)) => PayoutSettings {
-            auto_payouts: v
-                .get("auto_payouts")
-                .and_then(|x| x.as_bool())
-                .unwrap_or(false),
-            min_payout_cents: v
-                .get("min_payout_cents")
-                .and_then(|x| x.as_i64())
-                .filter(|c| *c >= 0)
-                .unwrap_or(2500),
-            currency: v
-                .get("currency")
-                .and_then(|x| x.as_str())
+        Ok(Some((min_payout, min_payout_cents, auto_payouts, currency))) => PayoutSettings {
+            auto_payouts: auto_payouts.unwrap_or(false),
+            min_payout: min_payout
+                .as_deref()
+                .and_then(|t| Decimal::from_str(t.trim()).ok())
+                .or_else(|| {
+                    min_payout_cents
+                        .as_deref()
+                        .and_then(|t| t.trim().parse::<i64>().ok())
+                        .filter(|c| *c >= 0)
+                        .map(|c| Decimal::new(c, 2))
+                })
+                .unwrap_or(Decimal::new(2500, 2)),
+            currency: currency
+                .as_deref()
                 .map(|s| s.trim().to_lowercase())
                 .filter(|s| s.len() == 3)
                 .unwrap_or_else(|| "usd".to_string()),
@@ -184,18 +202,20 @@ pub async fn load_settings(pool: &PgPool) -> PayoutSettings {
 }
 
 pub async fn save_settings(pool: &PgPool, s: &PayoutSettings) -> AppResult<()> {
-    let value = json!({
-        "auto_payouts": s.auto_payouts,
-        "min_payout_cents": s.min_payout_cents,
-        "currency": s.currency,
-    });
+    // The digits are written as a jsonb NUMBER (jsonb stores numbers as `numeric`, so it is
+    // exact): `('12.3456'::text)::jsonb` is the JSON number 12.3456, not a float and not a string.
     sqlx::query(
-        "INSERT INTO system_settings (id, key, value) VALUES ($1, $2, $3) \
+        "INSERT INTO system_settings (id, key, value) VALUES ($1, $2, \
+             jsonb_build_object('auto_payouts', $3::boolean, \
+                                'min_payout', ($4::text)::jsonb, \
+                                'currency', $5::text)) \
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
     )
     .bind(Uuid::new_v4())
     .bind(SETTINGS_KEY)
-    .bind(&value)
+    .bind(s.auto_payouts)
+    .bind(s.min_payout.normalize().to_string())
+    .bind(&s.currency)
     .execute(pool)
     .await?;
     Ok(())
@@ -572,7 +592,9 @@ pub async fn run(pool: &PgPool, only: Option<Uuid>) -> AppResult<(String, Vec<Ru
             });
             continue;
         }
-        if b.balance_cents < settings.min_payout_cents {
+        // The balance and the threshold are compared as exact dollars: a four-place minimum is
+        // honoured exactly, never rounded to cents first (kanban t_e2a6f982).
+        if Decimal::new(b.balance_cents, 2) < settings.min_payout {
             if only.is_some() {
                 out.push(RunOutcome {
                     affiliate_user_id: Some(b.affiliate_user_id),
@@ -581,8 +603,8 @@ pub async fn run(pool: &PgPool, only: Option<Uuid>) -> AppResult<(String, Vec<Ru
                     status: "skipped",
                     transfer_id: None,
                     message: format!(
-                        "Balance is below the {:.2} minimum.",
-                        settings.min_payout_cents as f64 / 100.0
+                        "Balance is below the {} minimum.",
+                        settings.min_payout.normalize()
                     ),
                 });
             }
@@ -602,7 +624,7 @@ pub async fn run(pool: &PgPool, only: Option<Uuid>) -> AppResult<(String, Vec<Ru
         )
         .bind(Uuid::new_v4())
         .bind(b.affiliate_user_id)
-        .bind(b.balance_cents as f64 / 100.0)
+        .bind(Decimal::new(b.balance_cents, 2))
         .bind(format!("{PROVIDER}:transfer"))
         .bind(PROVIDER)
         .bind(&period)

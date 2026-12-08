@@ -475,7 +475,7 @@ window._openPayoutModal = function() {
           ${payable.map(a=>`<option value="${x(a.user_id)}">${x(a.name||a.email||'Affiliate')} — ${x(a.email||'')}</option>`).join('')}
         </select></div>
       <div class="form-row">
-        <div class="form-group"><label class="form-label">Amount</label><input aria-label="Amount" class="input" name="amount" type="number" min="0.01" step="0.01" required placeholder="0.00"></div>
+        <div class="form-group"><label class="form-label">Amount</label><input aria-label="Amount" class="input" name="amount" type="number" min="0.01" step="any" inputmode="decimal" required placeholder="0.00"><div style="font-size:11px;color:var(--muted);margin-top:4px">Exactly as typed, up to 4 decimal places.</div></div>
         <div class="form-group"><label class="form-label">Method</label>
           <select aria-label="Method" class="input" name="method">
             <option value="bank_transfer">Bank transfer</option>
@@ -518,11 +518,16 @@ window._openPayoutModal = function() {
     document.getElementById('payout-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const d = Object.fromEntries(new FormData(e.target));
-      const amount = parseFloat(d.amount);
-      if (!(amount > 0)) { showToast('Enter an amount greater than zero', 'error'); return; }
+      // MONEY BOX (kanban t_e2a6f982): the amount is sent as the TEXT that was typed, so the
+      // server parses the exact decimal. parseFloat here was the weak spot — and the browser's
+      // step=0.01 used to reject a four-place amount before it was ever sent.
+      const rawAmount = String(d.amount == null ? '' : d.amount).trim();
+      if (!/^\d+(\.\d{1,4})?$/.test(rawAmount) || !(parseFloat(rawAmount) > 0)) {
+        showToast('Enter an amount greater than zero, with up to 4 decimal places', 'error'); return;
+      }
       try {
         await api('/affiliate-payouts', { method: 'POST', body: JSON.stringify({
-          affiliate_user_id: d.affiliate_user_id, amount, method: d.method, status: 'pending' }) });
+          affiliate_user_id: d.affiliate_user_id, amount: rawAmount, method: d.method, status: 'pending' }) });
         showToast('Payout recorded', 'success');
         STATE.modal = null; renderApp();
       } catch(err) { showToast(err.message, 'error'); }

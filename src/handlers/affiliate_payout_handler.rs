@@ -8,8 +8,21 @@ use axum::{
     Json,
 };
 use chrono::Utc;
+use rust_decimal::prelude::ToPrimitive;
+use rust_decimal::{Decimal, RoundingStrategy};
 use serde_json::json;
 use uuid::Uuid;
+
+/// Whole cents, for the MONTHLY CAP comparison only — the cap itself is held in cents (kanban
+/// t_e2a6f982). The amount that is stored is never rounded: `create_payout` binds the exact decimal
+/// the operator typed into the `numeric(14,4)` column.
+fn cents_of(amount: Decimal) -> i64 {
+    amount
+        .checked_mul(Decimal::from(100))
+        .map(|c| c.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero))
+        .and_then(|c| c.to_i64())
+        .unwrap_or(i64::MAX)
+}
 
 #[derive(Debug, serde::Deserialize)]
 pub struct CreateTierRequest {
@@ -46,13 +59,13 @@ pub async fn list_payouts(
     // `200 []` (kanban t_4385aa2c). amount is NUMERIC while f64 decodes FLOAT8 only, hence the
     // cast; the join keys on affiliates.user_id (affiliates.id is varchar, this column is uuid).
     let sql = if own_only {
-        "SELECT p.id, p.affiliate_user_id, p.amount::float8 AS amount, p.status, p.method, p.paid_at, a.name AS affiliate_name, \
+        "SELECT p.id, p.affiliate_user_id, p.amount, p.status, p.method, p.paid_at, a.name AS affiliate_name, \
                 p.provider, p.period, p.transfer_id, p.external_ref, p.reversal_ref, p.currency, p.last_error \
          FROM affiliate_payouts p LEFT JOIN affiliates a ON a.user_id = p.affiliate_user_id \
          WHERE p.affiliate_user_id = $1::uuid \
          ORDER BY p.paid_at DESC NULLS LAST, p.id"
     } else {
-        "SELECT p.id, p.affiliate_user_id, p.amount::float8 AS amount, p.status, p.method, p.paid_at, a.name AS affiliate_name, \
+        "SELECT p.id, p.affiliate_user_id, p.amount, p.status, p.method, p.paid_at, a.name AS affiliate_name, \
                 p.provider, p.period, p.transfer_id, p.external_ref, p.reversal_ref, p.currency, p.last_error \
          FROM affiliate_payouts p LEFT JOIN affiliates a ON a.user_id = p.affiliate_user_id \
          ORDER BY p.paid_at DESC NULLS LAST, p.id"
@@ -62,7 +75,7 @@ pub async fn list_payouts(
         (
             Uuid,
             Option<Uuid>,
-            Option<f64>,
+            Option<Decimal>,
             Option<String>,
             Option<String>,
             Option<chrono::DateTime<chrono::Utc>>,
@@ -91,7 +104,9 @@ pub async fn list_payouts(
                 "affiliate_user_id": r.1.map(|u| u.to_string()),
                 // legacy key kept for the shipped SPA (`p.affiliate_name || p.affiliate_id`)
                 "affiliate_id": r.1.map(|u| u.to_string()),
-                "amount": r.2,
+                // The exact stored amount, turned into a JSON number only here, at the display edge
+                // (kanban t_e2a6f982). The console's contract is a number.
+                "amount": r.2.map(|d| d.to_f64().unwrap_or(0.0)),
                 "status": r.3,
                 "method": r.4,
                 "paid_at": r.5,
@@ -134,9 +149,12 @@ pub async fn create_payout(
     // An amount is REQUIRED and must be positive. This used to default to 0.0, so a caller who
     // omitted it recorded a real $0.00 payout row the affiliate then saw in "My Payouts"
     // (measured 2026-10-31: POST with no `amount` answered 201 and stored 0.00).
-    let amount = req["amount"]
-        .as_f64()
-        .filter(|a| a.is_finite() && *a > 0.0)
+    // EXACT ENTRY (kanban t_e2a6f982): read the box's own text with Decimal — never `as_f64` —
+    // so the digits typed are the digits stored. More than 4 decimal places is refused by the
+    // parser, never rounded.
+    let amount = crate::exact_decimal::from_value("amount", req.get("amount"))
+        .map_err(AppError::BadRequest)?
+        .filter(|a| *a > Decimal::ZERO)
         .ok_or_else(|| AppError::BadRequest("Enter an amount greater than zero.".into()))?;
     let status = req["status"].as_str().unwrap_or("pending");
     if !matches!(status, "pending" | "paid") {
@@ -169,7 +187,7 @@ pub async fn create_payout(
     // freely and checked when it is settled (`mark_payout_paid`). A pending payout does not consume
     // the cap (only `status='paid'` with `paid_at` in the month does).
     let paid_at = if status == "paid" {
-        let amount_cents = (amount * 100.0).round() as i64;
+        let amount_cents = cents_of(amount);
         if let Some(cap) = resolve_cap(&state.pool, affiliate_user_id).await? {
             if amount_cents > cap.remaining_cents {
                 return Err(AppError::UnprocessableEntity(refusal_sentence(
@@ -212,10 +230,10 @@ pub async fn mark_payout_paid(
         return Err(AppError::Forbidden("Admin access required".into()));
     }
     // Read the row first so a double-press is idempotent (200, no re-count, no re-check) and so a
-    // refusal can name the right amount. amount is NUMERIC -> f64 via ::float8, like every other
-    // numeric read in this app.
-    let existing: Option<(Option<f64>, String, Option<Uuid>)> = sqlx::query_as(
-        "SELECT amount::float8, status, affiliate_user_id FROM affiliate_payouts WHERE id = $1",
+    // refusal can name the right amount. `amount` is NUMERIC and is read as the exact decimal it
+    // is (kanban t_e2a6f982); only the cap comparison turns it into cents.
+    let existing: Option<(Option<Decimal>, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT amount, status, affiliate_user_id FROM affiliate_payouts WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(&state.pool)
@@ -228,7 +246,7 @@ pub async fn mark_payout_paid(
     }
     // Another payout may have been settled since this one was recorded, so the cap is re-checked
     // NOW, against the month's actual paid total, not what it was when the row was created.
-    let amount_cents = (amount.unwrap_or(0.0) * 100.0).round() as i64;
+    let amount_cents = amount.map(cents_of).unwrap_or(0);
     if let Some(uid) = affiliate_user_id {
         if let Some(cap) = resolve_cap(&state.pool, uid).await? {
             if amount_cents > cap.remaining_cents {

@@ -20,6 +20,8 @@ use axum::{
     extract::{Path, State},
     Json,
 };
+use rust_decimal::prelude::ToPrimitive;
+use rust_decimal::Decimal;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -229,8 +231,10 @@ pub async fn get_settings(auth: AuthUser, State(state): State<AppState>) -> AppR
     Ok(Json(json!({
         "account": account,
         "auto_payouts": settings.auto_payouts,
-        "min_payout": settings.min_payout_cents as f64 / 100.0,
-        "min_payout_cents": settings.min_payout_cents,
+        // `min_payout` is a JSON number for the shipped console; `min_payout_exact` carries the
+        // stored digits so a 4-place minimum is visible without a float in the way.
+        "min_payout": settings.min_payout.to_f64().unwrap_or(0.0),
+        "min_payout_exact": settings.min_payout.normalize().to_string(),
         "currency": settings.currency,
         "period": payouts::current_period(),
         "affiliates": affiliates,
@@ -248,13 +252,22 @@ pub async fn update_settings(
     if let Some(v) = body.get("auto_payouts").and_then(|v| v.as_bool()) {
         s.auto_payouts = v;
     }
-    if let Some(v) = body.get("min_payout").and_then(|v| v.as_f64()) {
-        if !v.is_finite() || !(0.0..=1_000_000.0).contains(&v) {
+    // EXACT ENTRY (kanban t_e2a6f982): the console sends the box's own text and the server parses
+    // it with Decimal — never `as_f64`. More than 4 decimal places is refused by name, not rounded
+    // to cents behind the operator's back; a threshold is money and is stored as typed.
+    if let Some(v) = body.get("min_payout") {
+        let min = crate::exact_decimal::from_value("min_payout", Some(v))
+            .map_err(AppError::Validation)?
+            .ok_or_else(|| {
+                AppError::Validation("Enter a minimum between 0 and 1,000,000.".into())
+            })?;
+        let ceiling = Decimal::from(1_000_000);
+        if min < Decimal::ZERO || min > ceiling {
             return Err(AppError::Validation(
                 "Enter a minimum between 0 and 1,000,000.".into(),
             ));
         }
-        s.min_payout_cents = (v * 100.0).round() as i64;
+        s.min_payout = min;
     }
     if let Some(v) = body.get("currency").and_then(|v| v.as_str()) {
         let v = v.trim().to_lowercase();
@@ -268,7 +281,8 @@ pub async fn update_settings(
     payouts::save_settings(&state.pool, &s).await?;
     Ok(Json(json!({
         "auto_payouts": s.auto_payouts,
-        "min_payout": s.min_payout_cents as f64 / 100.0,
+        "min_payout": s.min_payout.to_f64().unwrap_or(0.0),
+        "min_payout_exact": s.min_payout.normalize().to_string(),
         "currency": s.currency,
     })))
 }

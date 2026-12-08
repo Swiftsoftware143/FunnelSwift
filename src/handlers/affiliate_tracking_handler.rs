@@ -2,6 +2,8 @@ use crate::auth::middleware::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use axum::{extract::State, http::StatusCode, Json};
+use rust_decimal::prelude::ToPrimitive;
+use rust_decimal::Decimal;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -105,7 +107,12 @@ pub async fn handle_affiliate_upgrade_event(
     let email = payload["email"].as_str().unwrap_or("");
     let source_app = payload["source_app"].as_str().unwrap_or("");
     let plan_name = payload["plan_name"].as_str().unwrap_or("");
-    let plan_price = payload["plan_price"].as_f64().unwrap_or(0.0);
+    // EXACT ENTRY (kanban t_e2a6f982): the sibling app's price is the MONEY this commission is
+    // computed from. A JSON string (the exact digits) or a number is parsed by Decimal — never
+    // `as_f64` — and more than 4 decimal places is refused by the parser rather than rounded.
+    let plan_price = crate::exact_decimal::from_value("plan_price", payload.get("plan_price"))
+        .map_err(AppError::BadRequest)?
+        .unwrap_or(Decimal::ZERO);
     let event_id = payload["event_id"].as_str().map(|s| s.to_string());
 
     if email.is_empty() || source_app.is_empty() {
@@ -142,8 +149,8 @@ pub async fn handle_affiliate_upgrade_event(
     let Some(user_id) = created_by else {
         return Ok(Json(json!({"status": "no-affiliate", "email": email})));
     };
-    let affiliate: Option<(String, Option<f64>)> = sqlx::query_as(
-        "SELECT id, commission_rate::float8 FROM affiliates WHERE user_id = $1 AND is_active = true LIMIT 1",
+    let affiliate: Option<(String, Option<Decimal>)> = sqlx::query_as(
+        "SELECT id, commission_rate FROM affiliates WHERE user_id = $1 AND is_active = true LIMIT 1",
     )
     .bind(user_id)
     .fetch_optional(&state.pool)
@@ -162,14 +169,18 @@ pub async fn handle_affiliate_upgrade_event(
     )
     .await?;
 
-    // Commission = upgrade price x the affiliate's plan-derived rate (percentage).
-    let commission = plan_price * rate.unwrap_or(0.0) / 100.0;
+    // Commission = upgrade price x the affiliate's plan-derived rate (percentage), multiplied in
+    // Decimal and rounded to cents by the ONE commission function the rest of the app uses
+    // (`src/commission.rs`) — the same rule the conversion webhook applies (kanban t_e2a6f982).
+    let commission = crate::commission::commission_for(plan_price, rate.unwrap_or(Decimal::ZERO));
 
     let id = Uuid::new_v4();
+    // Metadata is a display record the console renders, so its numbers stay JSON numbers; the
+    // money that is DECIDED here is `commission`, computed from the exact decimal above.
     let metadata = json!({
         "source_app": source_app,
         "plan_name": plan_name,
-        "plan_price": plan_price,
+        "plan_price": plan_price.to_f64().unwrap_or(0.0),
         "event_id": event_id,
     });
     // A sibling app reporting a purchase IS the earning event: the referred customer has started
@@ -198,7 +209,9 @@ pub async fn handle_affiliate_upgrade_event(
             tenant_id: None,
             lead_email: Some(email),
             to_plan: plan_name,
-            to_price: plan_price,
+            // The timeline row is a display record (`f64` on its struct); the money decided above
+            // is already exact. This conversion happens after the commission is stored.
+            to_price: plan_price.to_f64().unwrap_or(0.0),
             from: None,
             event_key: event_id.as_deref(),
             force_movement: Some("upgrade"),
@@ -215,7 +228,7 @@ pub async fn handle_affiliate_upgrade_event(
         "affiliate_id": affiliate_id,
         "product_id": product_id.map(|v| v.to_string()),
         "plan_name": plan_name,
-        "plan_price": plan_price,
-        "commission": commission,
+        "plan_price": plan_price.to_f64().unwrap_or(0.0),
+        "commission": commission.to_f64().unwrap_or(0.0),
     })))
 }
