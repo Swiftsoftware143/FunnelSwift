@@ -562,11 +562,11 @@ function LPAFS(p){
       sts.forEach(function(t){ if(t.id===p.system_tag_id) return; fas.appendChild(El("option",{value:t.id},X(t.name||""))); });
     }).catch(function(){});
     fas.value=p.system_tag_id||"";
-    mb.appendChild(ff("Price ($)", El("input",{id:"fap",type:"number",value:p.price||""})));
+    mb.appendChild(ff("Price ($)", El("input",{id:"fap",type:"number",step:"any",inputmode:"decimal",value:p.price||""})));
     /* kanban t_5c2a9bde: a plan-derived product (`plan_stated` → plan_id IS NOT NULL) has no rate of its
        own — the plan's commission_rate IS its rate (kanban t_92bd5eb6) and the API now refuses a change
        with a 409 naming the plan. Lock the field and say where the number comes from. */
-    var cr=ff("Commission %", El("input",{id:"far",type:"number",value:p.default_commission_rate||""}));
+    var cr=ff("Commission %", El("input",{id:"far",type:"number",step:"any",inputmode:"decimal",value:p.default_commission_rate||""}));
     if(p.plan_stated){
       var cri=cr.querySelector("input"); if(cri) cri.readOnly=true;
       cr.appendChild(El("div",{style:"font-size:11px;color:#64748b"},"Comes from its plan"+(p.plan_name?" "+p.plan_name:"")+" — edit the plan to change it."));
@@ -584,8 +584,15 @@ function LPAFS(p){
          as JSON null, not as "" — axum answers `""` with a bare 422 ("UUID parsing failed") instead of
          the app's own error body. null = "keep whatever the row has" (see update_affiliate_product). */
       var stsp=$("fass").value||"";
-      var d={name:$("fan").value,category_id:($("fac").value||null),price:parseFloat($("fap").value)||0,url:$("fau").value,description:$("fad").value,is_active:$("faa").checked,system_tag_id:stsp||null};
-      d.default_commission_rate=parseFloat($("far").value)||0;
+      /* EXACT MONEY ENTRY (kanban t_72e1fae7): the price and rate boxes go out as the TEXT that was
+         typed, so the server parses the exact decimal. parseFloat here was the weak spot. Up to four
+         decimal places is what the columns store; more is refused before it is sent. */
+      var priceText=String($("fap").value||"").trim();
+      var rateText=String($("far").value||"").trim();
+      if(!/^\d+(\.\d{1,4})?$/.test(priceText||"0")){showMsg("Price must be a number with up to 4 decimal places, for example 1234.5678","me");return;}
+      if(!/^\d+(\.\d{1,4})?$/.test(rateText||"0")){showMsg("Commission % must be a number with up to 4 decimal places","me");return;}
+      var d={name:$("fan").value,category_id:($("fac").value||null),price:priceText||"0",url:$("fau").value,description:$("fad").value,is_active:$("faa").checked,system_tag_id:stsp||null};
+      d.default_commission_rate=rateText||"0";
       /* kanban t_5c2a9bde: a plan-derived product's rate is its plan's, so the payload never carries the
          key for one — the route writes the plan's rate back and refuses anything else (409). */
       if(p.plan_stated) delete d.default_commission_rate;

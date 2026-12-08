@@ -1095,7 +1095,11 @@ pub async fn admin_create_plan_json(
         .and_then(|v| v.as_str())
         .unwrap_or(&name.to_lowercase().replace(" ", "-"))
         .to_string();
-    let price = req.get("price").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    // EXACT ENTRY (kanban t_72e1fae7): a string (the console's box text) or a literal number,
+    // parsed by Decimal::from_str — never through as_f64.
+    let price = crate::exact_decimal::from_value("price", req.get("price"))
+        .map_err(AppError::BadRequest)?
+        .unwrap_or(Decimal::ZERO);
     let max_leads = req
         .get("max_leads")
         .and_then(|v| v.as_i64())
@@ -1151,7 +1155,10 @@ pub async fn admin_create_plan_json(
     .execute(&state.pool)
     .await?;
 
-    if let Some(rate) = req.get("commission_rate").and_then(|v| v.as_f64()) {
+    if let Some(rate) =
+        crate::exact_decimal::from_value("commission_rate", req.get("commission_rate"))
+            .map_err(AppError::BadRequest)?
+    {
         sqlx::query("UPDATE plans SET commission_rate = $1 WHERE id = $2")
             .bind(rate)
             .bind(plan_id)

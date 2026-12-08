@@ -46,9 +46,18 @@ pub struct CreateAffiliateRequest {
     pub name: String,
     pub email: String,
     pub industry: Option<String>,
-    #[serde(with = "rust_decimal::serde::float_option")]
+    /// EXACT ENTRY (kanban t_72e1fae7): the typed text, parsed by `Decimal::from_str`.
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
     pub commission_rate: Option<Decimal>,
-    #[serde(with = "rust_decimal::serde::float_option")]
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
     pub override_commission_rate: Option<Decimal>,
     pub override_note: Option<String>,
     pub tax_docs: Option<serde_json::Value>,
@@ -61,9 +70,18 @@ pub struct UpdateAffiliateRequest {
     pub name: Option<String>,
     pub email: Option<String>,
     pub industry: Option<String>,
-    #[serde(with = "rust_decimal::serde::float_option")]
+    /// EXACT ENTRY (kanban t_72e1fae7): the typed text, parsed by `Decimal::from_str`.
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
     pub commission_rate: Option<Decimal>,
-    #[serde(with = "rust_decimal::serde::float_option")]
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
     pub override_commission_rate: Option<Decimal>,
     pub override_note: Option<String>,
     /// Explicitly remove the override. Needed because "send null" and "leave it alone" are the same

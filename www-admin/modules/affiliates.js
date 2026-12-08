@@ -1,5 +1,19 @@
 "use strict";
 
+/* EXACT MONEY/RATE ENTRY (kanban t_72e1fae7).
+   The price/rate boxes send the TEXT that was typed, so the server parses the exact decimal. The
+   old code ran parseFloat/Number here, which turned the operator's digits into a binary float
+   before the exact-decimal math ever saw them. A value with more than four decimal places is
+   refused on the spot — four is what every money/rate column stores — instead of being rounded. */
+function fsRateText(raw) {
+  if (raw === undefined || raw === null) return '';
+  return String(raw).trim();
+}
+function fsRateOk(text) {
+  return text === '' || /^\d+(\.\d{1,4})?$/.test(text);
+}
+const FS_RATE_SENTENCE = ' must be a number with up to 4 decimal places, for example 12.3456';
+
 // ── AFFILIATES (Super Admin only) ──
 async function renderAffiliates() {
   if (!isSuperAdmin()) return `<div class="empty"><div class="icon">🔒</div><div class="title">Access Denied</div><div class="desc">Only super admins can manage affiliates.</div></div>`;
@@ -191,9 +205,9 @@ function openAffiliateModal(id) {
     const statusSel = id ? `<div class="form-group"><label class="form-label">Status</label><select aria-label="Status" class="input" name="is_active"><option value="true" ${a.is_active!==false?'selected':''}>Active</option><option value="false" ${a.is_active===false?'selected':''}>Inactive</option></select></div>` : '';
     body.innerHTML = `<form id="affiliate-form">
       <div class="form-row"><div class="form-group"><label class="form-label">Name</label><input aria-label="Name" class="input" name="name" value="${x(a.name||a.full_name||'')}" required></div><div class="form-group"><label class="form-label">Email</label><input aria-label="Email" class="input" name="email" type="email" value="${x(a.email||'')}"></div></div>
-      <div class="form-row"><div class="form-group"><label class="form-label">Commission Rate (%)</label><input aria-label="Commission Rate (%)" class="input" name="commission_rate" type="number" step="0.1" value="${a.commission_rate||''}"></div>${statusSel}</div>
+      <div class="form-row"><div class="form-group"><label class="form-label">Commission Rate (%)</label><input aria-label="Commission Rate (%)" class="input" name="commission_rate" type="number" step="any" inputmode="decimal" value="${a.commission_rate||''}"></div>${statusSel}</div>
       <div class="form-group"><label class="form-label">Industry</label><input aria-label="Industry" class="input" name="industry" value="${x(a.industry||'')}"></div>
-      <div class="form-row"><div class="form-group"><label class="form-label">Override rate (%)</label><input aria-label="Override rate (%)" class="input" name="override_commission_rate" type="number" step="0.1" min="0" max="100" value="${a.override_commission_rate!=null?a.override_commission_rate:''}"></div><div class="form-group"><label class="form-label">Override note (why)</label><input aria-label="Override note (why)" class="input" name="override_note" value="${x(a.override_note||'')}"></div></div>
+      <div class="form-row"><div class="form-group"><label class="form-label">Override rate (%)</label><input aria-label="Override rate (%)" class="input" name="override_commission_rate" type="number" step="any" inputmode="decimal" min="0" max="100" value="${a.override_commission_rate!=null?a.override_commission_rate:''}"></div><div class="form-group"><label class="form-label">Override note (why)</label><input aria-label="Override note (why)" class="input" name="override_note" value="${x(a.override_note||'')}"></div></div>
       <p style="color:var(--muted);font-size:12px;margin:0 0 6px">An override beats every group, product and plan rate for this person. The normal rate is set automatically by performance bands — leave the override blank to use it.</p>
       <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:8px"><input type="checkbox" name="clear_override" ${a.override_commission_rate!=null?'':'disabled'}> Remove the existing override${a.override_commission_rate!=null?' (currently '+a.override_commission_rate+'%)':''}</label>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
@@ -205,7 +219,10 @@ function openAffiliateModal(id) {
       e.preventDefault();
       const fd = new FormData(e.target);
       const data = Object.fromEntries(fd);
-      if (data.commission_rate) data.commission_rate = parseFloat(data.commission_rate);
+      // EXACT (kanban t_72e1fae7): the typed text, not a parsed float.
+      const rateText = fsRateText(data.commission_rate);
+      if (!fsRateOk(rateText)) { showToast('Commission rate' + FS_RATE_SENTENCE, 'error'); return; }
+      if (rateText === '') delete data.commission_rate; else data.commission_rate = rateText;
       // is_active is a <select> -> the strings "true"/"false"; the API wants a boolean.
       if (data.is_active !== undefined) data.is_active = (data.is_active === 'true');
       // The override: blank means "leave the normal rate alone". Ticking the box is the ONLY way
@@ -213,8 +230,10 @@ function openAffiliateModal(id) {
       if (data.clear_override) { data.clear_override = true; delete data.override_commission_rate; delete data.override_note; }
       else {
         delete data.clear_override;
-        if (data.override_commission_rate === '') delete data.override_commission_rate;
-        else if (data.override_commission_rate !== undefined) data.override_commission_rate = parseFloat(data.override_commission_rate);
+        const overrideText = fsRateText(data.override_commission_rate);
+        if (!fsRateOk(overrideText)) { showToast('Override rate' + FS_RATE_SENTENCE, 'error'); return; }
+        if (overrideText === '') delete data.override_commission_rate;
+        else data.override_commission_rate = overrideText;
         if (data.override_note === '') delete data.override_note;
       }
       try {
@@ -282,7 +301,7 @@ function openAffiliateProductModal(id) {
     const rateLocked = !!p.plan_stated;
     body.innerHTML = `<form id="product-form">
       <div class="form-row"><div class="form-group"><label class="form-label">Name</label><input aria-label="Name" class="input" name="name" value="${x(p.name||p.product_name||'')}" ${isAdmin?'':'readonly'}></div><div class="form-group"><label class="form-label">URL</label><input aria-label="URL" class="input" name="url" value="${x(p.url||'')}" ${isAdmin?'':'readonly'}></div></div>
-      <div class="form-row"><div class="form-group"><label class="form-label">Commission Rate (%)</label><input aria-label="Commission Rate (%)" class="input" name="default_commission_rate" type="number" step="0.1" value="${p.default_commission_rate||p.commission_rate||''}" ${isAdmin && !rateLocked?'':'readonly'}>${rateLocked?`<div style="font-size:11px;color:var(--muted);margin-top:4px">Comes from its plan ${x(p.plan_name||p.plan_slug||'')} — edit the plan to change it.</div>`:''}</div><div class="form-group"><label class="form-label">Third Party</label><select aria-label="Third Party" class="input" name="is_third_party" ${isAdmin?'':'disabled'}><option value="false" ${!p.is_third_party?'selected':''}>No</option><option value="true" ${p.is_third_party?'selected':''}>Yes</option></select></div></div>
+      <div class="form-row"><div class="form-group"><label class="form-label">Commission Rate (%)</label><input aria-label="Commission Rate (%)" class="input" name="default_commission_rate" type="number" step="any" inputmode="decimal" value="${p.default_commission_rate||p.commission_rate||''}" ${isAdmin && !rateLocked?'':'readonly'}>${rateLocked?`<div style="font-size:11px;color:var(--muted);margin-top:4px">Comes from its plan ${x(p.plan_name||p.plan_slug||'')} — edit the plan to change it.</div>`:''}</div><div class="form-group"><label class="form-label">Third Party</label><select aria-label="Third Party" class="input" name="is_third_party" ${isAdmin?'':'disabled'}><option value="false" ${!p.is_third_party?'selected':''}>No</option><option value="true" ${p.is_third_party?'selected':''}>Yes</option></select></div></div>
       <div class="form-group"><label class="form-label">Description</label><textarea aria-label="Description" class="input" name="description" rows="2" ${isAdmin?'':'readonly'}>${x(p.description||'')}</textarea></div>
       <!-- kanban t_2b82d8f0: the System Tag link (affiliate attribution). A product with no tag can be
            promoted but never attributed: tag_logic::attribute_affiliate_on_tags (src/tag_logic.rs:319)
@@ -322,8 +341,12 @@ function openAffiliateProductModal(id) {
         /* kanban t_2b82d8f0: a BLANK number input arrives as '' and serde refuses it
            ("invalid type: string \"\", expected f64" -> 422), so the key is dropped instead: absent means
            "keep" on PUT and 0.0 on POST (the handler's own unwrap_or). Measured on the deployed binary. */
-        if (data.default_commission_rate === '') delete data.default_commission_rate;
-        else data.default_commission_rate = parseFloat(data.default_commission_rate);
+        /* EXACT (kanban t_72e1fae7): the box's text goes out as-is, so a rate typed as 12.3456 is
+           stored as 12.3456. A blank box is still dropped (absent = keep on PUT, 0 on POST). */
+        const productRateText = fsRateText(data.default_commission_rate);
+        if (!fsRateOk(productRateText)) { showToast('Commission rate' + FS_RATE_SENTENCE, 'error'); return; }
+        if (productRateText === '') delete data.default_commission_rate;
+        else data.default_commission_rate = productRateText;
         /* kanban t_5c2a9bde: a plan-derived product's rate comes from its plan, so the form never sends
            the key at all — the API would refuse a different value with a 409 naming the plan, and the
            handler writes the plan's own rate back for a product whose plan owns the column. */
@@ -576,10 +599,10 @@ function openBandModal(id) {
         <div class="form-group"><label class="form-label">Minimum apps per customer</label><input aria-label="Minimum apps per customer" class="input" name="min_apps_per_customer" type="number" min="1" step="1" value="${b.min_apps_per_customer!=null?b.min_apps_per_customer:1}"></div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label class="form-label">Rate (%)</label><input aria-label="Rate (%)" class="input" name="rate" type="number" min="0" max="100" step="0.1" value="${b.rate!=null?b.rate:''}" required></div>
+        <div class="form-group"><label class="form-label">Rate (%)</label><input aria-label="Rate (%)" class="input" name="rate" type="number" min="0" max="100" step="any" inputmode="decimal" value="${b.rate!=null?b.rate:''}" required></div>
         <div class="form-group"><label class="form-label">Sort order</label><input aria-label="Sort order" class="input" name="sort_order" type="number" step="1" value="${b.sort_order!=null?b.sort_order:0}"></div>
       </div>
-      <div class="form-group"><label class="form-label">Monthly cap ($)</label><input aria-label="Monthly cap ($)" class="input" name="monthly_commission_cap" type="number" min="0" step="0.01" value="${b.monthly_commission_cap!=null?b.monthly_commission_cap:''}" placeholder="No cap"></div>
+      <div class="form-group"><label class="form-label">Monthly cap ($)</label><input aria-label="Monthly cap ($)" class="input" name="monthly_commission_cap" type="number" min="0" step="any" inputmode="decimal" value="${b.monthly_commission_cap!=null?b.monthly_commission_cap:''}" placeholder="No cap"></div>
       <p style="color:var(--muted);font-size:12px;margin:2px 0 8px">The most commission this band's affiliates can be <strong>paid</strong> in one calendar month (UTC). Leave blank for no cap. A cap never forfeits commission &mdash; anything above it stays owed and can be paid from the 1st of the next month.</p>
       <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:8px 0 0"><span class="toggle ${b.is_active!==false?'on':''}" id="band-active-toggle"></span> Active</label>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
@@ -594,9 +617,13 @@ function openBandModal(id) {
       data.min_paying_customers = parseInt(data.min_paying_customers || '0', 10);
       data.min_apps_per_customer = parseInt(data.min_apps_per_customer || '1', 10);
       data.sort_order = parseInt(data.sort_order || '0', 10);
-      data.rate = parseFloat(data.rate);
-      const rawCap = data.monthly_commission_cap;
-      data.monthly_commission_cap = (rawCap === '' || rawCap == null) ? null : parseFloat(rawCap);
+      /* EXACT (kanban t_72e1fae7): both money boxes are sent as typed text. */
+      const bandRateText = fsRateText(data.rate);
+      if (!fsRateOk(bandRateText) || bandRateText === '') { showToast('Rate' + FS_RATE_SENTENCE, 'error'); return; }
+      data.rate = bandRateText;
+      const capText = fsRateText(data.monthly_commission_cap);
+      if (!fsRateOk(capText)) { showToast('Monthly cap' + FS_RATE_SENTENCE, 'error'); return; }
+      data.monthly_commission_cap = capText === '' ? null : capText;
       data.is_active = document.getElementById('band-active-toggle').classList.contains('on');
       try {
         if (id) await api('/affiliate-rate-bands/' + id, { method: 'PUT', body: JSON.stringify(data) });
@@ -659,7 +686,7 @@ async function renderCommissionGroups() {
           <div class="form-group"><label class="form-label">Group name</label>
             <input aria-label="Group name" class="input" name="name" placeholder="e.g. Software bundle" required></div>
           <div class="form-group"><label class="form-label">Rate for the whole group (%)</label>
-            <input aria-label="Rate for the whole group (%)" class="input" name="commission_rate" type="number" step="0.1" min="0" max="100" placeholder="e.g. 35"></div>
+            <input aria-label="Rate for the whole group (%)" class="input" name="commission_rate" type="number" step="any" inputmode="decimal" min="0" max="100" placeholder="e.g. 35"></div>
         </div>
         <div class="form-group"><label class="form-label">Which products are the same?</label>
           ${ratable.length === 0 ? '<p style="color:var(--muted);font-size:12px">No products with a rate of their own yet.</p>' : `
@@ -731,7 +758,7 @@ async function renderCommissionGroups() {
         </div>
         <div class="form-row">
           <div class="form-group"><label class="form-label">New rate for the ticked products (%)</label>
-            <input aria-label="New rate for the ticked products (%)" class="input" name="commission_rate" type="number" step="0.1" min="0" max="100" required placeholder="e.g. 25"></div>
+            <input aria-label="New rate for the ticked products (%)" class="input" name="commission_rate" type="number" step="any" inputmode="decimal" min="0" max="100" required placeholder="e.g. 25"></div>
         </div>
         <button type="submit" class="btn btn-primary btn-sm">Set Rate</button>
       </form>
@@ -745,7 +772,12 @@ function bindCommissionGroups() {
     const ids = fd.getAll('product_ids').map(String).filter(Boolean);
     const rateRaw = fd.get('commission_rate');
     const payload = { name: (fd.get('name') || '').toString().trim() };
-    if (rateRaw !== null && rateRaw !== '') payload.commission_rate = Number(rateRaw);
+    // EXACT (kanban t_72e1fae7): the typed rate text, never Number().
+    if (rateRaw !== null && rateRaw !== '') {
+      const groupRate = fsRateText(rateRaw);
+      if (!fsRateOk(groupRate)) { showToast('Rate for the group' + FS_RATE_SENTENCE, 'error'); return; }
+      payload.commission_rate = groupRate;
+    }
     if (ids.length) payload.product_ids = ids;
     if (!payload.name) { showToast('A group needs a name', 'error'); return; }
     try {
@@ -766,9 +798,10 @@ function bindCommissionGroups() {
     ev.preventDefault();
     const fd = new FormData(ev.target);
     const ids = fd.getAll('product_ids').map(String).filter(Boolean);
-    const rate = Number(fd.get('commission_rate'));
+    // EXACT (kanban t_72e1fae7): the typed rate text, never Number().
+    const rate = fsRateText(fd.get('commission_rate'));
     if (!ids.length) { showToast('Tick at least one product', 'error'); return; }
-    if (!Number.isFinite(rate)) { showToast('Enter a rate', 'error'); return; }
+    if (!fsRateOk(rate) || rate === '') { showToast('Enter a rate' + FS_RATE_SENTENCE, 'error'); return; }
     try {
       const r = await api('/affiliate-product-rates/bulk', { method: 'POST', body: JSON.stringify({ product_ids: ids, commission_rate: rate }) });
       /* The server's own count, not the tick count: it reports what it actually wrote (`products_updated`)
@@ -838,7 +871,7 @@ window._editCommissionGroup = function(id) {
       <div class="form-group"><label class="form-label">Group name</label>
         <input aria-label="Group name" class="input" name="name" value="${x(g.name || '')}" required></div>
       <div class="form-group"><label class="form-label">Rate for the whole group (%)</label>
-        <input aria-label="Rate for the whole group (%)" class="input" name="commission_rate" type="number" step="0.1" min="0" max="100" value="${g.commission_rate != null ? g.commission_rate : ''}" placeholder="e.g. 35"></div>
+        <input aria-label="Rate for the whole group (%)" class="input" name="commission_rate" type="number" step="any" inputmode="decimal" min="0" max="100" value="${g.commission_rate != null ? g.commission_rate : ''}" placeholder="e.g. 35"></div>
       <div class="form-group"><label class="form-label">Description</label>
         <textarea aria-label="Description" class="input" name="description" rows="2">${x(g.description || '')}</textarea></div>
       <label style="display:flex;gap:8px;align-items:center;font-size:13px">
@@ -860,7 +893,11 @@ window._editCommissionGroup = function(id) {
       const payload = { name, description: (fd.get('description') || '').toString() };
       const rateRaw = fd.get('commission_rate');
       if (fd.get('clear_rate')) payload.clear_commission_rate = true;
-      else if (rateRaw !== null && rateRaw !== '') payload.commission_rate = Number(rateRaw);
+      else if (rateRaw !== null && rateRaw !== '') {
+        const groupRate = fsRateText(rateRaw);
+        if (!fsRateOk(groupRate)) { showToast('Rate for the group' + FS_RATE_SENTENCE, 'error'); return; }
+        payload.commission_rate = groupRate;
+      }
       try {
         const r = await api('/affiliate-product-groups/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify(payload) });
         showToast((r && r.message) ? r.message : 'Group updated', 'success');

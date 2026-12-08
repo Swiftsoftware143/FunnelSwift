@@ -11,6 +11,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use rust_decimal::Decimal;
+
 use crate::auth::middleware::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -24,8 +26,22 @@ use crate::state::AppState;
 pub struct CreateProductRequest {
     pub name: String,
     pub description: Option<String>,
-    pub price: Option<f64>,
-    pub default_commission_rate: Option<f64>,
+    /// EXACT ENTRY (kanban t_72e1fae7): the console sends the price box's own text, and a caller
+    /// that sends a JSON number is read from its literal — `Decimal::from_str` is the only parser,
+    /// so the value written to `numeric(14,4)` is the digits that were typed. More than four
+    /// decimal places is refused with a sentence, never silently rounded.
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
+    pub price: Option<Decimal>,
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
+    pub default_commission_rate: Option<Decimal>,
     pub category_id: Option<Uuid>,
     pub url: Option<String>,
     pub is_third_party: Option<bool>,
@@ -39,8 +55,19 @@ pub struct CreateProductRequest {
 pub struct UpdateProductRequest {
     pub name: Option<String>,
     pub description: Option<String>,
-    pub price: Option<f64>,
-    pub default_commission_rate: Option<f64>,
+    /// EXACT ENTRY (kanban t_72e1fae7) — see `CreateProductRequest::price`.
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
+    pub price: Option<Decimal>,
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
+    pub default_commission_rate: Option<Decimal>,
     pub is_active: Option<Value>,
     pub category_id: Option<Uuid>,
     pub url: Option<String>,
@@ -298,7 +325,9 @@ const PLAN_RATE_MESSAGE: &str = "commission rate on affiliate product";
 pub(crate) struct PlanRateSource {
     pub product_name: Option<String>,
     pub plan_name: Option<String>,
-    pub plan_rate: Option<f64>,
+    /// EXACT (kanban t_72e1fae7): read from the `numeric(14,4)` column as a Decimal, so a rate
+    /// compared or written back here is the stored value, not its float approximation.
+    pub plan_rate: Option<Decimal>,
 }
 
 /// The plan behind `product_id`, or `None` when the product has no plan. A missing product also
@@ -307,10 +336,15 @@ pub(crate) async fn plan_rate_source(
     state: &AppState,
     product_id: Uuid,
 ) -> AppResult<Option<PlanRateSource>> {
-    let row: Option<(Option<String>, Option<Uuid>, Option<String>, Option<f64>)> = sqlx::query_as(
-        "SELECT ap.name, ap.plan_id, p.name, p.commission_rate::float8 \
-           FROM affiliate_products ap LEFT JOIN plans p ON p.id = ap.plan_id \
-          WHERE ap.id = $1",
+    let row: Option<(
+        Option<String>,
+        Option<Uuid>,
+        Option<String>,
+        Option<Decimal>,
+    )> = sqlx::query_as(
+        "SELECT ap.name, ap.plan_id, p.name, p.commission_rate \
+               FROM affiliate_products ap LEFT JOIN plans p ON p.id = ap.plan_id \
+              WHERE ap.id = $1",
     )
     .bind(product_id)
     .fetch_optional(&state.pool)
@@ -332,7 +366,7 @@ pub(crate) async fn plan_rate_source(
 pub(crate) fn plan_derived_rate_conflict(
     product_name: &str,
     plan_name: Option<&str>,
-    plan_rate: Option<f64>,
+    plan_rate: Option<Decimal>,
 ) -> AppError {
     let from = match (plan_name, plan_rate) {
         (Some(plan), Some(rate)) => format!("its plan \"{plan}\" ({rate}%)"),
@@ -349,7 +383,10 @@ pub(crate) fn plan_derived_rate_conflict(
 /// asking for nothing) writes the plan's rate back, while asking for any OTHER number is refused. The
 /// "asked for nothing" arm is what heals a legacy drifted row on an unrelated save instead of letting
 /// the trigger refuse a rename.
-fn resolve_plan_derived_rate(src: &PlanRateSource, requested: Option<f64>) -> AppResult<f64> {
+fn resolve_plan_derived_rate(
+    src: &PlanRateSource,
+    requested: Option<Decimal>,
+) -> AppResult<Decimal> {
     let name = src.product_name.as_deref().unwrap_or("this product");
     let Some(plan_rate) = src.plan_rate else {
         return Err(plan_derived_rate_conflict(
@@ -609,8 +646,8 @@ pub async fn create_affiliate_product(
     .bind(tenant_id)
     .bind(&req.name)
     .bind(req.description.as_deref().map(crate::security::lead_fields::strip_nul))
-    .bind(req.price.unwrap_or(0.0))
-    .bind(req.default_commission_rate.unwrap_or(0.0))
+    .bind(req.price.unwrap_or(Decimal::ZERO))
+    .bind(req.default_commission_rate.unwrap_or(Decimal::ZERO))
     .bind(is_active)
     .bind(req.is_third_party.unwrap_or(false))
     .bind(&req.url)
@@ -646,12 +683,11 @@ pub async fn update_affiliate_product(
     // stored value (NULL included) when the request does not supply one.
     // `is_active` is read back too (COALESCE, because the column is NULLABLE with DEFAULT true) so a
     // save that does not carry the key keeps the stored flag instead of re-ticking the row.
-    let existing = sqlx::query_as::<_, (Option<String>, Option<String>, f64, f64, bool, Option<String>, Option<Uuid>, Option<String>, Option<String>, Option<Uuid>, bool)>(
-        // COALESCE(numeric, 0.0) is still NUMERIC and sqlx refuses to decode NUMERIC
-        // into f64 ("mismatched types; Rust type `f64` is not compatible with SQL type
-        // `NUMERIC`"), so this route 500'd for EVERY row once the decode was reached.
-        // Cast to float8 like the list path above (ap.price::float8, line 73).
-        "SELECT name, description, COALESCE(price,0.0)::float8, COALESCE(default_commission_rate,0.0)::float8, COALESCE(is_third_party,false), url, category_id, product_type, owner_name, system_tag_id, COALESCE(is_active,true)
+    let existing = sqlx::query_as::<_, (Option<String>, Option<String>, Decimal, Decimal, bool, Option<String>, Option<Uuid>, Option<String>, Option<String>, Option<Uuid>, bool)>(
+        // The two money columns are read WITHOUT a ::float8 cast (kanban t_72e1fae7): they decode
+        // into Decimal exactly as stored, so an update that keeps the stored price/rate keeps the
+        // digits, not a float approximation of them.
+        "SELECT name, description, COALESCE(price,0), COALESCE(default_commission_rate,0), COALESCE(is_third_party,false), url, category_id, product_type, owner_name, system_tag_id, COALESCE(is_active,true)
          FROM affiliate_products WHERE id = $1 AND tenant_id = $2"
     )
     .bind(id)
@@ -1124,6 +1160,7 @@ mod tests {
         is_plan_rate_raise, plan_derived_rate_conflict, resolve_plan_derived_rate, PlanRateSource,
         PLAN_RATE_MESSAGE, PLAN_RATE_SQLSTATE,
     };
+    use rust_decimal::Decimal;
 
     /// The raise migration 083's trigger produces for one real live row (`%` filled in).
     const TRIGGER_RATE_MESSAGE: &str =
@@ -1131,7 +1168,7 @@ mod tests {
          \"Capture Free\" (20.00%) - this product mirrors its plan and has no rate of its own, so \
          edit the plan to change the rate";
 
-    fn plan_source(plan: Option<&str>, rate: Option<f64>) -> PlanRateSource {
+    fn plan_source(plan: Option<&str>, rate: Option<Decimal>) -> PlanRateSource {
         PlanRateSource {
             product_name: Some("Probe Product".to_string()),
             plan_name: plan.map(str::to_string),
@@ -1165,12 +1202,18 @@ mod tests {
 
     #[test]
     fn a_plan_derived_rate_is_only_ever_the_plans_own() {
-        let src = plan_source(Some("Capture Free"), Some(20.0));
+        let src = plan_source(Some("Capture Free"), Some(Decimal::from(20)));
         // Asking for exactly the plan's rate, or not asking for one at all, writes the plan's rate.
-        assert_eq!(resolve_plan_derived_rate(&src, Some(20.0)).unwrap(), 20.0);
-        assert_eq!(resolve_plan_derived_rate(&src, None).unwrap(), 20.0);
+        assert_eq!(
+            resolve_plan_derived_rate(&src, Some(Decimal::from(20))).unwrap(),
+            Decimal::from(20)
+        );
+        assert_eq!(
+            resolve_plan_derived_rate(&src, None).unwrap(),
+            Decimal::from(20)
+        );
         // Any other number is precisely the drift this card is about: refused, naming the plan.
-        let refused = resolve_plan_derived_rate(&src, Some(10.0)).unwrap_err();
+        let refused = resolve_plan_derived_rate(&src, Some(Decimal::from(10))).unwrap_err();
         let text = refused.to_string();
         assert!(
             text.contains("Capture Free"),
@@ -1223,7 +1266,11 @@ mod tests {
 
     #[test]
     fn the_rate_409_never_leaks_the_databases_own_text() {
-        let named = plan_derived_rate_conflict("Probe Product", Some("Capture Free"), Some(20.0));
+        let named = plan_derived_rate_conflict(
+            "Probe Product",
+            Some("Capture Free"),
+            Some(Decimal::from(20)),
+        );
         assert!(matches!(named, crate::error::AppError::Conflict(_)));
         let named_text = named.to_string();
         assert!(named_text.contains("Probe Product") && named_text.contains("Capture Free"));

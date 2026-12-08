@@ -38,6 +38,9 @@ mod db;
 mod email;
 mod email_provider;
 mod error;
+// Exact-decimal request input for money/rate fields (kanban t_72e1fae7): the typed digits reach
+// the numeric(14,4) column through Decimal::from_str, never through an f64.
+mod exact_decimal;
 mod feature_registry;
 mod features;
 mod feedback;

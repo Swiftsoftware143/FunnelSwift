@@ -336,7 +336,7 @@ function openPlanModal(id) {
     const f = (k, def) => plan[k] !== undefined ? plan[k] : def;
     body.innerHTML = `<form id="plan-form">
       <div class="form-row"><div class="form-group"><label class="form-label">Name</label><input aria-label="Name" class="input" name="name" value="${x(f('name',''))}" required></div><div class="form-group"><label class="form-label">Slug</label><input aria-label="Slug" class="input" name="slug" value="${x(f('slug',''))}" required></div></div>
-      <div class="form-row"><div class="form-group"><label class="form-label">Price ($)</label><input class="input" name="price" type="number" step="0.01" value="${f('price',0)}"></div><div class="form-group"><label class="form-label">Annual Price ($)</label><input class="input" name="annual_price" type="number" step="0.01" value="${f('annual_price','')}"></div></div>
+      <div class="form-row"><div class="form-group"><label class="form-label">Price ($)</label><input aria-label="Price ($)" class="input" name="price" type="number" step="any" inputmode="decimal" value="${f('price',0)}"><div style="font-size:11px;color:var(--muted);margin-top:4px">Exactly as typed, up to 4 decimal places.</div></div><div class="form-group"><label class="form-label">Annual Price ($)</label><input aria-label="Annual Price ($)" class="input" name="annual_price" type="number" step="any" inputmode="decimal" value="${f('annual_price','')}"></div></div>
       <div class="form-row"><div class="form-group"><label class="form-label">Billing Cycle</label><select aria-label="Billing Cycle" class="input" name="billing_cycle"><option value="month" ${f('billing_cycle')==='month'?'selected':''}>Monthly</option><option value="year" ${f('billing_cycle')==='year'?'selected':''}>Yearly</option><option value="lifetime" ${f('billing_cycle')==='lifetime'?'selected':''}>Lifetime</option></select></div><div class="form-group"><label class="form-label">Side</label><select aria-label="Side" class="input" name="side"><option value="main" ${(f('side')==='main'||f('side')==='capture')?'selected':''}>Capture (main)</option><option value="kinetic" ${f('side')==='kinetic'?'selected':''}>Kinetic</option><option value="both" ${f('side')==='both'?'selected':''}>Both sides</option></select></div></div>
       <div class="form-group" style="margin-top:8px"><label class="form-label">Payment link (optional)</label><input aria-label="Payment link (optional)" class="input" name="purchase_url" type="url" placeholder="https://buy.stripe.com/..." value="${x(f('purchase_url','')||'')}"><div style="font-size:11px;color:var(--muted);margin-top:4px">A hosted payment page for this plan (a Stripe Payment Link, a PayPal button, anything that takes the money). With no payment provider key on this installation, pressing Upgrade sends the buyer here instead of refusing \u2014 paste one and this plan can be sold today. The plan is switched on by hand from the plan-request queue once the payment lands.</div></div>
       <div class="form-row"><div class="form-group"><label class="form-label">Max Cards</label><input aria-label="Max Cards" class="input" name="max_cards" type="number" value="${f('max_cards','')}" placeholder="Unlimited"></div><div class="form-group"><label class="form-label">Max Leads</label><input aria-label="Max Leads" class="input" name="max_leads" type="number" value="${f('max_leads','')}" placeholder="Unlimited"></div></div>
@@ -372,8 +372,22 @@ function openPlanModal(id) {
       e.preventDefault();
       const fd = new FormData(e.target);
       const data = Object.fromEntries(fd);
-      // Convert numbers
-      ['price','annual_price','max_cards','max_leads','max_tags','max_forms','max_custom_domains','max_qr_codes','max_action_buttons','max_team_members','max_ocr_scans'].forEach(k=>{ if(data[k]!==''&&data[k]!==undefined) data[k]=parseFloat(data[k]); else delete data[k]; });
+      // MONEY BOXES (kanban t_72e1fae7): the price and annual price are sent as the TEXT that was
+      // typed, so the server parses the exact decimal. parseFloat here was the weak spot: it turned
+      // the operator's digits into a binary float before the exact-decimal math ever saw them.
+      let badMoney = '';
+      ['price','annual_price'].forEach(k=>{
+        if (data[k]===undefined) return;
+        const raw = String(data[k]).trim();
+        if (raw === '') { delete data[k]; return; }
+        if (!/^\d+(\.\d{1,4})?$/.test(raw)) {
+          badMoney = (k==='price'?'Price':'Annual price') + ' must be a number with up to 4 decimal places, for example 1234.5678';
+        }
+        data[k] = raw;
+      });
+      if (badMoney) { showToast(badMoney, 'error'); return; }
+      // Whole-number limits stay numbers; they are not money.
+      ['max_cards','max_leads','max_tags','max_forms','max_custom_domains','max_qr_codes','max_action_buttons','max_team_members','max_ocr_scans'].forEach(k=>{ if(data[k]!==''&&data[k]!==undefined) data[k]=parseFloat(data[k]); else delete data[k]; });
       // Feature toggles
       document.querySelectorAll('.toggle[data-toggle]').forEach(t=>{ data[t.dataset.toggle] = t.classList.contains('on'); });
       try {

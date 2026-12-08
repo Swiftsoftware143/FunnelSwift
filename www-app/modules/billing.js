@@ -116,6 +116,9 @@ function PFF(label,pid,key,val,type){
   var d=El("div",{style:"display:flex;flex-direction:column;gap:2px"});
   d.appendChild(El("label",{style:"font-size:10px;color:#64748b;font-weight:600"},label));
   var inp=El("input",{type:type||"text",value:val||"",style:"padding:4px 6px;border:1px solid #d1d5db;border-radius:4px;font-size:11px",placeholder:label});
+  /* kanban t_72e1fae7: a number box accepts ANY decimal. step=1 (the browser's default for
+     type=number) marked a 4-place price as invalid, and the value still went out. */
+  if((type||"text")==="number"){ inp.setAttribute("step","any"); inp.setAttribute("inputmode","decimal"); }
   inp.setAttribute("data-plan",pid);
   inp.setAttribute("data-key",key);
   d.appendChild(inp);
@@ -137,6 +140,7 @@ function PFC(pid,prefix,key,label,checked){
 function SP(pid){
   var d={};
   var feats={};
+  var badMoney="";
   document.querySelectorAll('[data-plan="'+pid+'"]').forEach(function(el){
     var k=el.getAttribute("data-key");
     var v; var isCB=el.type==="checkbox";
@@ -153,7 +157,20 @@ function SP(pid){
            REFUSES). Omit the key instead: update_plan keeps the stored value when a field is absent
            (`.or(existing)`), which is what the admin console's own plan editor already relies on. */
         if(String(el.value).trim()===""){return;}
-        v=parseFloat(el.value); if(isNaN(v))v=0; if(v===-1)v=-1;
+        /* MONEY BOXES (kanban t_72e1fae7): the price and annual price go out as the TEXT that was
+           typed, so the server parses the exact decimal. parseFloat here was the weak spot — it
+           turned the operator's digits into a binary float before the exact-decimal code saw them.
+           Up to four decimal places is what the columns store; more is refused, not rounded. */
+        if(k==="price"||k==="annual_price"){
+          var mt=String(el.value).trim();
+          if(!/^\d+(\.\d{1,4})?$/.test(mt)){
+            badMoney=(k==="price"?"Price":"Annual price")+" must be a number with up to 4 decimal places, for example 1234.5678";
+            return;
+          }
+          v=mt;
+        } else {
+          v=parseFloat(el.value); if(isNaN(v))v=0; if(v===-1)v=-1;
+        }
       }
       else v=el.value;
     }
@@ -169,7 +186,8 @@ function SP(pid){
     }
   });
   d.features=feats;
-  
+  if(badMoney){ showMsg(badMoney,"me"); return; }
+
   showMsg("Saving...","mi");
   api("/api/v1/plans/"+pid,{method:"PUT",body:JSON.stringify(d)}).then(function(){
     showMsg("Plan saved!","mk");

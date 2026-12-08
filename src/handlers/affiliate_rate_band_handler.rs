@@ -6,6 +6,7 @@ use axum::{
     http::StatusCode,
     Json,
 };
+use rust_decimal::Decimal;
 use serde_json::{json, Value};
 
 /// POST /api/v1/internal/affiliate/apply-rate-bands
@@ -196,25 +197,27 @@ pub struct BandInput {
     pub label: Option<String>,
     pub min_paying_customers: Option<i32>,
     pub min_apps_per_customer: Option<i32>,
-    pub rate: Option<f64>,
+    /// EXACT ENTRY (kanban t_72e1fae7): the typed text, parsed by `Decimal::from_str` — a rate
+    /// typed as 12.3456 is stored as 12.3456, not as its binary float neighbours.
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
+    pub rate: Option<Decimal>,
     pub sort_order: Option<i32>,
     pub is_active: Option<bool>,
     /// The most this band's affiliates can be PAID in one calendar month (UTC), in dollars.
     /// Three states, because a cap must be REMOVABLE from the panel, not only settable: an absent
     /// field keeps the stored value on update (no cap on create); an explicit JSON null CLEARS the
     /// cap; a number sets it. Plain serde folds "absent" and "null" into the same `None`, so
-    /// `Option<f64>` + COALESCE is NOT acceptable here — see `deserialize_some`.
-    #[serde(default, deserialize_with = "deserialize_some")]
-    pub monthly_commission_cap: Option<Option<f64>>,
-}
-
-/// Distinguish "the field is absent" (`None`) from "the field is explicit JSON null" (`Some(None)`)
-/// on the nullable cap field. Absent keeps the stored cap; null clears it.
-fn deserialize_some<'de, D>(de: D) -> Result<Option<Option<f64>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    <Option<f64> as serde::Deserialize>::deserialize(de).map(Some)
+    /// `Option<Decimal>` + COALESCE is NOT acceptable here — see `de_opt_opt_exact`.
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_opt_exact",
+        serialize_with = "crate::exact_decimal::ser_opt_opt_decimal"
+    )]
+    pub monthly_commission_cap: Option<Option<Decimal>>,
 }
 
 fn require_admin(auth: &AuthUser) -> AppResult<()> {
@@ -225,8 +228,8 @@ fn require_admin(auth: &AuthUser) -> AppResult<()> {
     }
 }
 
-fn validate_rate(rate: f64) -> AppResult<()> {
-    if !rate.is_finite() || !(0.0..=100.0).contains(&rate) {
+fn validate_rate(rate: Decimal) -> AppResult<()> {
+    if rate < Decimal::ZERO || rate > Decimal::from(100) {
         return Err(AppError::Validation(
             "rate must be a number between 0 and 100".into(),
         ));
@@ -234,14 +237,16 @@ fn validate_rate(rate: f64) -> AppResult<()> {
     Ok(())
 }
 
-/// Validate a cap and round it to two decimal places (the column is `numeric(12,2)`).
-fn validate_cap(cap: f64) -> AppResult<f64> {
-    if !cap.is_finite() || !(0.0..=1e10).contains(&cap) {
+/// Validate a cap and round it to cents. The column is `numeric(14,4)` but a cap is money the payout
+/// ledger counts in cents, so the two-place rule is kept deliberately — and applied in Decimal, so
+/// the rounding is the operator's number rounded, not a float's approximation of it.
+fn validate_cap(cap: Decimal) -> AppResult<Decimal> {
+    if cap < Decimal::ZERO || cap > Decimal::from(9_999_999_999i64) {
         return Err(AppError::Validation(
             "monthly cap must be zero or more (leave it blank for no cap)".into(),
         ));
     }
-    Ok((cap * 100.0).round() / 100.0)
+    Ok(cap.round_dp(2))
 }
 
 fn clean_label(input: &Option<String>) -> Option<String> {

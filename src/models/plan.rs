@@ -52,11 +52,25 @@ pub struct Plan {
 pub struct CreatePlanRequest {
     pub name: String,
     pub slug: String,
-    #[serde(with = "rust_decimal::serde::float")]
+    /// EXACT ENTRY (kanban t_72e1fae7). A string is the console's box text and a number is read
+    /// from its literal; either way `Decimal::from_str` is the only parser, so the plan's price is
+    /// the digits the operator typed. More than four decimal places is refused, not rounded.
+    #[serde(
+        deserialize_with = "crate::exact_decimal::de_decimal",
+        serialize_with = "crate::exact_decimal::ser_decimal"
+    )]
     pub price: Decimal,
-    #[serde(with = "rust_decimal::serde::float_option")]
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
     pub annual_price: Option<Decimal>,
-    #[serde(with = "rust_decimal::serde::float_option")]
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
     pub commission_rate: Option<Decimal>,
     pub side: Option<String>,
     pub max_custom_domains: Option<i32>,
@@ -88,11 +102,24 @@ pub struct CreatePlanRequest {
 pub struct UpdatePlanRequest {
     pub name: Option<String>,
     pub slug: Option<String>,
-    #[serde(with = "rust_decimal::serde::float_option")]
+    /// EXACT ENTRY (kanban t_72e1fae7) — see `CreatePlanRequest::price`.
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
     pub price: Option<Decimal>,
-    #[serde(with = "rust_decimal::serde::float_option")]
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
     pub annual_price: Option<Decimal>,
-    #[serde(with = "rust_decimal::serde::float_option")]
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
     pub commission_rate: Option<Decimal>,
     pub side: Option<String>,
     pub max_custom_domains: Option<i32>,
@@ -192,6 +219,33 @@ mod tests {
         assert_eq!(
             back.annual_price,
             Some(Decimal::from_str("299.9876").unwrap())
+        );
+    }
+
+    /// kanban t_72e1fae7: the entry box's TEXT is parsed exactly — the price and rate reach the
+    /// column as the digits that were typed, and a value the `numeric(14,4)` column cannot hold is
+    /// refused with a sentence instead of being rounded on the operator's behalf.
+    #[test]
+    fn typed_money_text_is_exact_and_too_many_places_is_refused() {
+        let body = r#"{"name":"probe","slug":"probe","price":"1234567890.1234",
+                       "annual_price":"99.9999","commission_rate":"12.3456"}"#;
+        let req: CreatePlanRequest = serde_json::from_str(body).unwrap();
+        assert_eq!(req.price, Decimal::from_str("1234567890.1234").unwrap());
+        assert_eq!(req.price.scale(), 4);
+        assert_eq!(
+            req.annual_price,
+            Some(Decimal::from_str("99.9999").unwrap())
+        );
+        assert_eq!(
+            req.commission_rate,
+            Some(Decimal::from_str("12.3456").unwrap())
+        );
+
+        let bad = r#"{"name":"probe","slug":"probe","price":"1.00001"}"#;
+        let err = serde_json::from_str::<CreatePlanRequest>(bad).unwrap_err();
+        assert!(
+            err.to_string().contains("more than 4 decimal places"),
+            "{err}"
         );
     }
 }
