@@ -1976,8 +1976,9 @@ pub fn registry(state: AppState) -> Registry {
                    LEFT JOIN affiliate_connect_accounts ca \
                           ON ca.affiliate_user_id = u.id AND ca.provider = 'stripe_connect' \
                   WHERE a.is_active AND u.tenant_id::text = any($2::text[]) \
-                  ORDER BY u.email",
+                  ORDER BY u.email LIMIT $1",
             )
+            .bind(limit)
             .bind(&tenants)
             .fetch_all(&pool)
             .await
