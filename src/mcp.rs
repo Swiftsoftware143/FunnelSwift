@@ -27,7 +27,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use mcp_door::transport::DoorError;
@@ -39,13 +40,16 @@ use uuid::Uuid;
 
 use crate::activity;
 use crate::auth::middleware::AuthUser;
+use crate::compliance;
 use crate::error::AppError;
 use crate::handlers::{
-    campaigns_handler, coreswift_integration_handler, funnel_handler, kinetic_handler,
-    lead_handler, qr_handler, tag_group_handler, tag_handler, tag_rule_handler,
+    campaigns_handler, card_analytics_handler, coreswift_integration_handler, funnel_handler,
+    kinetic_handler, lead_handler, qr_handler, seo_handler, settings_handler,
+    site_settings_handler, tag_group_handler, tag_handler, tag_rule_handler, team_handler,
     web_to_lead_handler, webhook_handler,
 };
 use crate::models::lead::{CreateLeadRequest, LeadStatusRequest, UpdateLeadRequest};
+use crate::models::setting::UpdateSettingsRequest;
 use crate::models::tag::{CreateTagRequest, UpdateTagRequest};
 use crate::models::tag_group::{CreateTagGroupRequest, UpdateTagGroupRequest};
 use crate::models::webhook::{CreateWebhookRequest, UpdateWebhookRequest};
@@ -71,7 +75,8 @@ impl CredentialResolver for ApiKeyResolver {
         // reads — both are the app's own rules, re-checked here rather than assumed.
         let row = sqlx::query(
             "SELECT k.id, k.tenant_id, k.key_prefix, k.created_by, t.status AS tenant_status, \
-                    (SELECT u.id FROM users u WHERE u.id = k.created_by AND u.is_active = true) AS live_creator \
+                    (SELECT u.id FROM users u WHERE u.id = k.created_by AND u.is_active = true) AS live_creator, \
+                    (SELECT u.role FROM users u WHERE u.id = k.created_by AND u.is_active = true) AS live_role \
              FROM api_keys k JOIN tenants t ON t.id = k.tenant_id \
              WHERE k.key_hash = $1 AND k.revoked_at IS NULL \
              AND (k.expires_at IS NULL OR k.expires_at > now())",
@@ -107,8 +112,18 @@ impl CredentialResolver for ApiKeyResolver {
             .execute(&self.pool)
             .await;
 
-        let caller =
-            Caller::new(format!("key {key_prefix}"), Role::Workspace).with_tenant(tenant_id);
+        // The key carries the minting person's authority, exactly like the app's own bearer door
+        // (`handlers::api_keys::resolve_api_key`): the role is read from the LIVE `users` row on
+        // every request, so a demoted creator's key loses the operator surface immediately and a
+        // platform admin's key keeps the one admin-only screen (SEO) the console shows them.
+        // Nothing cross-workspace comes with it: the scope is still the single tenant below.
+        let live_role: Option<String> = row.try_get("live_role").ok().flatten();
+        let role = match live_role.as_deref() {
+            Some(r) if crate::auth::global_auth::is_platform_admin(r) => Role::Admin,
+            _ => Role::Workspace,
+        };
+
+        let caller = Caller::new(format!("key {key_prefix}"), role).with_tenant(tenant_id);
         caller
             .validate()
             .map_err(|_| mcp_door::AuthError::Invalid)?;
@@ -570,9 +585,10 @@ pub(crate) fn refuse_unknown_args(
 }
 
 /// Resolve the acting key to the app's own identity: the key's row (audit actor), its account, and
-/// the live user a write is attributed to. A key minted for an account with no user falls back to
-/// that account's first active user; an account with none refuses the write rather than inventing
-/// an actor.
+/// the live user a write is attributed to. The PRESENTED key is matched first (the caller's subject
+/// carries its prefix), so two keys in one workspace are attributed to their own creators; a key
+/// minted for an account with no user falls back to that account's first active user; an account
+/// with none refuses the write rather than inventing an actor.
 async fn key_actor(state: &AppState, ctx: &mcp_door::Ctx) -> Result<KeyActor, ToolError> {
     let tenant = ctx
         .caller
@@ -580,44 +596,66 @@ async fn key_actor(state: &AppState, ctx: &mcp_door::Ctx) -> Result<KeyActor, To
         .first()
         .copied()
         .ok_or_else(|| ToolError::Forbidden("this key is not bound to an account".into()))?;
-    let row: Option<(Uuid, Option<Uuid>, Option<String>)> = sqlx::query_as(
-        "SELECT k.id, u.id AS user_id, u.email \
+    let exact: Option<(Uuid, Option<Uuid>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT k.id, u.id AS user_id, u.email, u.role \
          FROM api_keys k \
          LEFT JOIN users u ON u.id = k.created_by AND u.is_active = true \
          WHERE k.tenant_id = $1 AND k.revoked_at IS NULL \
+           AND ('key ' || k.key_prefix) = $2 \
          LIMIT 1",
     )
     .bind(tenant)
+    .bind(&ctx.caller.subject)
     .fetch_optional(&state.pool)
     .await
     .map_err(|e| ToolError::Unavailable(format!("credential lookup failed: {e}")))?;
-    let (key_id, mut user_id, mut email) =
+    let row = match exact {
+        Some(r) => Some(r),
+        // Older/foreign subject shapes: fall back to any live key of this account rather than
+        // refusing a write the transport already authorised.
+        None => sqlx::query_as(
+            "SELECT k.id, u.id AS user_id, u.email, u.role \
+             FROM api_keys k \
+             LEFT JOIN users u ON u.id = k.created_by AND u.is_active = true \
+             WHERE k.tenant_id = $1 AND k.revoked_at IS NULL \
+             LIMIT 1",
+        )
+        .bind(tenant)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|e| ToolError::Unavailable(format!("credential lookup failed: {e}")))?,
+    };
+    let (key_id, mut user_id, mut email, mut role) =
         row.ok_or_else(|| ToolError::Forbidden("this key is no longer live".into()))?;
     if user_id.is_none() {
-        let owner: Option<(Uuid, Option<String>)> = sqlx::query_as(
-            "SELECT id, email FROM users WHERE tenant_id = $1 AND is_active = true \
+        let owner: Option<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT id, email, role FROM users WHERE tenant_id = $1 AND is_active = true \
              ORDER BY created_at LIMIT 1",
         )
         .bind(tenant)
         .fetch_optional(&state.pool)
         .await
         .map_err(|e| ToolError::Unavailable(format!("account owner lookup failed: {e}")))?;
-        if let Some((id, mail)) = owner {
+        if let Some((id, mail, r)) = owner {
             user_id = Some(id);
             email = mail;
+            role = r;
         }
     }
     let user_id = user_id.ok_or_else(|| {
         ToolError::Invalid("this account has no active user to attribute a write to".into())
     })?;
+    // The app's own rule, unchanged: authority is the LIVE `users.role`, and the platform surface
+    // is granted only when the transport already granted this credential `Admin`. A key never
+    // carries more than the door decided for it.
+    let role = role.unwrap_or_else(|| "user".to_string());
+    let is_admin = ctx.is_admin() && crate::auth::global_auth::is_platform_admin(role.as_str());
     let auth = AuthUser {
         user_id: user_id.to_string(),
         tenant_id: tenant.to_string(),
         email: email.unwrap_or_default(),
-        // A key is a customer-class credential: never a platform admin, however its user's row
-        // reads. Platform-admin verbs live behind the console's own gate and answer 403 here.
-        role: "user".to_string(),
-        is_admin: false,
+        role,
+        is_admin,
         // No session token is ever carried: the key is the credential, and this field must not
         // become a second copy of one.
         token: String::new(),
