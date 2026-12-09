@@ -260,7 +260,15 @@ pub(crate) async fn record_last_send(
 /// Append one row to the delivery history (`email_send_log`, migration 109).
 async fn append_log(pool: &PgPool, to: &str, subject: &str, status: &str, detail: &str) {
     if let Err(e) = sqlx::query(
-        "INSERT INTO email_send_log (to_email, subject, status, detail) VALUES ($1, $2, $3, $4)",
+        // Attribute the row to the recipient's tenant AT WRITE TIME, so migration 171's policy can
+        // scope it. `HAVING count(DISTINCT tenant_id) = 1` refuses to guess: an address that belongs
+        // to nobody (signup mail before a tenant exists, platform mail to the operator) or to several
+        // tenants writes NULL, and a NULL tenant row is SERVICE-ONLY — never shown to a tenant.
+        "INSERT INTO email_send_log (to_email, subject, status, detail, tenant_id)
+         VALUES ($1, $2, $3, $4,
+                 (SELECT min(u.tenant_id) FROM users u
+                   WHERE lower(btrim(u.email)) = lower(btrim($1::text))
+                  HAVING count(DISTINCT u.tenant_id) = 1))",
     )
     .bind(to)
     .bind(subject)
