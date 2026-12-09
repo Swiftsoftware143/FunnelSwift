@@ -68,6 +68,17 @@ pub async fn list_affiliate_referrals(
     auth: AuthUser,
     State(state): State<AppState>,
 ) -> AppResult<Json<Value>> {
+    // SERVICE SCOPE (kanban t_d7a3b27f): a referral row names ANOTHER workspace (the referred one)
+    // and resolves codes the caller owns across the affiliate tables. Every row this reads is
+    // selected by the caller's own code list below (`$1 OR referrer_code = ANY($2)`), so the
+    // explicit predicate — not the RLS scope — is the access control here.
+    crate::db::service_scope(list_affiliate_referrals_scoped(auth, state)).await
+}
+
+async fn list_affiliate_referrals_scoped(
+    auth: AuthUser,
+    state: AppState,
+) -> AppResult<Json<Value>> {
     let tenant_id = Uuid::parse_str(&auth.tenant_id)
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
 

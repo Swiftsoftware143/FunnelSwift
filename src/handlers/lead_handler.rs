@@ -1040,7 +1040,7 @@ pub async fn update_lead_stage(
             // F-B: durable enqueue, no POST from the request path. A stage change is a lead UPDATE,
             // not a capture, so it carries the contract's `lead.updated` event word.
             let pool = state.pool.clone();
-            tokio::spawn(async move {
+            crate::db::spawn_scoped(async move {
                 crate::coreswift::queue_lead_event(
                     &pool,
                     tenant_id,

@@ -204,7 +204,7 @@ pub async fn create_payout(
     };
 
     sqlx::query(
-        "INSERT INTO affiliate_payouts (id, affiliate_user_id, amount, method, status, paid_at) VALUES ($1, $2, $3, $4, $5, $6)"
+        "INSERT INTO affiliate_payouts (id, affiliate_user_id, amount, method, status, paid_at, tenant_id) VALUES ($1, $2, $3, $4, $5, $6, (SELECT tenant_id FROM users WHERE id = $2))"
     )
     .bind(id)
     .bind(affiliate_user_id)

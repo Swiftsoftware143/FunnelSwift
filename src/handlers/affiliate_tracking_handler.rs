@@ -61,12 +61,13 @@ pub async fn create_affiliate_link(
     }
     let id = Uuid::new_v4();
     let code = format!("TRACK{}", &id.to_string().replace("-", "")[..12]);
-    sqlx::query("INSERT INTO affiliate_links (id, affiliate_id, target_software, tracking_code, commission_rate) VALUES ($1, $2, $3, $4, $5)")
+    sqlx::query("INSERT INTO affiliate_links (id, affiliate_id, target_software, tracking_code, commission_rate, tenant_id) VALUES ($1, $2, $3, $4, $5, $6)")
         .bind(id)
         .bind(&affiliate_id)
         .bind(target_software)
         .bind(&code)
         .bind(commission_rate)
+        .bind(tenant_id)
         .execute(&state.pool)
         .await?;
     Ok((
@@ -188,8 +189,8 @@ pub async fn handle_affiliate_upgrade_event(
     // affiliate's money stayed "pending" for ever however many customers upgraded. `earned_at` dates
     // it, and a later downgrade reverses it with its own date.
     sqlx::query(
-        "INSERT INTO affiliate_commissions (id, affiliate_id, lead_id, product_id, amount, status, earned_at, metadata)
-         VALUES ($1, $2, $3, $4, $5, 'earned', NOW(), $6)",
+        "INSERT INTO affiliate_commissions (id, affiliate_id, lead_id, product_id, amount, status, earned_at, metadata, tenant_id)
+         VALUES ($1, $2, $3, $4, $5, 'earned', NOW(), $6, (SELECT tenant_id FROM leads WHERE id = $3))",
     )
     .bind(id)
     .bind(&affiliate_id)

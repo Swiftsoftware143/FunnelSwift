@@ -1019,8 +1019,8 @@ pub async fn apply_label(
 
     let applied = sqlx::query(
         r#"
-        INSERT INTO private_email_message_labels (message_id, label_id)
-        SELECT m.id, $3 FROM private_email_messages m
+        INSERT INTO private_email_message_labels (message_id, label_id, tenant_id)
+        SELECT m.id, $3, $1 FROM private_email_messages m
          WHERE m.tenant_id = $1 AND m.id = ANY($2)
         ON CONFLICT DO NOTHING
         "#,

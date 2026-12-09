@@ -1667,7 +1667,7 @@ pub async fn create_button(
         .unwrap_or("url");
     let sort = body["sort_order"].as_i64().unwrap_or(0) as i32;
     sqlx::query(
-        "INSERT INTO kinetic_buttons (id, card_id, label, action_type, destination_url, sort_order) VALUES ($1,$2,$3,$4,$5,$6)",
+        "INSERT INTO kinetic_buttons (id, card_id, label, action_type, destination_url, sort_order, tenant_id) VALUES ($1,$2,$3,$4,$5,$6,$7)",
     )
     .bind(id)
     .bind(card_id)
@@ -1675,6 +1675,7 @@ pub async fn create_button(
     .bind(action_type)
     .bind(url)
     .bind(sort)
+    .bind(tenant_id)
     .execute(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(json!({"id": id}))))

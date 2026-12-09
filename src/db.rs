@@ -1,8 +1,124 @@
-use sqlx::{postgres::PgPoolOptions, Pool, Postgres};
+use sqlx::{
+    postgres::{PgConnectOptions, PgPoolOptions},
+    Pool, Postgres,
+};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
+use uuid::Uuid;
 
 use crate::error::Result;
+
+// ── THE TENANT SCOPE ──────────────────────────────────────────────────────────────────────────
+// ARCHITECTURE D4 / rule 7, kanban t_d7a3b27f. The app connects as `app_funnelswift` — a role that
+// owns no table and carries no BYPASSRLS — and every tenant table is ENABLE + FORCE ROW LEVEL
+// SECURITY (migrations/170_rls_tenant_isolation.sql). Every connection checkout therefore sets one
+// of two session variables from the task-local below:
+//
+//   Scope { tenant: Some(A), service: false }  → app.tenant_id = A, app.service = 'off'
+//   Scope { tenant: None,    service: true  }  → app.tenant_id = '', app.service = 'on'
+//
+// NO SCOPE AT ALL is fail-closed on purpose: the acquire hook writes an empty tenant with service
+// off, and `tenant_id = NULL` matches no row. A query that escapes the request scope therefore
+// reads NOTHING rather than everything — never flip the default to the service arm.
+tokio::task_local! {
+    static SCOPE: Scope;
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Scope {
+    tenant: Option<Uuid>,
+    service: bool,
+}
+
+/// Run `fut` with every database read/write bound to `tenant` (a customer request).
+pub async fn tenant_scope<F, T>(tenant: Uuid, fut: F) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    SCOPE
+        .scope(
+            Scope {
+                tenant: Some(tenant),
+                service: false,
+            },
+            fut,
+        )
+        .await
+}
+
+/// Run `fut` with every database read/write in the SERVICE scope: boot backfills, background
+/// workers, the public/internal routers, the MCP door and the platform-admin surface. Cross-tenant
+/// BY DESIGN — never wrap a customer request in it.
+pub async fn service_scope<F, T>(fut: F) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    SCOPE
+        .scope(
+            Scope {
+                tenant: None,
+                service: true,
+            },
+            fut,
+        )
+        .await
+}
+
+/// The scope currently in force, if any (used by [`spawn_scoped`] and by tests).
+pub fn current_scope() -> Option<(Option<Uuid>, bool)> {
+    SCOPE.try_with(|s| (s.tenant, s.service)).ok()
+}
+
+/// `tokio::spawn`, carrying the CURRENT scope into the new task.
+///
+/// A tokio task-local does not cross a `spawn` boundary, so a handler that enqueues work with a
+/// plain `tokio::spawn` would start in the fail-closed scope and every tenant write would be
+/// refused by the policy. Every spawn from a request path goes through here.
+pub fn spawn_scoped<F>(fut: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    match SCOPE.try_with(|s| *s).ok() {
+        Some(scope) => tokio::spawn(SCOPE.scope(scope, fut)),
+        None => tokio::spawn(fut),
+    }
+}
+
+/// Write the scope into the session variables on one pooled connection.
+///
+/// `always_service` is the hook of the service pool: those connections are ALWAYS cross-tenant,
+/// whatever task-local the caller happens to carry.
+async fn apply_scope(
+    conn: &mut sqlx::PgConnection,
+    always_service: bool,
+) -> std::result::Result<(), sqlx::Error> {
+    let (tenant, service) = if always_service {
+        (String::new(), "on")
+    } else {
+        match SCOPE.try_with(|s| *s).ok() {
+            Some(s) => (
+                s.tenant.map(|t| t.to_string()).unwrap_or_default(),
+                if s.service { "on" } else { "off" },
+            ),
+            // No declared scope: fail closed. Empty tenant + service off matches no row.
+            None => (String::new(), "off"),
+        }
+    };
+    sqlx::query(
+        "SELECT set_config('app.tenant_id', $1, false), set_config('app.service', $2, false)",
+    )
+    .bind(tenant)
+    .bind(service)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+fn connect_options(url: &str) -> PgConnectOptions {
+    url.parse::<PgConnectOptions>()
+        .unwrap_or_else(|e| panic!("database URL is not a valid Postgres URL: {e}"))
+}
 
 /// Boot-time verdict on the schema this binary ships vs the schema the database carries
 /// (kanban t_c3823fd1).
@@ -102,32 +218,79 @@ impl Default for SchemaStatus {
 
 #[derive(Clone)]
 pub struct Database {
+    /// The REQUEST pool, as the app role, scoped per checkout from [`SCOPE`] (fail-closed outside
+    /// a scope). Every customer query goes here.
     pool: Pool<Postgres>,
+    /// The SERVICE pool: same app role, always in the service scope. Boot backfills and background
+    /// workers use it. Cross-tenant by construction.
+    service_pool: Pool<Postgres>,
+    /// The MIGRATION pool: the OWNING role (`MIGRATION_DATABASE_URL`). `sqlx::migrate!` and the
+    /// boot DDL guards run here; the app role deliberately cannot run DDL.
+    owner_pool: Pool<Postgres>,
     schema: SchemaStatus,
 }
 
 impl Database {
     pub async fn new() -> Result<Self> {
         let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        // Migrations run as the OWNING role. Absent a separate URL the app runs as before (one
+        // role does everything) — the acceptance script reports that posture rather than hiding it.
+        let migration_url = std::env::var("MIGRATION_DATABASE_URL")
+            .ok()
+            .filter(|u| !u.trim().is_empty())
+            .unwrap_or_else(|| database_url.clone());
 
         let pool = PgPoolOptions::new()
             .max_connections(20)
             .min_connections(5)
             .acquire_timeout(Duration::from_secs(30))
             .idle_timeout(Duration::from_secs(600))
-            .connect(&database_url)
+            .before_acquire(|conn, _meta| {
+                Box::pin(async move { apply_scope(conn, false).await.map(|()| true) })
+            })
+            .connect_with(connect_options(&database_url))
             .await?;
 
-        tracing::info!("Database connection pool established");
+        let service_pool = PgPoolOptions::new()
+            .max_connections(8)
+            .min_connections(1)
+            .acquire_timeout(Duration::from_secs(30))
+            .idle_timeout(Duration::from_secs(600))
+            .before_acquire(|conn, _meta| {
+                Box::pin(async move { apply_scope(conn, true).await.map(|()| true) })
+            })
+            .connect_with(connect_options(&database_url))
+            .await?;
+
+        let owner_pool = PgPoolOptions::new()
+            .max_connections(3)
+            .min_connections(1)
+            .acquire_timeout(Duration::from_secs(30))
+            .connect_with(connect_options(&migration_url))
+            .await?;
+
+        tracing::info!(
+            app_role = %role_of(&database_url),
+            migration_role = %role_of(&migration_url),
+            "Database pools established (request = tenant-scoped, service = system, owner = migrations)"
+        );
 
         Ok(Self {
             pool,
+            service_pool,
+            owner_pool,
             schema: SchemaStatus::new(),
         })
     }
 
+    /// The request pool. Tenant-scoped per checkout; FAIL-CLOSED outside a scope.
     pub fn pool(&self) -> &Pool<Postgres> {
         &self.pool
+    }
+
+    /// The service pool. ALWAYS cross-tenant — boot backfills and background workers only.
+    pub fn service_pool(&self) -> &Pool<Postgres> {
+        &self.service_pool
     }
 
     /// The boot-time migration verdict, read by `GET /api/health` (kanban t_c3823fd1).
@@ -143,7 +306,7 @@ impl Database {
         let migrator = sqlx::migrate!("./migrations");
         let expected_version = migrator.iter().map(|m| m.version).max().unwrap_or(0);
 
-        match migrator.run(&self.pool).await {
+        match migrator.run(&self.owner_pool).await {
             Ok(_) => {
                 tracing::info!(
                     "Database migrations applied successfully (ledger version {expected_version})"
@@ -202,11 +365,122 @@ impl Database {
     /// (no table yet, or the pool is unusable) — deliberately treated as "short" by the gate.
     async fn ledger_version(&self) -> Option<i64> {
         sqlx::query_scalar::<_, Option<i64>>("SELECT max(version) FROM _sqlx_migrations")
-            .fetch_one(&self.pool)
+            .fetch_one(&self.owner_pool)
             .await
             .ok()
             .flatten()
     }
+
+    /// THE BOOT GATE for tenant separation (kanban t_d7a3b27f).
+    ///
+    /// A tenant table without ENABLE+FORCE RLS is a table a forgotten `WHERE tenant_id` can cross.
+    /// This runs on the OWNER pool (`pg_class` flags are visible to any role, but the owner is the
+    /// one that can see every table) after the migration and logs ONE line either way — the same
+    /// predicate the cross-tenant acceptance asserts. It does not crash the app: a missing policy
+    /// is a security regression the operator must see, not a reason to take customer traffic down
+    /// mid-deploy; the fleet watchdog and `scripts/arch/cross-tenant-rls-test.sh` fail on it.
+    pub async fn verify_rls_posture(&self) -> RlsPosture {
+        let row: std::result::Result<Option<(Option<String>, Option<String>, i64, i64)>, sqlx::Error> =
+            sqlx::query_as(
+                "WITH tenant_tables AS (
+                     SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+                       FROM pg_class c
+                       JOIN pg_namespace n ON n.oid = c.relnamespace
+                      WHERE n.nspname = 'public'
+                        AND c.relkind = 'r'
+                        AND c.relname <> '_sqlx_migrations'
+                        AND (c.relname = 'tenants'
+                             OR EXISTS (SELECT 1 FROM information_schema.columns ic
+                                         WHERE ic.table_schema = 'public'
+                                           AND ic.table_name = c.relname
+                                           AND ic.column_name = 'tenant_id')))
+                 SELECT
+                   (SELECT string_agg(relname, ', ' ORDER BY relname) FROM tenant_tables
+                     WHERE NOT (relrowsecurity AND relforcerowsecurity))        AS unprotected,
+                   (SELECT string_agg(relname, ', ' ORDER BY relname) FROM tenant_tables
+                     WHERE NOT EXISTS (SELECT 1 FROM pg_policies p
+                                        WHERE p.schemaname = 'public' AND p.tablename = tenant_tables.relname))
+                                                                                AS policyless,
+                   (SELECT count(*) FROM tenant_tables)                         AS tables,
+                   (SELECT count(*) FROM tenant_tables
+                     WHERE relrowsecurity AND relforcerowsecurity)              AS guarded",
+            )
+            .fetch_optional(&self.owner_pool)
+            .await;
+
+        match row {
+            Ok(Some((unprotected, policyless, tables, guarded))) => {
+                let posture = RlsPosture {
+                    tables: tables.max(0) as u64,
+                    guarded: guarded.max(0) as u64,
+                    unprotected: unprotected.clone().unwrap_or_default(),
+                    policyless: policyless.clone().unwrap_or_default(),
+                    unknown: false,
+                };
+                if posture.is_clean() {
+                    tracing::info!(
+                        rls_tables = posture.tables,
+                        "RLS-GATE ok: every tenant table is ENABLE+FORCE with a policy"
+                    );
+                } else {
+                    tracing::error!(
+                        rls_tables = posture.tables,
+                        guarded = posture.guarded,
+                        unprotected = %if posture.unprotected.is_empty() { "none" } else { &posture.unprotected },
+                        policyless = %if posture.policyless.is_empty() { "none" } else { &posture.policyless },
+                        "RLS-GATE FAILED: tenant tables without ENABLE+FORCE RLS or without a policy \
+                         — row-level tenant separation is NOT enforced on them (run migrations/170_rls_tenant_isolation.sql)"
+                    );
+                }
+                posture
+            }
+            Ok(None) | Err(_) => {
+                tracing::error!(
+                    "RLS-GATE could not be read (pg_class/pg_policies query failed) — posture UNKNOWN, \
+                     never report this as protected"
+                );
+                RlsPosture::unknown()
+            }
+        }
+    }
+}
+
+/// The boot-gate verdict. `unknown` is distinct from `clean` on purpose: a gate that could not run
+/// must never read as a pass.
+#[derive(Clone, Debug, Default)]
+pub struct RlsPosture {
+    pub tables: u64,
+    pub guarded: u64,
+    /// Comma-joined tables lacking ENABLE+FORCE (empty = none).
+    pub unprotected: String,
+    /// Comma-joined tables with RLS but no policy (empty = none).
+    pub policyless: String,
+    pub unknown: bool,
+}
+
+impl RlsPosture {
+    pub fn unknown() -> Self {
+        Self {
+            unknown: true,
+            ..Default::default()
+        }
+    }
+
+    pub fn is_clean(&self) -> bool {
+        !self.unknown
+            && self.tables > 0
+            && self.unprotected.is_empty()
+            && self.policyless.is_empty()
+    }
+}
+
+/// The role name carried by a connection URL, for the boot log. Never the password.
+pub fn role_of(url: &str) -> String {
+    url.split("://")
+        .nth(1)
+        .and_then(|rest| rest.split(':').next())
+        .unwrap_or("?")
+        .to_string()
 }
 
 /// The single source of truth for the `schema.status` token in `GET /api/health` and in the

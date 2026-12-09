@@ -603,7 +603,7 @@ pub async fn enforce_public_lead_limit(
         {
             let pool = state.pool.clone();
             let feature = feature_key.to_string();
-            tokio::spawn(async move {
+            crate::db::spawn_scoped(async move {
                 if let Err(e) =
                     crate::email::notify_owner_of_public_ceiling(&pool, tenant_id, &feature).await
                 {

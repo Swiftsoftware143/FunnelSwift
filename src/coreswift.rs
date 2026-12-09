@@ -1212,7 +1212,7 @@ pub async fn record_sync(db: &PgPool, lead_id: Option<Uuid>, status: &str, detai
 /// `lead_id` is the row this write touched, so the outcome lands somewhere a person can see it.
 /// A workspace whose switch is OFF (or absent — the default) does nothing at all here.
 pub fn spawn_lead_push(db: PgPool, tenant_id: Uuid, lead_id: Option<Uuid>, lead: LeadPayload) {
-    tokio::spawn(async move {
+    crate::db::spawn_scoped(async move {
         queue_lead_event(&db, tenant_id, lead_id, "lead.captured", &lead).await;
     });
 }
@@ -1224,7 +1224,7 @@ pub fn spawn_leads_push(db: PgPool, tenant_id: Uuid, leads: Vec<(Uuid, LeadPaylo
     if leads.is_empty() {
         return;
     }
-    tokio::spawn(async move {
+    crate::db::spawn_scoped(async move {
         let settings = load_sync_settings(&db, tenant_id).await;
         if !settings.enabled {
             tracing::debug!(%tenant_id, "coreswift sync off; {} imported leads stay local", leads.len());
@@ -1884,7 +1884,7 @@ pub fn spawn_purchase_push(
     _internal_sync_key: String,
     notice: PurchaseNotice,
 ) {
-    tokio::spawn(async move {
+    crate::db::spawn_scoped(async move {
         let purchase_id = notice.purchase_id.clone();
         match enqueue_purchase(&db, tenant_id, &notice).await {
             Some(event_id) => tracing::info!(
@@ -2479,7 +2479,7 @@ pub async fn auto_connect(
 /// Fire-and-forget wrapper for the workspace-creation doors: a portfolio sync or a signup must never
 /// fail or slow down because the hub is unreachable.
 pub fn spawn_auto_connect(db: PgPool, tenant_id: Uuid, sync_key: String) {
-    tokio::spawn(async move {
+    crate::db::spawn_scoped(async move {
         let outcome = auto_connect(&db, tenant_id, &sync_key, false).await;
         if outcome.status == AutoStatus::Failed {
             tracing::warn!(%tenant_id, "coreswift auto-connect failed: {}", outcome.detail);

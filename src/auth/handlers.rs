@@ -979,8 +979,8 @@ pub async fn upload_avatar(
         crate::image_store::read_request_image(&state, &headers, request).await?;
 
     sqlx::query(
-        r#"INSERT INTO user_avatars (user_id, content_type, bytes, updated_at)
-           VALUES ($1, $2, $3, NOW())
+        r#"INSERT INTO user_avatars (user_id, content_type, bytes, updated_at, tenant_id)
+           VALUES ($1, $2, $3, NOW(), (SELECT tenant_id FROM users WHERE id = $1))
            ON CONFLICT (user_id) DO UPDATE
              SET content_type = EXCLUDED.content_type,
                  bytes = EXCLUDED.bytes,
@@ -1506,25 +1506,35 @@ pub async fn erase_data(
 
     // ONE transaction: the purge, the kept-invoice detach and the audit row commit together or not
     // at all. `funnelswift_erase_tenant` raises rather than returning a partial result.
-    let mut tx = state.pool.begin().await?;
-    let outcome: serde_json::Value = sqlx::query_scalar("SELECT funnelswift_erase_tenant($1, $2)")
-        .bind(tenant_id)
-        .bind(user.id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|e| {
-            tracing::error!(
-                error = %e,
-                tenant = %tenant_id,
-                user = %user.id,
-                "erasure FAILED and was rolled back — nothing was deleted"
-            );
-            AppError::Internal(
-                "The workspace could not be erased, so nothing was deleted. Please try again."
-                    .into(),
-            )
-        })?;
-    tx.commit().await?;
+    //
+    // SERVICE SCOPE (kanban t_d7a3b27f): the function detaches the kept invoices
+    // (`invoices.tenant_id = NULL`), and a tenant-scoped WITH CHECK refuses an UPDATE that leaves
+    // the caller's tenant. Everything that AUTHORISES the purge (password re-check, owner check,
+    // platform/portfolio/fixture refusals) has already run above, in the caller's tenant scope.
+    let outcome: serde_json::Value = crate::db::service_scope(async {
+        let mut tx = state.pool.begin().await?;
+        let outcome: serde_json::Value =
+            sqlx::query_scalar("SELECT funnelswift_erase_tenant($1, $2)")
+                .bind(tenant_id)
+                .bind(user.id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| {
+                    tracing::error!(
+                        error = %e,
+                        tenant = %tenant_id,
+                        user = %user.id,
+                        "erasure FAILED and was rolled back — nothing was deleted"
+                    );
+                    AppError::Internal(
+                    "The workspace could not be erased, so nothing was deleted. Please try again."
+                        .into(),
+                )
+                })?;
+        tx.commit().await?;
+        Ok::<serde_json::Value, AppError>(outcome)
+    })
+    .await?;
 
     tracing::info!(
         tenant = %tenant_id,
@@ -1642,7 +1652,7 @@ pub async fn forgot_password(
 
         // The row holds the DIGEST, never the mailed value (2026-11-19): a DB read must not be a
         // replayable login. The link below keeps `token` as issued.
-        sqlx::query("INSERT INTO password_resets (user_id, token, expires_at) VALUES ($1, $2, $3)")
+        sqlx::query("INSERT INTO password_resets (tenant_id, user_id, token, expires_at) VALUES ((SELECT tenant_id FROM users WHERE id = $1), $1, $2, $3)")
             .bind(user.id)
             .bind(crate::security::reset_token::hash(&token))
             .bind(expires_at)
@@ -1955,7 +1965,7 @@ pub async fn request_email_change(
         .ok();
 
     sqlx::query(
-        "INSERT INTO email_changes (user_id, new_email, token, expires_at) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO email_changes (tenant_id, user_id, new_email, token, expires_at) VALUES ((SELECT tenant_id FROM users WHERE id = $1), $1, $2, $3, $4)",
     )
     .bind(user_id)
     .bind(&new_email)

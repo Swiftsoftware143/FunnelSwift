@@ -827,15 +827,22 @@ pub(crate) async fn portfolio_registry_hit(
     name: &str,
     slug: &str,
 ) -> Result<Option<String>, AppError> {
-    let row: Option<(String,)> = sqlx::query_as(
-        "SELECT COALESCE(name, '') FROM portfolio_companies \
-          WHERE tenant_id = $1 OR account_tenant_id = $1 OR lower(name) = lower($2) OR lower(slug) = lower($3) \
-          ORDER BY (tenant_id = $1 OR account_tenant_id = $1) DESC LIMIT 1",
-    )
-    .bind(tenant_id)
-    .bind(name)
-    .bind(slug)
-    .fetch_optional(pool)
+    // SERVICE SCOPE (kanban t_d7a3b27f): this registry is cross-workspace BY DESIGN — it answers
+    // "is this name/slug one of the owner's companies" against every workspace on the install.
+    // A tenant-scoped read would answer "no" to every row but the caller's own, silently disabling
+    // the refusal this function exists to give.
+    let row: Option<(String,)> = crate::db::service_scope(async {
+        sqlx::query_as(
+            "SELECT COALESCE(name, '') FROM portfolio_companies \
+              WHERE tenant_id = $1 OR account_tenant_id = $1 OR lower(name) = lower($2) OR lower(slug) = lower($3) \
+              ORDER BY (tenant_id = $1 OR account_tenant_id = $1) DESC LIMIT 1",
+        )
+        .bind(tenant_id)
+        .bind(name)
+        .bind(slug)
+        .fetch_optional(pool)
+        .await
+    })
     .await
     .map_err(AppError::Database)?;
     Ok(match row {

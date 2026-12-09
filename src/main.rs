@@ -123,7 +123,8 @@ async fn main() -> Result<()> {
     // every workspace (and retry a legacy one deliberately) without touching the database by hand.
     // It never prints a key — only the prefix of the one it minted.
     if std::env::args().nth(1).as_deref() == Some("auto-connect-coreswift") {
-        return auto_connect_coreswift_cli().await;
+        // Operator mode walks EVERY workspace: service scope (kanban t_d7a3b27f).
+        return db::service_scope(auto_connect_coreswift_cli()).await;
     }
 
     // Initialize database
@@ -133,7 +134,7 @@ async fn main() -> Result<()> {
     // migration that installs the fail-closed CHECK constraint on `webhooks.secret` (159). After
     // the constraint exists a plaintext row can no longer be updated, so this is the only window
     // in which a pre-release row can be converted. Idempotent, and a no-op on a from-zero database.
-    match webhooks::seal_legacy_secrets(database.pool()).await {
+    match webhooks::seal_legacy_secrets(database.service_pool()).await {
         Ok(0) => {}
         Ok(n) => tracing::warn!(
             sealed = n,
@@ -147,6 +148,10 @@ async fn main() -> Result<()> {
     // Run migrations
     database.migrate().await?;
 
+    // THE TENANT-SEPARATION BOOT GATE (kanban t_d7a3b27f): every tenant table must be
+    // ENABLE + FORCE row-level secured with a policy. One log line either way; see `db.rs`.
+    database.verify_rls_posture().await;
+
     // Posture line: a missing master key means BYOK writes fail closed by design. Say so in
     // the boot log instead of discovering it on the first customer write.
     if security::provider_key_crypto::is_configured() {
@@ -159,6 +164,10 @@ async fn main() -> Result<()> {
     }
 
     let pool = database.pool().clone();
+    // Boot backfills and every background worker run CROSS-TENANT by design, so they take the
+    // service pool: its checkout hook always sets `app.service = 'on'`, whatever task-local the
+    // caller carries (kanban t_d7a3b27f).
+    let service_pool = database.service_pool().clone();
 
     // The fleet's affiliate catalogue lives in this database and is owned by the System tenant.
     // Both halves are one cascade away from vanishing with that tenant row (measured live
@@ -166,7 +175,7 @@ async fn main() -> Result<()> {
     // migration 055 can never re-run because its own `NOT EXISTS` guard is now satisfied by
     // absence. Converge at every boot instead. Never fatal: a seed that cannot run must not stop
     // the app serving.
-    match system_tenant::ensure_fleet_catalogue(&pool).await {
+    match system_tenant::ensure_fleet_catalogue(&service_pool).await {
         Ok(0) => {}
         Ok(n) => tracing::warn!(
             rows = n,
@@ -180,7 +189,7 @@ async fn main() -> Result<()> {
     // a database restored from a dump taken before the change — or a writer added later that
     // forgets — otherwise leaves the fleet-wide Mailgun private key readable in a backup.
     // A failure is logged, never fatal: a broken credential row must not stop the app booting.
-    match email_provider::seal_legacy_config_secrets(&pool).await {
+    match email_provider::seal_legacy_config_secrets(&service_pool).await {
         Ok(0) => {}
         Ok(n) => tracing::warn!(
             rows = n,
@@ -197,7 +206,7 @@ async fn main() -> Result<()> {
     // The tenant settings route seals before it stores; this makes a row that arrives plaintext —
     // from a dump taken before the change, or from a writer added later that forgets — converge at
     // every boot instead of staying readable in a backup. Never fatal.
-    match email_provider::seal_legacy_tenant_config_secrets(&pool).await {
+    match email_provider::seal_legacy_tenant_config_secrets(&service_pool).await {
         Ok(0) => {}
         Ok(n) => tracing::warn!(
             rows = n,
@@ -214,7 +223,7 @@ async fn main() -> Result<()> {
     // installs the CHECK that refuses a plaintext tenant mail credential, and this re-arms it when
     // it is absent (hand-dropped, or lost in a partial restore) and VALIDATEs it once no unsealed
     // row remains. Runs AFTER the seal above on purpose: the seal is what makes the census zero.
-    email_provider::ensure_tenant_config_seal_guard(&pool).await;
+    email_provider::ensure_tenant_config_seal_guard(&service_pool).await;
     // Boot-time migration verdict (kanban t_c3823fd1): carried into AppState so `GET /api/health`
     // can report (and 503 on) a schema this binary never managed to apply.
     let schema = database.schema().clone();
@@ -239,14 +248,14 @@ async fn main() -> Result<()> {
     // sweeper makes attempt 2 and attempt 3 for rows the request path left `failed`, and recovers a
     // row left `pending`/`sending` by a crash. Without it `max_attempts` and `next_retry_at` — both
     // columns of migrations/0016 — would stay unread configuration, the same defect one level down.
-    webhooks::spawn_retry_worker(app_state.pool.clone());
+    webhooks::spawn_retry_worker(service_pool.clone());
 
     // CoreSwift push retry worker (2026-11-25). A capture that the hub refused used to be dropped
     // with only a log line (measured: six 502s to /api/external/contacts during a deploy window,
     // and no retry anywhere). The failed body is now queued in `coreswift_push_queue` and this
     // sweeper re-posts it with backoff, so a hub blip costs a delay instead of the contact.
     coreswift::spawn_push_retry_worker(
-        app_state.pool.clone(),
+        service_pool.clone(),
         app_state.coreswift_url.clone(),
         app_state.internal_sync_key.clone(),
     );
@@ -256,7 +265,7 @@ async fn main() -> Result<()> {
     // queued in the capture's own transaction and this sweeper is the only sender — same 1m/5m/30m/
     // 2h/6h ladder as the CoreSwift outbox, with the destination's own reason kept per row.
     handlers::workflowswift_push::spawn_retry_worker(
-        app_state.pool.clone(),
+        service_pool.clone(),
         app_state.workflowswift_url.clone(),
     );
 
@@ -267,20 +276,20 @@ async fn main() -> Result<()> {
     // retires the tagged ones after the 14 days the fleet's residue policy authorises, and never
     // touches a workspace whose owner is the fleet's own provider identity or a fleet-owned real
     // domain.
-    probe_sweep::spawn_probe_sweeper(app_state.pool.clone());
+    probe_sweep::spawn_probe_sweeper(service_pool.clone());
 
     // Playbook runner (kanban t_8d827f42). The strategy-as-data spine: a playbook is a versioned
     // record, its events arrive in one inbox, and THIS worker is the only sender — never a request
     // path. It drains the inbox, claims due steps with a stop-state re-check, sends over the
     // workspace's own channels, and keeps the contract's 1m/5m/30m/2h/6h ladder.
-    playbooks::spawn_worker(app_state.pool.clone());
+    playbooks::spawn_worker(service_pool.clone());
 
     // Undelivered-credential watch (2026-11-15). A signup mints the first password on the server and
     // mails it; when that mail does not go, the account exists with a password nobody has ever read.
     // The latch and the console badge both existed, but nobody was ever TOLD — measured on ADASwift,
     // where a real customer sat locked out for two days. This mails the operator once per account,
     // and only counts an alert that actually reached them.
-    credential_watch::spawn_credential_watch(app_state.pool.clone());
+    credential_watch::spawn_credential_watch(service_pool.clone());
 
     // Request-body read deadline (kanban t_488a19d4). Printed here so an operator can see the
     // bound that is actually in force: every request that DECLARES a body on a body-carrying
@@ -341,11 +350,20 @@ fn create_router(
 
     let security_mw = axum::middleware::from_fn(app_middleware::security::security_headers);
 
+    // The DATABASE SCOPE of every request (kanban t_d7a3b27f). Mounted OUTSIDE both routers so the
+    // MCP door is scoped by its key exactly like the REST surface — see
+    // `middleware::db_scope` for the decision order.
+    let db_scope = axum::middleware::from_fn_with_state(
+        state.clone(),
+        app_middleware::db_scope::db_scope_middleware,
+    );
+
     Router::new()
         // The door carries its OWN credential boundary (the bearer must hash to a live
         // `api_keys` row), so it is merged beside the app router, not under its auth layer.
         .merge(mcp::router(mcp_door))
         .merge(api_router::create_router(state, body_read_deadline))
+        .layer(db_scope)
         .layer(security_mw)
         .layer(cors)
         .layer(CompressionLayer::new())

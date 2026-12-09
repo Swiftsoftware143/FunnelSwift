@@ -148,12 +148,17 @@ pub async fn create_portfolio_company(
     // signed up directly). Link it by EXACT slug — the same authoritative match the migration
     // backfill uses — and never the caller's own account, which every portfolio row in this
     // account shares. No match = NULL, which the console renders as "No account".
-    let account_tenant_id: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM tenants WHERE lower(slug) = lower($1) AND id <> $2 LIMIT 1",
-    )
-    .bind(&req.slug)
-    .bind(tenant_id)
-    .fetch_optional(&state.pool)
+    // SERVICE SCOPE (kanban t_d7a3b27f): the account being linked is ANOTHER workspace's row,
+    // matched by exact slug — a tenant-scoped read would never find it.
+    let account_tenant_id: Option<Uuid> = crate::db::service_scope(async {
+        sqlx::query_scalar(
+            "SELECT id FROM tenants WHERE lower(slug) = lower($1) AND id <> $2 LIMIT 1",
+        )
+        .bind(&req.slug)
+        .bind(tenant_id)
+        .fetch_optional(&state.pool)
+        .await
+    })
     .await?;
 
     sqlx::query(

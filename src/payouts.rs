@@ -618,8 +618,9 @@ pub async fn run(pool: &PgPool, only: Option<Uuid>) -> AppResult<(String, Vec<Ru
         let row_id: Option<Uuid> = sqlx::query_scalar(
             "INSERT INTO affiliate_payouts \
                (id, affiliate_user_id, amount, method, status, provider, period, currency, \
-                connected_account_id, created_at) \
-             VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, NOW()) \
+                connected_account_id, created_at, tenant_id) \
+             VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, NOW(), \
+                     (SELECT tenant_id FROM users WHERE id = $2)) \
              ON CONFLICT DO NOTHING RETURNING id",
         )
         .bind(Uuid::new_v4())

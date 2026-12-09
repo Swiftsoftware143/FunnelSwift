@@ -839,7 +839,7 @@ pub async fn admin_send_reset(
         .execute(&state.pool)
         .await
         .ok();
-    sqlx::query("INSERT INTO password_resets (user_id, token, expires_at) VALUES ($1, $2, $3)")
+    sqlx::query("INSERT INTO password_resets (tenant_id, user_id, token, expires_at) VALUES ((SELECT tenant_id FROM users WHERE id = $1), $1, $2, $3)")
         .bind(target_id)
         .bind(crate::security::reset_token::hash(&token))
         .bind(expires_at)

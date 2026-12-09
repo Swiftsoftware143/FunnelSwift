@@ -842,8 +842,8 @@ pub async fn public_signup(
         }
 
         let _ = sqlx::query(
-            r#"INSERT INTO referral_tracking (id, referrer_code, referred_email, referred_tenant_id, created_at)
-               VALUES ($1, $2, $3, $4, NOW())"#,
+            r#"INSERT INTO referral_tracking (id, referrer_code, referred_email, referred_tenant_id, created_at, tenant_id)
+               VALUES ($1, $2, $3, $4, NOW(), $4)"#,
         )
         .bind(Uuid::new_v4())
         .bind(&ref_code)

@@ -488,8 +488,8 @@ pub async fn attribute_affiliate_on_tags(
         }));
 
         sqlx::query(
-            "INSERT INTO affiliate_commissions (id, affiliate_id, lead_id, product_id, amount, status, metadata)
-             VALUES ($1, $2, $3, $4, $5, 'pending', $6)",
+            "INSERT INTO affiliate_commissions (id, affiliate_id, lead_id, product_id, amount, status, metadata, tenant_id)
+             VALUES ($1, $2, $3, $4, $5, 'pending', $6, (SELECT tenant_id FROM leads WHERE id = $3))",
         )
         .bind(Uuid::new_v4())
         .bind(&affiliate_id)
