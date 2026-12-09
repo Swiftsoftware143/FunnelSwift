@@ -191,6 +191,13 @@ pub fn create_router(
         .route("/f/:slug", get(kinetic_handler::render_card))
         .route("/h/:slug", get(kinetic_handler::render_card))
         .route("/thank/:slug", get(kinetic_handler::render_card))
+        // The address verifier's token, served on any host that claims a workspace (kanban
+        // t_25c4a0d0). Public by construction: an opaque random value, and reaching the hostname is
+        // the whole proof it exists to give.
+        .route(
+            "/api/v1/public/address-token",
+            get(kinetic_handler::address_token),
+        )
         .route("/funnel/:slug", get(funnel_handler::render_funnel))
         // The public opt-in form ON that page. A served surface like `/k/:slug/lead`, so it sits
         // outside the `/api/v1` credential boundary by construction (no allowlist entry needed).
@@ -1487,6 +1494,18 @@ pub fn create_router(
         .route(
             "/api/v1/kinetic/custom-domain",
             get(kinetic_handler::get_custom_domain).put(kinetic_handler::set_custom_domain),
+        )
+        // The address step (David, 2026-12-09 — kanban t_25c4a0d0): one read for the onboarding
+        // screen and Settings, a live availability check for the field as it is typed, and the
+        // custom-domain proof that a name really points at this workspace.
+        .route("/api/v1/kinetic/address", get(kinetic_handler::get_address))
+        .route(
+            "/api/v1/kinetic/subdomain/availability",
+            get(kinetic_handler::check_subdomain_availability),
+        )
+        .route(
+            "/api/v1/kinetic/custom-domain/verify",
+            post(kinetic_handler::verify_custom_domain),
         )
         .route(
             "/api/v1/kinetic/site-meta",

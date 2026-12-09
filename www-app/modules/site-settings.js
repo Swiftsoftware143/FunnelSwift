@@ -363,8 +363,8 @@ function saveSubdomain(){
     .then(function(r){
       var got=(r&&r.subdomain)||v;
       var lab=document.getElementById('lmsd-label');
-      if(lab) lab.textContent=got+'.kntcrd.com';
-      showMsg('Saved — your cards are served from '+got+'.kntcrd.com','mk');
+      if(lab) lab.textContent=got+'.funnelswift.net';
+      showMsg('Saved — your address is '+got+'.funnelswift.net','mk');
       setTimeout(function(){ var m=document.getElementById('mm'); if(m) m.className='msg'; },2000);
     })
     .catch(function(e){ showMsg((e&&e.message)||'That subdomain cannot be used','e'); });
@@ -397,13 +397,16 @@ function LM(){
     // Subdomain
     var sdDiv=El("div",{style:"border:1px solid #e2e8f0;border-radius:8px;padding:14px;margin-bottom:10px"});
     var sdHas=!!String(sd.value||'').trim();
-    var sdLabel=sdHas?(X(sd.value)+'.kntcrd.com'):'Not set yet — until you choose one, your cards serve from kntcrd.com/your-slug';
-    sdDiv.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><div><strong style="font-size:13px">Card Subdomain</strong><br><span id="lmsd-label" style="font-size:12px;color:#4f46e5">'+sdLabel+'</span></div><div style="display:flex;gap:6px;align-items:center"><input id="lmsd" value="'+X(sd.value||'')+'" placeholder="yourname" style="width:120px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px"><button class="btn btn-sm" onclick="saveSubdomain()">Save</button></div></div>';
+    var sdLabel=sdHas?(X(sd.value)+'.funnelswift.net'):'Not set yet — choose your address before publishing your first card';
+    sdDiv.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div><strong style="font-size:13px">Your address</strong><br><span id="lmsd-label" style="font-size:12px;color:#4f46e5">'+sdLabel+'</span></div><div style="display:flex;gap:6px;align-items:center"><input id="lmsd" value="'+X(sd.value||'')+'" placeholder="yourname" style="width:120px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px" aria-label="Your address"><button class="btn btn-sm" onclick="saveSubdomain()">Save</button><button class="btn btn-sm btn-o" onclick="if(typeof ADDR_open===\'function\')ADDR_open()">Address and domain</button></div></div>';
     list.appendChild(sdDiv);
     
     // Custom domain
     var cdDiv=El("div",{style:"border:1px solid #e2e8f0;border-radius:8px;padding:14px;margin-bottom:10px"});
-    cdDiv.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><div><strong style="font-size:13px">Default Custom Domain</strong><br><span style="font-size:11px;color:#94a3b8">Used when a card has no custom domain of its own</span></div><div style="display:flex;gap:6px;align-items:center"><input id="lmcd" value="'+X(cd.value||"")+'" placeholder="optional" style="width:180px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px"><button class="btn btn-sm" onclick="var v=document.getElementById(\'lmcd\').value.trim();api(\'/api/v1/settings\',{method:\'PUT\',body:JSON.stringify({key:\'custom_domain\',value:v})}).then(function(){showMsg(\'Saved\',\'mk\');setTimeout(function(){$(\'mm\').className=\'msg\'},1500)})">Save</button></div></div>';
+    // The custom domain is READ here and CHANGED in the address step: it must be verified live
+    // (kanban t_25c4a0d0), and this row used to write the setting through the generic /settings door,
+    // which bypassed the uniqueness and verification rules entirely.
+    cdDiv.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div><strong style="font-size:13px">Your own domain</strong><br><span style="font-size:11px;color:#94a3b8">'+(cd.value?X(cd.value):'None yet — add one if you want cards on a domain you own')+'</span></div><div><button class="btn btn-sm btn-o" onclick="if(typeof ADDR_open===\'function\')ADDR_open()">Set up</button></div></div>';
     list.appendChild(cdDiv);
 
     /* Affiliate payouts (operator, kanban t_bf3ee1c2). The rail that PAYS affiliates is separate from

@@ -264,7 +264,7 @@ function LCM(){
 
       var act=El("div",{"class":"act"});
       act.appendChild(El("button",{"class":"btn btn-sm",onclick:function(){MFC(c)}},"Edit"));
-      var kurl=(KCB&&KCB.subdomain)?("https://"+KCB.subdomain+".kntcrd.com/"):"https://kntcrd.com/";
+      var kurl=(KCB&&KCB.subdomain)?("https://"+KCB.subdomain+".funnelswift.net/"):"https://kntcrd.com/";
       act.appendChild(El("button",{"class":"btn btn-sm",onclick:function(){window.open(kurl+(c.slug||"")+"?preview=1","_blank")}},"Preview"));
       act.appendChild(El("a",{"class":"btn btn-sm btn-o",style:"text-decoration:none",href:kurl+(c.slug||""),target:"_blank"},"View"));
       act.appendChild(El("button",{"class":"btn btn-sm",onclick:function(){QRC(c)}},"QR"));
@@ -278,15 +278,20 @@ function LCM(){
 
   // Domain Settings
   b.appendChild(El("hr",{style:"margin:24px 0;border-color:#e2e8f0"}));
-  b.appendChild(El("h4",{style:"font-size:14px;color:#1e1b4b;margin-bottom:6px"},"Your Card Domain"));
-  b.appendChild(El("p",{style:"color:#64748b;font-size:12px;margin-bottom:12px"},"Your cards are published at <b>https://"+((KCB&&KCB.subdomain)?X(KCB.subdomain)+".kntcrd.com/":"kntcrd.com/")+"your-slug</b>"));
+  b.appendChild(El("h4",{style:"font-size:14px;color:#1e1b4b;margin-bottom:6px"},"Your Address"));
+  var mySub=(KADDR&&KADDR.subdomain)||(KCB&&KCB.subdomain)||"";
+  b.appendChild(El("p",{style:"color:#64748b;font-size:12px;margin-bottom:12px"}, mySub
+    ? "Your cards are published at <b>https://"+X(mySub)+".funnelswift.net/your-slug</b> (also served on "+X(mySub)+".kntcrd.com)."
+    : "Choose your address before publishing — every card link starts with it. Your card is saved as a draft until then."));
+  var addrBtn=El("button",{"class":"btn btn-sm",style:"margin-bottom:12px",onclick:function(){ if(typeof ADDR_open==="function") ADDR_open(); }},"Choose your address");
+  b.appendChild(addrBtn);
   var df=El("div",{id:"lc-df"});
-  df.innerHTML='<div class="fld"><label>Your Subdomain</label><div style="display:flex;gap:6px;align-items:center"><input id="lc-sub" value="'+X(KCB.subdomain||"")+'" placeholder="yourname" style="flex:1;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px" oninput="if(this.value){this.value=this.value.toLowerCase().replace(/[^a-z0-9-]/g,\'\')}"><span style="color:#94a3b8;font-size:13px">.kntcrd.com</span></div><p style="font-size:11px;color:#94a3b8;margin-top:4px">3-63 characters — lowercase letters, numbers, hyphens. Your cards then serve from <b id="lc-sub-preview">'+((KCB.subdomain)?X(KCB.subdomain)+".kntcrd.com/your-slug":"yourname.kntcrd.com/your-slug")+'</b></p></div>';
+  df.innerHTML='<div class="fld"><label>Your Subdomain</label><div style="display:flex;gap:6px;align-items:center"><input id="lc-sub" value="'+X(KCB.subdomain||"")+'" placeholder="yourname" style="flex:1;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px" oninput="if(this.value){this.value=this.value.toLowerCase().replace(/[^a-z0-9-]/g,\'\')}"><span style="color:#94a3b8;font-size:13px">.funnelswift.net</span></div><p style="font-size:11px;color:#94a3b8;margin-top:4px">3-63 characters — lowercase letters, numbers, hyphens. Your cards then serve from <b id="lc-sub-preview">'+((KCB.subdomain)?X(KCB.subdomain)+".funnelswift.net/your-slug":"yourname.funnelswift.net/your-slug")+'</b></p></div>';
   // t_7caf7873: this footer control is appended BELOW every markup write on the same parent.
   // A parent markup write re-parses its subtree, recreating children that were appended before
   // it WITHOUT their property-assigned handlers — the control then renders dead on the served
   // page: a click issues no request and shows no message. Keep appends after the last write.
-  df.innerHTML+='<div class="fld"><label>Custom Domain (optional)</label><input id="lc-cd" value="'+X(KCB.custom_domain)+'" placeholder="mybrand.com" style="width:100%;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px"><p style="font-size:11px;color:#94a3b8;margin-top:4px">Point your domain to kntcrd.com with a CNAME record</p></div>';
+  df.innerHTML+='<div class="fld"><label>Custom Domain (optional)</label><input id="lc-cd" value="'+X(KCB.custom_domain)+'" placeholder="cards.mybrand.com" style="width:100%;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px"><p style="font-size:11px;color:#94a3b8;margin-top:4px">Point it here (an A record to 209.222.97.179), then press Verify in your address step</p></div>';
   df.appendChild(El("button",{"class":"btn",onclick:function(){LCSV()}},"Save Subdomain"));
   df.appendChild(El("button",{"class":"btn",onclick:function(){LCSD()}},"Save Custom Domain"));
   // Prefill the custom domain from its dedicated endpoint (was read from a settings blob only).
@@ -729,7 +734,7 @@ function MFC(data){
 
   right.appendChild(El("p",{style:"font-size:11px;color:#94a3b8;margin-bottom:6px;font-weight:600;text-transform:uppercase;letter-spacing:.05em"},"Live Preview"));
   right.appendChild(previewBox);
-  right.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin-top:6px;text-align:center"},(c.title||"Untitled")+" at kntcrd.com/"+(c.slug||"your-slug")));
+  right.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin-top:6px;text-align:center"},(c.title||"Untitled")+" at "+((KCB&&KCB.subdomain)?KCB.subdomain+".funnelswift.net/":"kntcrd.com/")+(c.slug||"your-slug")));
   // The block preview is the SAME server renderer the public page uses (POST /api/v1/kinetic/preview-blocks),
   // on the blocks currently in the editor — so a block change can be seen BEFORE it is public. The old
   // preview here was the template-gallery wireframe, which drew a lead form as a grey bar.
@@ -774,7 +779,7 @@ function MFC(data){
   var slugWrap = MF("Card address","mc-slug",c.slug||"","my-card");
   var slugInput = slugWrap.querySelector("input");
   var slugHint = El("p",{id:"mc-slug-hint",style:"font-size:11px;color:#94a3b8;margin:4px 0 0"});
-  var slugBase = "https://"+(((typeof KCB!="undefined" && KCB && KCB.subdomain) ? KCB.subdomain+".kntcrd.com" : "kntcrd.com"))+"/";
+  var slugBase = "https://"+(((typeof KCB!="undefined" && KCB && KCB.subdomain) ? KCB.subdomain+".funnelswift.net" : "kntcrd.com"))+"/";
   function normSlug(v){
     var s=String(v||"").toLowerCase(), out="";
     for(var i=0;i<s.length;i++){
@@ -1460,7 +1465,9 @@ function SC2(id){
     // Say so out loud — the tile below then shows that address — instead of rewriting a customer's
     // page link in silence (measured live 2026-11-15: the second card titled the same used to answer
     // 500, so it never got an address at all).
-    if(!id && r && r.slug && String(r.slug) !== String(d.slug))
+    if(!id && r && r.published === false)
+      showMsg((r&&r.notice)||"Saved as a draft — choose your address first, then publish.","mi");
+    else if(!id && r && r.slug && String(r.slug) !== String(d.slug))
       showMsg("That page address was already taken, so your card was published at /"+r.slug+".","mi");
     /* An EDIT says which address the card now answers on (2026-11-16). The server returns the slug
        the row actually holds after its own normalising, so the confirmation quotes the saved link
@@ -1505,8 +1512,8 @@ function LCSV(){
   m.className="msg"; m.textContent="Saving...";
   api("/api/v1/kinetic/subdomain",{method:"PUT",body:JSON.stringify({subdomain:v})}).then(function(d){
     KCB.subdomain=d.subdomain||v;
-    if($("lc-sub-preview")) $("lc-sub-preview").textContent=KCB.subdomain+".kntcrd.com/your-slug";
-    m.className="msg mk"; m.textContent="Saved — your cards are served from "+KCB.subdomain+".kntcrd.com";
+    if($("lc-sub-preview")) $("lc-sub-preview").textContent=KCB.subdomain+".funnelswift.net/your-slug";
+    m.className="msg mk"; m.textContent="Saved — your cards are served from "+KCB.subdomain+".funnelswift.net";
     setTimeout(function(){m.className="msg"},5000);
   }).catch(function(e){ m.className="msg me"; m.textContent=(e&&e.message)||"Could not save subdomain"; });
 }

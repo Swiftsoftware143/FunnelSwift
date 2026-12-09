@@ -71,6 +71,58 @@ fn meta_summary(raw: &str, max_chars: usize) -> String {
     }
 }
 
+/// The product domain every workspace's own address lives on (David, 2026-12-09 — kanban
+/// t_25c4a0d0): `<label>.funnelswift.net` is the ONE front door a new account must choose at
+/// onboarding before its first card can be published.
+const PRODUCT_DOMAIN: &str = "funnelswift.net";
+
+/// Labels on the product domain that belong to the FLEET, never to a workspace: the console, the
+/// operator console, mail hosts, the API and the apex. None of these may ever be claimed, and a
+/// request that arrives on one is not a card request. `normalize_subdomain` keeps the same names in
+/// its RESERVED list — a claim can never create one, and this list keeps the resolver honest about
+/// the ones that already exist in DNS.
+const INFRA_LABELS: [&str; 12] = [
+    "www", "app", "admin", "api", "inbox", "pmail", "mail", "email", "smtp", "status", "cdn",
+    "help",
+];
+
+/// The workspace label in `<label>.funnelswift.net`, or `None` when the host is the apex, one of the
+/// fleet's own names, another domain, or the label carries a dot (a sub-subdomain is not a workspace
+/// address).
+fn product_label(raw_host: &str) -> Option<String> {
+    let host = clean_host(raw_host);
+    let label = host.strip_suffix(&format!(".{PRODUCT_DOMAIN}"))?;
+    if label.is_empty()
+        || label.contains('.')
+        || INFRA_LABELS.contains(&label)
+        || !label
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return None;
+    }
+    Some(label.to_string())
+}
+
+/// The full public host a workspace's chosen label serves on.
+pub(crate) fn address_host(label: &str) -> String {
+    format!("{}.{PRODUCT_DOMAIN}", label.trim().to_lowercase())
+}
+
+/// The path (+ query) a visitor asked for, spelled the way the DESTINATION host answers it: a card
+/// reached through the legacy `/k/<slug>` spelling is sent on to the short `/<slug>` the card vhosts
+/// serve with a 200, so a custom-domain hop never lands on a second redirect.
+fn portable_path(path_and_query: &str) -> String {
+    let (path, query) = match path_and_query.split_once('?') {
+        Some((p, q)) => (p, format!("?{q}")),
+        None => (path_and_query, String::new()),
+    };
+    match path.strip_prefix("/k/") {
+        Some(rest) if !rest.is_empty() && !rest.contains('/') => format!("/{rest}{query}"),
+        _ => format!("{path}{query}"),
+    }
+}
+
 /// Resolve canonical URL from Host header
 /// kntcrd.com subdomain → https://{tenant}.kntcrd.com/k/{slug}
 /// funnelswift.net → 301 redirect to kntcrd.com (never canonical)
@@ -90,13 +142,21 @@ fn meta_summary(raw: &str, max_chars: usize) -> String {
 /// serves a card, so it is now the canonical for the default (`k`) card type. The other five
 /// prefixes (`/b/ /c/ /m/ /f/ /h/`) are NOT redirected by any vhost and already answer 200 at
 /// their own address, so their canonical stays exactly what they serve.
+///
+/// A WORKSPACE'S OWN PRODUCT-DOMAIN ADDRESS IS NOT A SHELL (kanban t_25c4a0d0). `<label>.funnelswift.net`
+/// now serves that workspace's card at `/` and `/<slug>` (`sites/funnelswift-address-hosts.conf`), so
+/// it names itself exactly like a custom domain does. Only the fleet's own names on the product
+/// domain — the apex, `www`, `app`, `admin`, … — stay shells whose canonical is the card domain.
 fn resolve_canonical_url(host: &str, prefix: &str, slug: &str) -> String {
     let host_clean = host.split(':').next().unwrap_or(host).to_lowercase();
-    // A funnelswift.net-family host is a SHELL (the marketing page or the app console), never a
-    // card's own home: the card's canonical address has always been its kntcrd.com one, and
-    // kntcrd.com serves the short form. Every other host (a `*.kntcrd.com` subdomain, a claimed
-    // custom domain) is the card's own home and names itself.
-    let public_host = if host_clean.ends_with("funnelswift.net") {
+    // A funnelswift.net-family SHELL is the marketing page or the app console, never a card's own
+    // home. A workspace's chosen address (`<label>.funnelswift.net`) IS a card home and names
+    // itself. Every other host (a `*.kntcrd.com` subdomain, a claimed custom domain) is the card's
+    // own home and names itself.
+    let public_host = if host_clean == PRODUCT_DOMAIN
+        || (host_clean.ends_with(&format!(".{PRODUCT_DOMAIN}"))
+            && product_label(&host_clean).is_none())
+    {
         "kntcrd.com".to_string()
     } else {
         host_clean
@@ -192,9 +252,39 @@ pub(crate) async fn host_claim(state: &AppState, raw_host: &str) -> Option<(uuid
     if host.is_empty()
         || host == "localhost"
         || host.parse::<std::net::IpAddr>().is_ok()
-        || host == "funnelswift.net"
-        || host.ends_with(".funnelswift.net")
+        || host == PRODUCT_DOMAIN
     {
+        return None;
+    }
+    // A WORKSPACE'S OWN ADDRESS ON THE PRODUCT DOMAIN (David, 2026-12-09 — kanban t_25c4a0d0):
+    // `<label>.funnelswift.net`, where `label` is the address the account chose at onboarding.
+    // The live setting answers first; a RETIRED address (a rename inside the last 12 months) still
+    // resolves to its workspace so the visitor can be redirected to the address that is live now.
+    if let Some(label) = product_label(&host) {
+        if let Ok(Some(row)) = sqlx::query_as::<_, (uuid::Uuid, String)>(
+            "SELECT tenant_id, lower(value #>> '{}') FROM tenant_settings \
+             WHERE key = 'subdomain' AND lower(value #>> '{}') = $1 LIMIT 1",
+        )
+        .bind(&label)
+        .fetch_optional(&state.pool)
+        .await
+        {
+            return Some(row);
+        }
+        return sqlx::query_as::<_, (uuid::Uuid, String)>(
+            "SELECT tenant_id, host FROM tenant_address_aliases \
+             WHERE host = $1 AND kind = 'subdomain' AND expires_at > now() LIMIT 1",
+        )
+        .bind(&host)
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten()
+        .map(|(tenant_id, _)| (tenant_id, label));
+    }
+    // Every other funnelswift.net host is the fleet's own (apex, www/app/admin/mail…) — never a
+    // workspace's card home.
+    if host.ends_with(&format!(".{PRODUCT_DOMAIN}")) {
         return None;
     }
     match host.strip_suffix(".kntcrd.com") {
@@ -219,6 +309,86 @@ pub(crate) async fn host_claim(state: &AppState, raw_host: &str) -> Option<(uuid
         .await
         .ok()
         .flatten(),
+    }
+}
+
+/// The address a workspace has LIVE on the product domain right now (`tenant_settings.subdomain`).
+pub(crate) async fn live_subdomain(state: &AppState, tenant_id: uuid::Uuid) -> Option<String> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT lower(value #>> '{}') FROM tenant_settings \
+         WHERE tenant_id = $1 AND key = 'subdomain' AND COALESCE(value #>> '{}', '') <> ''",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten()
+}
+
+/// The workspace's custom domain AS THE APPLICABLE CLAIM SEES IT: `Some(host)` only when the domain
+/// is stored AND the workspace has proved it points here (`custom_domain_status = 'verified'`).
+async fn verified_custom_domain(state: &AppState, tenant_id: uuid::Uuid) -> Option<String> {
+    let status: Option<String> = sqlx::query_scalar::<_, String>(
+        "SELECT value #>> '{}' FROM tenant_settings WHERE tenant_id = $1 AND key = 'custom_domain_status'",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
+    if status.as_deref() != Some("verified") {
+        return None;
+    }
+    sqlx::query_scalar::<_, String>(
+        "SELECT lower(value #>> '{}') FROM tenant_settings \
+         WHERE tenant_id = $1 AND key = 'custom_domain' AND COALESCE(value #>> '{}', '') <> ''",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten()
+}
+
+/// WHERE A PRODUCT-DOMAIN VISITOR SHOULD BE SENT INSTEAD (kanban t_25c4a0d0). One rule, one owner:
+///
+///   * a RETIRED address (`<old-label>.funnelswift.net`, kept 12 months after a rename) → the
+///     workspace's live address, 302 while the alias lasts;
+///   * a LIVE address whose workspace has a VERIFIED custom domain → that custom domain, 301, the
+///     same path.
+///
+/// `None` means "serve this request here". Anything that is not a workspace address on the product
+/// domain (the console, mail hosts, a custom domain's own traffic, every other fleet host) is never
+/// redirected by this function, so the rule cannot bounce a card off its own canonical host.
+pub(crate) async fn account_redirect(
+    state: &AppState,
+    raw_host: &str,
+    path_and_query: &str,
+) -> Option<(axum::http::StatusCode, String)> {
+    let host = clean_host(raw_host);
+    let label = product_label(&host)?;
+    let (tenant_id, _) = host_claim(state, &host).await?;
+    let live = live_subdomain(state, tenant_id).await;
+    match live {
+        Some(current) if current != label => {
+            // A retired address: 302 (temporary by definition) onto the address that answers now.
+            Some((
+                axum::http::StatusCode::MOVED_PERMANENTLY,
+                format!(
+                    "https://{}{}",
+                    address_host(&current),
+                    portable_path(path_and_query)
+                ),
+            ))
+        }
+        _ => verified_custom_domain(state, tenant_id)
+            .await
+            .map(|domain| {
+                (
+                    axum::http::StatusCode::MOVED_PERMANENTLY,
+                    format!("https://{}{}", domain, portable_path(path_and_query)),
+                )
+            }),
     }
 }
 
@@ -462,6 +632,12 @@ pub async fn create_card(
         .parse()
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
     check_card_text(&body)?;
+    // AN ACCOUNT HAS AN ADDRESS BEFORE IT HAS A PUBLIC CARD (David, 2026-12-09 — kanban t_25c4a0d0).
+    // The editor is the account's workbench, so a card can still be BUILT without an address — but a
+    // card created before one is chosen is stored as a DRAFT (`is_active = false`): nothing public
+    // exists at an address the account does not own yet, and the response says exactly that in one
+    // sentence rather than pretending the page is live.
+    let publish_ready = live_subdomain(&state, tenant_id).await.is_some();
     let id = Uuid::new_v4();
     // A card needs a TITLE. This defaulted a missing one to "New Card", so an empty body minted a
     // real card (measured live 2026-10-28: `POST /api/v1/kinetic/cards {}` -> 201, row "New Card",
@@ -707,10 +883,11 @@ pub async fn create_card(
     let mut outcome: Option<(StatusCode, Value)> = None;
     let mut last_err: Option<sqlx::Error> = None;
     for _attempt in 0..3u32 {
-        let insert = sqlx::query("INSERT INTO kinetic_cards (id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, is_active) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,true)")
+        let insert = sqlx::query("INSERT INTO kinetic_cards (id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, is_active) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)")
             .bind(id).bind(tenant_id).bind(id).bind(title).bind(&attempt_slug).bind(&bio).bind(bg_color).bind(accent_color).bind(text_color).bind(button_bg_color).bind(button_text_color).bind(&template_type).bind(&tagline).bind(&meta_desc).bind(avatar).bind(&blocks).bind(theme).bind(video_provider).bind(video_id)
             .bind(&socials[0]).bind(&socials[1]).bind(&socials[2]).bind(&socials[3]).bind(&socials[4]).bind(&socials[5])
             .bind(scheme).bind(base_color).bind(gradient_type).bind(gradient_from).bind(gradient_to).bind(pattern).bind(motion)
+            .bind(publish_ready)
             .execute(&state.pool)
             .await;
         match insert {
@@ -718,7 +895,14 @@ pub async fn create_card(
                 outcome = Some((
                     StatusCode::CREATED,
                     json!({"id": id, "slug": attempt_slug, "message": "Card created",
-                           "blocks": block_count}),
+                    "blocks": block_count,
+                    // The card exists; whether it is PUBLIC depends on the account address
+                    // (kanban t_25c4a0d0). Stated on the response so the editor can show the
+                    // draft badge and the one-sentence reason without a second round trip.
+                    "published": publish_ready,
+                    "notice": if publish_ready { Value::Null } else {
+                        json!("Saved as a draft. Choose your address first — your card's public link starts with it.")
+                    }}),
                 ));
                 break;
             }
@@ -900,6 +1084,14 @@ pub async fn update_card(
             ))
         }
     };
+    // PUBLISHING NEEDS AN ADDRESS (David, 2026-12-09 — kanban t_25c4a0d0). Every card link is public,
+    // so a card cannot go (or come back) live at a name the account has not chosen. The refusal is a
+    // sentence the console prints verbatim, never a generic 400: it names the step that is missing.
+    if is_active_change == Some(true) && live_subdomain(&state, tenant_id).await.is_none() {
+        return Err(AppError::Conflict(
+            "Choose your address before publishing — every card link starts with it, and this account has not picked one yet.".into(),
+        ));
+    }
     // ── Colour-scheme model + surface treatments (David 2026-12-05) — same vocabulary as create ──
     // An ABSENT key leaves the column alone (COALESCE below) and an explicit "" or null CLEARS it,
     // exactly like every other optional field on this route. Binding "" for an absent key wiped a
@@ -1677,7 +1869,7 @@ pub(crate) async fn normalize_subdomain(
     // Reserved names: hostnames that already mean something on kntcrd.com (or would break the
     // zone) must never be claimable by a tenant — otherwise a user could take `www`/`admin`
     // and shadow infrastructure hostnames.
-    const RESERVED: [&str; 24] = [
+    const RESERVED: [&str; 27] = [
         "www",
         "admin",
         "api",
@@ -1702,6 +1894,12 @@ pub(crate) async fn normalize_subdomain(
         "dev",
         "kntcrd",
         "funnelswift",
+        // The product domain's own MAIL and console hosts (kanban t_25c4a0d0): claiming one would
+        // shadow a hostname the fleet already answers on (the private inbox, the mail UI and the
+        // mailgun CNAME), so they are reserved exactly like `www` and `app`.
+        "inbox",
+        "pmail",
+        "email",
     ];
     if RESERVED.contains(&val.as_str()) {
         return Err(AppError::Conflict(format!(
@@ -1718,6 +1916,22 @@ pub(crate) async fn normalize_subdomain(
     .await?;
     if taken {
         return Err(AppError::Conflict("Subdomain already in use".into()));
+    }
+    // A RETIRED ADDRESS IS STILL SOMEBODY'S (kanban t_25c4a0d0): a rename keeps the old address
+    // answering for 12 months, so another workspace cannot take it during that window — the old
+    // links would silently start rendering a different account's page. Re-claiming YOUR OWN retired
+    // address is fine and is handled by the caller (it clears the alias row).
+    let retired: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM tenant_address_aliases WHERE host = $1 AND tenant_id <> $2)",
+    )
+    .bind(address_host(&val))
+    .bind(tenant_id)
+    .fetch_one(pool)
+    .await?;
+    if retired {
+        return Err(AppError::Conflict(format!(
+            "'{val}' belonged to another account in the last 12 months — pick another address"
+        )));
     }
     Ok(val)
 }
@@ -1737,6 +1951,39 @@ pub async fn set_subdomain(
         body["subdomain"].as_str().unwrap_or(""),
     )
     .await?;
+    // THE PREVIOUS ADDRESS IS RETIRED, NOT DELETED (David, 2026-12-09 — kanban t_25c4a0d0). A rename
+    // keeps the old hostname answering for 12 months: a card printed, a DM sent or a QR code taped to
+    // a counter outlives a rename by years, and each of those is a stranger following a link. The row
+    // is what `host_claim` reads to resolve the old host to THIS workspace so the visitor can be sent
+    // on to the address that is live now.
+    let previous: Option<String> = sqlx::query_scalar::<_, String>(
+        "SELECT lower(value #>> '{}') FROM tenant_settings \
+         WHERE tenant_id = $1 AND key = 'subdomain' AND COALESCE(value #>> '{}', '') <> ''",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    if let Some(old) = previous.as_deref() {
+        if old != val {
+            sqlx::query(
+                "INSERT INTO tenant_address_aliases (host, tenant_id, kind, expires_at) \
+                 VALUES ($1, $2, 'subdomain', now() + interval '12 months') \
+                 ON CONFLICT (host) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, \
+                     expires_at = EXCLUDED.expires_at",
+            )
+            .bind(address_host(old))
+            .bind(tenant_id)
+            .execute(&state.pool)
+            .await?;
+        }
+    }
+    // Re-claiming THIS workspace's own retired name revives it; the alias row would otherwise keep
+    // redirecting the live address to itself.
+    sqlx::query("DELETE FROM tenant_address_aliases WHERE host = $1 AND tenant_id = $2")
+        .bind(address_host(&val))
+        .bind(tenant_id)
+        .execute(&state.pool)
+        .await?;
     sqlx::query(
         "INSERT INTO tenant_settings (id, tenant_id, key, value, created_at, updated_at)
          VALUES ($1,$2,'subdomain', to_jsonb($3::text), NOW(), NOW())
@@ -1747,9 +1994,126 @@ pub async fn set_subdomain(
     .bind(&val)
     .execute(&state.pool)
     .await?;
-    Ok(Json(
-        json!({"message": "Saved", "subdomain": val, "url": format!("https://{val}.kntcrd.com")}),
-    ))
+    Ok(Json(json!({
+        "message": "Saved",
+        "subdomain": val,
+        // The account's ONE public address (David, 2026-12-09). The old kntcrd.com card host keeps
+        // serving the same cards, so both are stated — but the address to print is this one.
+        "url": format!("https://{}.{}", val, PRODUCT_DOMAIN),
+        "card_domain_url": format!("https://{val}.kntcrd.com"),
+        "previous": previous.filter(|p| *p != val),
+        "retired_for_months": 12,
+        "published_ready": true
+    })))
+}
+
+/// `GET /api/v1/kinetic/subdomain/availability?value=<label>` — the onboarding step's live check.
+///
+/// The SAME validator the save uses (`normalize_subdomain`), so the screen can never say "available"
+/// for a name the save would then refuse: reserved words, the 3-63 charset rule, another workspace's
+/// live address and another workspace's 12-month retired address all answer here in one sentence.
+pub async fn check_subdomain_availability(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> AppResult<Json<Value>> {
+    let tenant_id: Uuid = auth
+        .tenant_id
+        .parse()
+        .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
+    let raw = q.get("value").map(String::as_str).unwrap_or("");
+    match normalize_subdomain(&state.pool, tenant_id, raw).await {
+        Ok(val) => Ok(Json(json!({
+            "available": true,
+            "subdomain": val,
+            "url": format!("https://{}.{}", val, PRODUCT_DOMAIN)
+        }))),
+        // "Not available" is an ANSWER, not a server fault: 200 with the sentence, so a live-preview
+        // field can render it as it types instead of treating every keystroke as an error.
+        Err(AppError::Conflict(reason)) => Ok(Json(json!({
+            "available": false,
+            "reason": reason
+        }))),
+        Err(AppError::BadRequest(reason)) => Ok(Json(json!({
+            "available": false,
+            "reason": reason
+        }))),
+        Err(other) => Err(other),
+    }
+}
+
+/// `GET /api/v1/kinetic/address` — the ONE read the onboarding step and the Settings screen share.
+///
+/// It answers the whole address story in a single round trip: the workspace's chosen label, the URL
+/// to print, whether it is set, a suggestion derived from the workspace name (so a new account is one
+/// click from a sane address), the custom domain and its verification state, and what is still
+/// missing before a card can be published.
+pub async fn get_address(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<Value>> {
+    let tenant_id: Uuid = auth
+        .tenant_id
+        .parse()
+        .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
+    let settings = sqlx::query_as::<_, (String, String)>(
+        "SELECT key, COALESCE(value #>> '{}', '') FROM tenant_settings WHERE tenant_id = $1 \
+         AND key IN ('subdomain','custom_domain','custom_domain_status','custom_domain_checked_at')",
+    )
+    .bind(tenant_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let get = |k: &str| {
+        settings
+            .iter()
+            .find(|(key, _)| key == k)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
+    // The suggestion is the workspace's own name, folded to the address shape the validator accepts
+    // (lower case, runs of anything else → one hyphen, 3-40 chars, never a reserved word — a reserved
+    // result falls back to `<slug>-hq` and finally to a neutral label).
+    let name: String = sqlx::query_scalar("SELECT name FROM tenants WHERE id = $1")
+        .bind(tenant_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .unwrap_or_default();
+    let mut suggested: String = normalise_card_slug(&name).chars().take(40).collect();
+    if suggested.chars().count() < 3 {
+        suggested = "my-account".to_string();
+    }
+    if normalize_subdomain(&state.pool, tenant_id, &suggested)
+        .await
+        .is_err()
+    {
+        let alt = format!("{suggested}-hq");
+        if normalize_subdomain(&state.pool, tenant_id, &alt)
+            .await
+            .is_ok()
+        {
+            suggested = alt;
+        }
+    }
+    let subdomain = get("subdomain");
+    let custom = get("custom_domain");
+    let custom_status = match get("custom_domain_status").as_str() {
+        "verified" => "verified",
+        "failed" => "failed",
+        "" if custom.is_empty() => "none",
+        _ => "pending",
+    };
+    Ok(Json(json!({
+        "subdomain": subdomain,
+        "url": if subdomain.is_empty() { Value::Null } else { json!(format!("https://{}.{}", subdomain, PRODUCT_DOMAIN)) },
+        "card_domain_url": if subdomain.is_empty() { Value::Null } else { json!(format!("https://{subdomain}.kntcrd.com")) },
+        "is_set": !subdomain.is_empty(),
+        "suggested": suggested,
+        "product_domain": PRODUCT_DOMAIN,
+        "custom_domain": if custom.is_empty() { Value::Null } else { json!(custom) },
+        "custom_domain_status": custom_status,
+        "custom_domain_checked_at": get("custom_domain_checked_at"),
+        "can_publish": !subdomain.is_empty(),
+        "publish_blocked_reason": if subdomain.is_empty() {
+            json!("Choose your address first — every card link starts with it.")
+        } else { Value::Null }
+    })))
 }
 pub async fn get_custom_domain(
     auth: AuthUser,
@@ -1800,16 +2164,90 @@ pub async fn set_custom_domain(
         )
         .await?;
     }
-    let val = body["custom_domain"].as_str().unwrap_or("");
+    let val = body["custom_domain"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
     if !val.is_empty()
         && (val.contains("://")
             || val.contains('/')
             || !val.contains('.')
             || val.starts_with('.')
-            || val.ends_with('.'))
+            || val.ends_with('.')
+            || val.parse::<std::net::IpAddr>().is_ok()
+            || !val
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.'))
     {
         return Err(AppError::BadRequest("Invalid custom domain".into()));
     }
+    // OUR OWN HOSTS ARE NOT A CUSTOMER'S TO CLAIM (kanban t_25c4a0d0): a workspace cannot point
+    // `funnelswift.net` or the card domain at itself — those are the fleet's addresses, and the
+    // reconciler would try to write a DNS record over the zone that serves this app.
+    if val == PRODUCT_DOMAIN
+        || val.ends_with(&format!(".{PRODUCT_DOMAIN}"))
+        || val == "kntcrd.com"
+        || val.ends_with(".kntcrd.com")
+    {
+        return Err(AppError::Conflict(
+            "That address belongs to FunnelSwift — use a domain you own.".into(),
+        ));
+    }
+    // ONE DOMAIN, ONE ACCOUNT (kanban t_25c4a0d0). Without this, a second workspace could type the
+    // first one's LIVE domain: the cron would see the name already points here, and the second
+    // account would start receiving the first one's card traffic. First claim wins; the row is the
+    // guard (the partial unique index in migration 168 backs it against a race).
+    if !val.is_empty() {
+        let held: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM tenant_settings WHERE key = 'custom_domain' \
+             AND lower(value #>> '{}') = $1 AND tenant_id <> $2)",
+        )
+        .bind(&val)
+        .bind(tenant_id)
+        .fetch_one(&state.pool)
+        .await?;
+        if held {
+            return Err(AppError::Conflict(
+                "That domain already belongs to another account.".into(),
+            ));
+        }
+    }
+    if val.is_empty() {
+        // CLEARING is a legitimate edit: the domain leaves the account and nothing else changes.
+        sqlx::query(
+            "INSERT INTO tenant_settings (id, tenant_id, key, value, created_at, updated_at)
+             VALUES ($1,$2,'custom_domain', to_jsonb(''::text), NOW(), NOW())
+             ON CONFLICT (tenant_id, key) DO UPDATE SET value = to_jsonb(''::text), updated_at = NOW()",
+        )
+        .bind(Uuid::new_v4())
+        .bind(tenant_id)
+        .execute(&state.pool)
+        .await?;
+        for key in [
+            "custom_domain_status",
+            "custom_domain_token",
+            "custom_domain_checked_at",
+        ] {
+            sqlx::query(
+                "INSERT INTO tenant_settings (id, tenant_id, key, value, created_at, updated_at)
+                 VALUES ($1,$2,$3, to_jsonb(''::text), NOW(), NOW())
+                 ON CONFLICT (tenant_id, key) DO UPDATE SET value = to_jsonb(''::text), updated_at = NOW()",
+            )
+            .bind(Uuid::new_v4())
+            .bind(tenant_id)
+            .bind(key)
+            .execute(&state.pool)
+            .await?;
+        }
+        return Ok(Json(
+            json!({"message": "Custom domain cleared", "custom_domain": ""}),
+        ));
+    }
+    // A pending claim starts UNVERIFIED, with its own token: verification is a live HTTPS read of
+    // `https://<domain>/api/v1/public/address-token` (see `verify_custom_domain`), which proves DNS,
+    // TLS and this workspace's routing in one request. Nothing about the card changes until it passes.
+    let token = format!("fsv-{}", Uuid::new_v4().simple());
     sqlx::query(
         "INSERT INTO tenant_settings (id, tenant_id, key, value, created_at, updated_at)
          VALUES ($1,$2,'custom_domain', to_jsonb($3::text), NOW(), NOW())
@@ -1817,10 +2255,170 @@ pub async fn set_custom_domain(
     )
     .bind(Uuid::new_v4())
     .bind(tenant_id)
-    .bind(val)
+    .bind(&val)
     .execute(&state.pool)
     .await?;
-    Ok(Json(json!({"message": "Saved", "custom_domain": val})))
+    for (key, value) in [
+        ("custom_domain_status", "pending"),
+        ("custom_domain_token", token.as_str()),
+        ("custom_domain_checked_at", ""),
+    ] {
+        sqlx::query(
+            "INSERT INTO tenant_settings (id, tenant_id, key, value, created_at, updated_at)
+             VALUES ($1,$2,$3, to_jsonb($4::text), NOW(), NOW())
+             ON CONFLICT (tenant_id, key) DO UPDATE SET value = to_jsonb($4::text), updated_at = NOW()",
+        )
+        .bind(Uuid::new_v4())
+        .bind(tenant_id)
+        .bind(key)
+        .bind(value)
+        .execute(&state.pool)
+        .await?;
+    }
+    Ok(Json(json!({
+        "message": "Saved — now point the domain here, then press Verify",
+        "custom_domain": val,
+        "status": "pending",
+        // What the customer (or the fleet's own reconciler, when the zone is in our Cloudflare
+        // account) must make true before Verify can pass.
+        "records": {
+            "a": {"type": "A", "name": val, "value": "209.222.97.179", "proxied": true},
+            "note": "If this domain's DNS is managed by us, we add the record for you. Otherwise add the A record above, wait for DNS, then press Verify."
+        }
+    })))
+}
+
+/// `POST /api/v1/kinetic/custom-domain/verify` — prove the domain points HERE, live.
+///
+/// DNS alone cannot answer this on this fleet: every customer zone is Cloudflare-proxied, so an A
+/// lookup returns Cloudflare's edge, not this box. The honest proof is the round trip: fetch
+/// `https://<domain>/api/v1/public/address-token` and check it carries THIS workspace's token. That
+/// single request proves the name resolves to us, TLS to the visitor is valid, the vhost serves the
+/// app, and the app resolved the workspace from that hostname.
+pub async fn verify_custom_domain(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Value>> {
+    let tenant_id: Uuid = auth
+        .tenant_id
+        .parse()
+        .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
+    let domain: Option<String> = sqlx::query_scalar(
+        "SELECT lower(value #>> '{}') FROM tenant_settings \
+         WHERE tenant_id = $1 AND key = 'custom_domain' AND COALESCE(value #>> '{}', '') <> ''",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(domain) = domain else {
+        return Err(AppError::BadRequest(
+            "Add your domain first, then press Verify.".into(),
+        ));
+    };
+    let mut token: Option<String> = sqlx::query_scalar(
+        "SELECT value #>> '{}' FROM tenant_settings WHERE tenant_id = $1 AND key = 'custom_domain_token'",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    if token.as_deref().unwrap_or("").is_empty() {
+        let fresh = format!("fsv-{}", Uuid::new_v4().simple());
+        sqlx::query(
+            "INSERT INTO tenant_settings (id, tenant_id, key, value, created_at, updated_at)
+             VALUES ($1,$2,'custom_domain_token', to_jsonb($3::text), NOW(), NOW())
+             ON CONFLICT (tenant_id, key) DO UPDATE SET value = to_jsonb($3::text), updated_at = NOW()",
+        )
+        .bind(Uuid::new_v4())
+        .bind(tenant_id)
+        .bind(&fresh)
+        .execute(&state.pool)
+        .await?;
+        token = Some(fresh);
+    }
+    let expected = token.unwrap_or_default();
+    let url = format!("https://{domain}/api/v1/public/address-token");
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()?;
+    let answer = client.get(&url).send().await;
+    let (status, detail) = match answer {
+        Ok(resp) if resp.status().is_success() => {
+            let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+            if body["token"].as_str() == Some(expected.as_str()) {
+                ("verified", "Your domain answers here with this workspace's token.")
+            } else {
+                (
+                    "failed",
+                    "The domain answers, but it is serving a different workspace. Check that it is added in this account only.",
+                )
+            }
+        }
+        Ok(resp) => (
+            "failed",
+            match resp.status().as_u16() {
+                404 => "The domain answers, but not with this workspace. Wait for DNS/our setup, then try again.",
+                _ => "The domain answered, but not with this workspace's address service. Try again in a few minutes.",
+            },
+        ),
+        Err(_) => (
+            "failed",
+            "The domain is not answering yet. Point it here (or wait for our automatic setup), then press Verify again.",
+        ),
+    };
+    let checked_at = chrono::Utc::now().to_rfc3339();
+    for (key, value) in [
+        ("custom_domain_status", status),
+        ("custom_domain_checked_at", checked_at.as_str()),
+    ] {
+        sqlx::query(
+            "INSERT INTO tenant_settings (id, tenant_id, key, value, created_at, updated_at)
+             VALUES ($1,$2,$3, to_jsonb($4::text), NOW(), NOW())
+             ON CONFLICT (tenant_id, key) DO UPDATE SET value = to_jsonb($4::text), updated_at = NOW()",
+        )
+        .bind(Uuid::new_v4())
+        .bind(tenant_id)
+        .bind(key)
+        .bind(value)
+        .execute(&state.pool)
+        .await?;
+    }
+    Ok(Json(json!({
+        "status": status,
+        "detail": detail,
+        "custom_domain": domain,
+        // The product-domain address starts redirecting to the custom domain the moment this says
+        // `verified` — that is the whole point of adding one.
+        "subdomain_redirects": status == "verified"
+    })))
+}
+
+/// The verification token, served on every host that claims a workspace
+/// (`GET /api/v1/public/address-token`). Public BY CONSTRUCTION and deliberately small: the value is
+/// an opaque random token for the workspace the request host belongs to, and knowing it proves
+/// nothing except that the caller can reach that hostname. The custom-domain verifier compares it
+/// to the token stored for the claiming workspace.
+pub async fn address_token(
+    axum::extract::Host(host): axum::extract::Host,
+    State(state): State<AppState>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if let Some((tenant_id, _)) = host_claim(&state, &host).await {
+        if let Ok(Some(token)) = sqlx::query_scalar::<_, String>(
+            "SELECT value #>> '{}' FROM tenant_settings \
+             WHERE tenant_id = $1 AND key = 'custom_domain_token' AND COALESCE(value #>> '{}', '') <> ''",
+        )
+        .bind(tenant_id)
+        .fetch_optional(&state.pool)
+        .await
+        {
+            return axum::Json(json!({"token": token})).into_response();
+        }
+    }
+    (
+        StatusCode::NOT_FOUND,
+        axum::Json(json!({"error": "No address service here"})),
+    )
+        .into_response()
 }
 
 pub async fn get_site_meta(
@@ -1910,6 +2508,24 @@ pub async fn render_card(
     State(state): State<AppState>,
 ) -> axum::response::Response {
     use sqlx::Row;
+    // THE ADDRESS ANSWERS ON THE HOST IT WAS CHOSEN FOR (kanban t_25c4a0d0). Two redirects, both
+    // about the workspace's address rather than the card: a retired address sends the visitor to the
+    // address that is live now, and a verified CUSTOM DOMAIN takes precedence over the product-domain
+    // one (the subdomain's job becomes "point at the customer's own domain"). Neither fires on a
+    // custom domain's own traffic or on any fleet host, so there is no way to bounce off canonical.
+    if let Some((status, target)) = account_redirect(&state, &host, &uri.to_string()).await {
+        let mut resp = axum::response::Response::builder()
+            .status(status)
+            .header(axum::http::header::LOCATION, target)
+            .body(axum::body::Body::empty())
+            .unwrap_or_else(|_| axum::response::Response::new(axum::body::Body::empty()));
+        // A short-lived redirect must not be cached by the edge for the hours Cloudflare keeps a 301.
+        resp.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
+        return resp;
+    }
     // Extract URL prefix (k/b/c/m/f/h) from the request path
     let path = uri.path().to_string();
     let prefix = path.split('/').nth(1).unwrap_or("k");

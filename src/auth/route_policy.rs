@@ -295,6 +295,10 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // no JWT; the handler issues the HMAC for the card's *current* gate configuration only (an
     // unconfigured gate is refused).
     "/api/v1/kinetic/cards/:id/gate",
+    // The address verifier's own token (kanban t_25c4a0d0). Public BY CONSTRUCTION: it answers only
+    // on a hostname that already claims a workspace, with that workspace's opaque random token, and
+    // it is the proof a custom-domain verification compares against. No card data, no ids, no PII.
+    "/api/v1/public/address-token",
     // --- inbound webhooks (their own signature / shared key is the credential) --
     // The fleet's sibling apps (WorkflowSwift, ADASwift, missedcallrespondr) post conversions here
     // and carry no JWT; the handler gates itself on `x-internal-key`.
@@ -706,7 +710,14 @@ mod tests {
             // workspace, and the handler writes one inbox row and answers 202). The private seven all
             // take the tenant from the credential. 281 mounts, 281 unique, 249 on the API surface,
             // 27 public, 3 internal, 219 private, 32 served.
-            (281, 281, 249, 27, 3, 219, 32),
+            // 2026-12-09 (kanban t_25c4a0d0, the account address): +4 mounted API routes — three
+            // PRIVATE (`GET /api/v1/kinetic/address`, `GET /api/v1/kinetic/subdomain/availability`,
+            // `POST /api/v1/kinetic/custom-domain/verify`: every one takes the workspace from the
+            // credential) and one PUBLIC (`GET /api/v1/public/address-token`, the custom-domain
+            // verifier's own token, which answers only on a hostname that already claims a
+            // workspace). 285 mounts, 285 unique, 253 on the API surface, 28 public, 3 internal,
+            // 222 private, 32 served.
+            (285, 285, 253, 28, 3, 222, 32),
             "the census in the module docs no longer matches the router"
         );
     }
