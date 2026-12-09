@@ -2592,6 +2592,19 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 .s-icon:hover{{background:rgba(255,255,255,.15);border-color:rgba(255,255,255,.25)}}
 .branding-badge{{position:absolute;bottom:16px;right:16px;font-size:11px;padding:6px 14px;border-radius:100px;background:rgba(255,255,255,.1);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);color:{text};text-decoration:none;z-index:10;transition:all .2s;font-weight:600;letter-spacing:.3px}}
 .branding-badge:hover{{background:rgba(255,255,255,.18);border-color:{accent};color:{accent};transform:translateY(-1px);box-shadow:0 4px 16px {accent}33}}
+.socials .s-icon{{animation:fadeIn .5s ease-out both}}
+.socials .s-icon:nth-child(2){{animation-delay:.06s}}
+.socials .s-icon:nth-child(3){{animation-delay:.12s}}
+.socials .s-icon:nth-child(4){{animation-delay:.18s}}
+.socials .s-icon:nth-child(5){{animation-delay:.24s}}
+.socials .s-icon:nth-child(6){{animation-delay:.30s}}
+/* Respect the visitor's own motion setting: an accessibility requirement, not an option.
+   The pulsing avatar is the worst offender for motion-sensitive visitors. */
+@media (prefers-reduced-motion: reduce){{
+  .card,.av,.socials .s-icon{{animation:none!important}}
+  .cta,.s-icon,.branding-badge{{transition:none!important}}
+  .cta:hover{{transform:none}}
+}}
 @keyframes fadeIn{{from{{opacity:0;transform:translateY(16px)}}to{{opacity:1;transform:translateY(0)}}}}
 @keyframes pulse-glow{{0%,100%{{box-shadow:0 0 0 4px {accent},0 0 24px {accent}66}}50%{{box-shadow:0 0 0 5px {accent},0 0 36px {accent}88}}}}
 {blocks_css}</style>
