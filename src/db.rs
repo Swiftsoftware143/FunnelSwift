@@ -380,7 +380,7 @@ impl Database {
     /// is a security regression the operator must see, not a reason to take customer traffic down
     /// mid-deploy; the fleet watchdog and `scripts/arch/cross-tenant-rls-test.sh` fail on it.
     pub async fn verify_rls_posture(&self) -> RlsPosture {
-        let row: std::result::Result<Option<(Option<String>, Option<String>, i64, i64)>, sqlx::Error> =
+        let row: std::result::Result<Option<(Option<String>, Option<String>, i64, i64, Option<String>)>, sqlx::Error> =
             sqlx::query_as(
                 "WITH tenant_tables AS (
                      SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
@@ -403,18 +403,38 @@ impl Database {
                                                                                 AS policyless,
                    (SELECT count(*) FROM tenant_tables)                         AS tables,
                    (SELECT count(*) FROM tenant_tables
-                     WHERE relrowsecurity AND relforcerowsecurity)              AS guarded",
+                     WHERE relrowsecurity AND relforcerowsecurity)              AS guarded,
+                   -- A MISSING-tenant_id ARM: a table that carries a tenant-shaped reference
+                   -- (tenant_ref / aid / account_id / account_tenant_id / owner_tenant_id /
+                   -- referred_tenant_id) but has no `tenant_id` column is a tenant table the RLS
+                   -- loop above cannot see. Every such column is scoped today; a new one is a
+                   -- table shipping with no database-side tenant boundary.
+                   (SELECT string_agg(c.relname, ', ' ORDER BY c.relname)
+                      FROM pg_class c
+                      JOIN pg_namespace n ON n.oid = c.relnamespace
+                     WHERE n.nspname = 'public' AND c.relkind = 'r'
+                       AND EXISTS (SELECT 1 FROM information_schema.columns ic
+                                    WHERE ic.table_schema = 'public'
+                                      AND ic.table_name = c.relname
+                                      AND ic.column_name IN ('tenant_ref', 'aid', 'account_id',
+                                                             'account_tenant_id', 'owner_tenant_id',
+                                                             'referred_tenant_id'))
+                       AND NOT EXISTS (SELECT 1 FROM information_schema.columns ic2
+                                        WHERE ic2.table_schema = 'public'
+                                          AND ic2.table_name = c.relname
+                                          AND ic2.column_name = 'tenant_id'))        AS unscoped",
             )
             .fetch_optional(&self.owner_pool)
             .await;
 
         match row {
-            Ok(Some((unprotected, policyless, tables, guarded))) => {
+            Ok(Some((unprotected, policyless, tables, guarded, unscoped))) => {
                 let posture = RlsPosture {
                     tables: tables.max(0) as u64,
                     guarded: guarded.max(0) as u64,
                     unprotected: unprotected.clone().unwrap_or_default(),
                     policyless: policyless.clone().unwrap_or_default(),
+                    unscoped: unscoped.clone().unwrap_or_default(),
                     unknown: false,
                 };
                 if posture.is_clean() {
@@ -428,7 +448,9 @@ impl Database {
                         guarded = posture.guarded,
                         unprotected = %if posture.unprotected.is_empty() { "none" } else { &posture.unprotected },
                         policyless = %if posture.policyless.is_empty() { "none" } else { &posture.policyless },
-                        "RLS-GATE FAILED: tenant tables without ENABLE+FORCE RLS or without a policy \
+                        no_tenant_id = %if posture.unscoped.is_empty() { "none" } else { &posture.unscoped },
+                        "RLS-GATE FAILED: tenant tables without ENABLE+FORCE RLS, without a policy, \
+                         or carrying a tenant reference but NO tenant_id \
                          — row-level tenant separation is NOT enforced on them (run migrations/170_rls_tenant_isolation.sql)"
                     );
                 }
@@ -455,6 +477,8 @@ pub struct RlsPosture {
     pub unprotected: String,
     /// Comma-joined tables with RLS but no policy (empty = none).
     pub policyless: String,
+    /// Comma-joined tables carrying a tenant-shaped reference but NO `tenant_id` (empty = none).
+    pub unscoped: String,
     pub unknown: bool,
 }
 
@@ -471,6 +495,7 @@ impl RlsPosture {
             && self.tables > 0
             && self.unprotected.is_empty()
             && self.policyless.is_empty()
+            && self.unscoped.is_empty()
     }
 }
 
