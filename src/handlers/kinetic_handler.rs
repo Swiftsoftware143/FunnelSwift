@@ -359,7 +359,7 @@ pub async fn list_cards(
         .parse()
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
     let rows = sqlx::query(
-        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, created_at, updated_at FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
+        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, created_at, updated_at FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
     ).bind(tenant_id).fetch_all(&state.pool).await?;
     use sqlx::Row;
     let cards: Vec<Value> = rows.iter().map(|r| json!({
@@ -378,6 +378,12 @@ pub async fn list_cards(
         "gradient_from": r.try_get::<Option<String>, _>("gradient_from").unwrap_or_default(),
         "gradient_to": r.try_get::<Option<String>, _>("gradient_to").unwrap_or_default(),
         "pattern": r.try_get::<Option<String>, _>("pattern").unwrap_or_default(),
+        // The editor's Motion select prefills from this (kanban t_c0327f61). NOT NULL with a
+        // default in the schema, but read as Option so a pre-migration row can never blank the page.
+        "motion": r
+            .try_get::<Option<String>, _>("motion")
+            .unwrap_or_default()
+            .unwrap_or_else(|| "subtle".to_string()),
         "template_type": r.try_get::<Option<String>, _>("template_type").unwrap_or_default(),
         "tagline": r.try_get::<Option<String>, _>("tagline").unwrap_or_default(),
         "meta_description": r.try_get::<Option<String>, _>("meta_description").unwrap_or_default(),
@@ -632,6 +638,10 @@ pub async fn create_card(
     let gradient_from = body["gradient_from"].as_str().unwrap_or("");
     let gradient_to = body["gradient_to"].as_str().unwrap_or("");
     let pattern = crate::color_scheme::normalise_pattern(body["pattern"].as_str().unwrap_or(""));
+    // The card's own MOTION choice (kanban t_c0327f61). Absent or unreadable → `subtle`, the look
+    // every card served before the setting existed, so a create can never publish a still page the
+    // owner did not ask for.
+    let motion = crate::color_scheme::normalise_motion(body["motion"].as_str().unwrap_or(""));
     // A non-empty design colour must be a real hex colour.
     for (field, value) in [
         ("base_color", base_color),
@@ -697,10 +707,10 @@ pub async fn create_card(
     let mut outcome: Option<(StatusCode, Value)> = None;
     let mut last_err: Option<sqlx::Error> = None;
     for _attempt in 0..3u32 {
-        let insert = sqlx::query("INSERT INTO kinetic_cards (id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, is_active) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,true)")
+        let insert = sqlx::query("INSERT INTO kinetic_cards (id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, is_active) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,true)")
             .bind(id).bind(tenant_id).bind(id).bind(title).bind(&attempt_slug).bind(&bio).bind(bg_color).bind(accent_color).bind(text_color).bind(button_bg_color).bind(button_text_color).bind(&template_type).bind(&tagline).bind(&meta_desc).bind(avatar).bind(&blocks).bind(theme).bind(video_provider).bind(video_id)
             .bind(&socials[0]).bind(&socials[1]).bind(&socials[2]).bind(&socials[3]).bind(&socials[4]).bind(&socials[5])
-            .bind(scheme).bind(base_color).bind(gradient_type).bind(gradient_from).bind(gradient_to).bind(pattern)
+            .bind(scheme).bind(base_color).bind(gradient_type).bind(gradient_from).bind(gradient_to).bind(pattern).bind(motion)
             .execute(&state.pool)
             .await;
         match insert {
@@ -920,6 +930,15 @@ pub async fn update_card(
         .get("pattern")
         .and_then(Value::as_str)
         .map(crate::color_scheme::normalise_pattern);
+    // The card's own MOTION choice (kanban t_c0327f61). Same shape as the treatments above: an
+    // ABSENT key leaves the column alone (a title edit must never silently re-animate a page the
+    // owner stilled), while any value the editor sends — including the empty string a cleared
+    // select produces — folds onto the three-value vocabulary, with unreadable input becoming the
+    // default `subtle`.
+    let motion = body
+        .get("motion")
+        .and_then(Value::as_str)
+        .map(crate::color_scheme::normalise_motion);
     for (field, value) in [
         ("base_color", base_color.as_deref()),
         ("gradient_from", gradient_from),
@@ -1033,7 +1052,7 @@ pub async fn update_card(
         .unwrap_or("#ffffff");
     crate::color_scheme::check_readable(eff_bg, eff_text, eff_accent, eff_bbg, eff_btc)
         .map_err(AppError::UnprocessableEntity)?;
-    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active), scheme=COALESCE($27,scheme), base_color=COALESCE($28,base_color), gradient_type=COALESCE($29,gradient_type), gradient_from=COALESCE($30,gradient_from), gradient_to=COALESCE($31,gradient_to), pattern=COALESCE($32,pattern) WHERE id=$1 AND tenant_id=$2 RETURNING slug")
+    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active), scheme=COALESCE($27,scheme), base_color=COALESCE($28,base_color), gradient_type=COALESCE($29,gradient_type), gradient_from=COALESCE($30,gradient_from), gradient_to=COALESCE($31,gradient_to), pattern=COALESCE($32,pattern), motion=COALESCE($33::varchar,motion) WHERE id=$1 AND tenant_id=$2 RETURNING slug")
         .bind(id).bind(tenant_id)
         .bind(body["title"].as_str())
         .bind(bio)
@@ -1057,6 +1076,7 @@ pub async fn update_card(
         .bind(&socials[0]).bind(&socials[1]).bind(&socials[2]).bind(&socials[3]).bind(&socials[4]).bind(&socials[5])
         .bind(is_active_change)
         .bind(scheme).bind(base_color).bind(gradient_type).bind(gradient_from).bind(gradient_to).bind(pattern)
+        .bind(motion)
         .fetch_optional(&state.pool).await;
     // THE ADDRESS WAS TAKEN BETWEEN THE CHECK AND THE WRITE (measured live 2026-11-17).
     // The pre-check above reads a free address and then this UPDATE writes it, so two saves that
@@ -1920,7 +1940,7 @@ pub async fn render_card(
         // answer is 404 — the status IS the takedown. The host→workspace scope and the
         // cross-workspace fallback (t_89f6de9c) are untouched: this only removes rows the owner
         // has already retired. `src/mcp_guard.rs` fails the build if either half is dropped.
-        "SELECT k.id, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
+        "SELECT k.id, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
     )
     .bind(&slug)
     .bind(scope)
@@ -2315,8 +2335,11 @@ pub async fn render_card(
         if a.is_empty() {
             String::new()
         } else {
+            // The pulsing glow is a wrapper `::after`, not a box-shadow animation on the image:
+            // a keyframed box-shadow repaints on every frame, while this one moves by `transform`
+            // and `opacity` only — the compositor's own work (kanban t_c0327f61's performance guard).
             format!(
-                "<img src='{}' class='av' alt='' onerror=\"this.style.display='none'\">",
+                "<span class='av-wrap'><img src='{}' class='av' alt='' onerror=\"this.style.display='none'\"></span>",
                 a
             )
         }
@@ -2444,6 +2467,20 @@ pub async fn render_card(
             pattern_opacity, pattern_bg
         )
     };
+
+    // ── The owner's MOTION choice (kanban t_c0327f61) ──────────────────────────────────────────
+    // Movement on the public page is the CARD's own data, so switching it needs no deploy:
+    //   off    — a still page, no keyframes and no transitions at all;
+    //   subtle — the look every card served before this column existed (fade-in + the 60ms
+    //            entrance stagger), which is why it is the default;
+    //   lively — subtle plus a very slow, transform-only gradient drift behind the card.
+    // The visitor's own `prefers-reduced-motion: reduce` always wins, whatever this says: that is
+    // an accessibility requirement, not a setting (see the stylesheet below).
+    let motion = crate::color_scheme::normalise_motion(
+        &r.try_get::<Option<String>, _>("motion")
+            .unwrap_or(None)
+            .unwrap_or_default(),
+    );
 
     // kanban t_114b706b — the card's OWN social links. `kinetic_cards` has six `*_url` columns,
     // the editor has always sent all six on every save, and NOTHING bound or read any of them:
@@ -2580,41 +2617,69 @@ body{{font-family:'Plus Jakarta Sans','Inter',system-ui,-apple-system,sans-serif
 .noise{{position:fixed;inset:0;z-index:0;opacity:.035;background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");pointer-events:none}}
 .glow{{position:fixed;top:40%;left:50%;transform:translate(-50%,-50%);width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,{accent}44 0%,transparent 70%);pointer-events:none;z-index:0}}
 {pattern_rule}
-.card{{position:relative;z-index:2;max-width:360px;width:100%;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px;animation:fadeIn .6s ease-out}}
-.av{{width:80px;height:80px;border-radius:50%;object-fit:cover;box-shadow:0 0 0 4px {accent},0 0 24px {accent}66;animation:pulse-glow 2.5s ease-in-out infinite}}
+.card{{position:relative;z-index:2;max-width:360px;width:100%;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px}}
+.av{{width:80px;height:80px;border-radius:50%;object-fit:cover;box-shadow:0 0 0 4px {accent},0 0 24px {accent}66}}
+.av-wrap{{position:relative;display:inline-flex;border-radius:50%}}
+.av-wrap::after{{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 4px {accent},0 0 24px {accent}66;pointer-events:none;opacity:.85}}
 h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 .tag{{font-size:14px;color:{accent};font-weight:600;letter-spacing:.5px}}
 .bio{{font-size:14px;line-height:1.6;opacity:.85;max-width:300px}}
-.cta{{display:inline-block;padding:14px 36px;background:{accent};color:{text};border-radius:14px;font-size:15px;font-weight:700;text-decoration:none;box-shadow:0 4px 18px {accent}44;transition:all .2s;margin-top:4px}}
+.cta{{display:inline-block;padding:14px 36px;background:{accent};color:{text};border-radius:14px;font-size:15px;font-weight:700;text-decoration:none;box-shadow:0 4px 18px {accent}44;transition:transform .2s,box-shadow .2s;margin-top:4px}}
 .cta:hover{{transform:translateY(-2px);box-shadow:0 6px 24px {accent}66}}
+.cta:active{{transform:translateY(0) scale(.98);box-shadow:0 2px 10px {accent}44}}
 .socials{{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:4px}}
-.s-icon{{display:inline-flex;align-items:center;gap:4px;padding:7px 16px;background:rgba(255,255,255,.08);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.12);border-radius:20px;font-size:12px;color:{text};text-decoration:none;transition:all .2s}}
+.s-icon{{display:inline-flex;align-items:center;gap:4px;padding:7px 16px;background:rgba(255,255,255,.08);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.12);border-radius:20px;font-size:12px;color:{text};text-decoration:none;transition:background-color .2s,border-color .2s}}
 .s-icon:hover{{background:rgba(255,255,255,.15);border-color:rgba(255,255,255,.25)}}
-.branding-badge{{position:absolute;bottom:16px;right:16px;font-size:11px;padding:6px 14px;border-radius:100px;background:rgba(255,255,255,.1);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);color:{text};text-decoration:none;z-index:10;transition:all .2s;font-weight:600;letter-spacing:.3px}}
+.s-icon:active{{background:rgba(255,255,255,.2)}}
+.branding-badge{{position:absolute;bottom:16px;right:16px;font-size:11px;padding:6px 14px;border-radius:100px;background:rgba(255,255,255,.1);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);color:{text};text-decoration:none;z-index:10;transition:transform .2s,background-color .2s,border-color .2s,color .2s,box-shadow .2s;font-weight:600;letter-spacing:.3px}}
 .branding-badge:hover{{background:rgba(255,255,255,.18);border-color:{accent};color:{accent};transform:translateY(-1px);box-shadow:0 4px 16px {accent}33}}
-.socials .s-icon{{animation:fadeIn .5s ease-out both}}
-.socials .s-icon:nth-child(2){{animation-delay:.06s}}
-.socials .s-icon:nth-child(3){{animation-delay:.12s}}
-.socials .s-icon:nth-child(4){{animation-delay:.18s}}
-.socials .s-icon:nth-child(5){{animation-delay:.24s}}
-.socials .s-icon:nth-child(6){{animation-delay:.30s}}
+/* ── MOTION (kanban t_c0327f61) ──────────────────────────────────────────────────────────────
+   The card's own `motion` setting picks how much movement THIS page makes:
+     .m-off     nothing moves — no keyframes, no transitions;
+     .m-subtle  the look every card served before the setting existed: a fade-in and a 60ms
+                entrance stagger down the socials and the blocks;
+     .m-lively  subtle, plus a very slow gradient drift behind the card.
+   Every rule below animates `transform` / `opacity` ONLY, so the browser hands the work to the
+   compositor: no layout is read or written per frame, hence no layout shift and no jank. */
+.m-subtle .card,.m-lively .card{{animation:fadeIn .6s ease-out both}}
+.m-subtle .av-wrap::after,.m-lively .av-wrap::after{{animation:ringPulse 2.5s ease-in-out infinite}}
+.m-subtle .socials .s-icon,.m-lively .socials .s-icon{{animation:fadeIn .5s ease-out both}}
+.m-subtle .socials .s-icon:nth-child(2),.m-lively .socials .s-icon:nth-child(2){{animation-delay:.06s}}
+.m-subtle .socials .s-icon:nth-child(3),.m-lively .socials .s-icon:nth-child(3){{animation-delay:.12s}}
+.m-subtle .socials .s-icon:nth-child(4),.m-lively .socials .s-icon:nth-child(4){{animation-delay:.18s}}
+.m-subtle .socials .s-icon:nth-child(5),.m-lively .socials .s-icon:nth-child(5){{animation-delay:.24s}}
+.m-subtle .socials .s-icon:nth-child(6),.m-lively .socials .s-icon:nth-child(6){{animation-delay:.30s}}
+.m-subtle .kblocks .kblock,.m-lively .kblocks .kblock{{animation:fadeIn .45s ease-out both}}
+.m-subtle .kblocks .kblock:nth-child(2),.m-lively .kblocks .kblock:nth-child(2){{animation-delay:.06s}}
+.m-subtle .kblocks .kblock:nth-child(3),.m-lively .kblocks .kblock:nth-child(3){{animation-delay:.12s}}
+.m-subtle .kblocks .kblock:nth-child(4),.m-lively .kblocks .kblock:nth-child(4){{animation-delay:.18s}}
+.m-subtle .kblocks .kblock:nth-child(5),.m-lively .kblocks .kblock:nth-child(5){{animation-delay:.24s}}
+.m-subtle .kblocks .kblock:nth-child(6),.m-lively .kblocks .kblock:nth-child(6){{animation-delay:.30s}}
+.m-off .card,.m-off .av-wrap::after,.m-off .socials .s-icon,.m-off .kblocks .kblock{{animation:none}}
+.m-off .cta,.m-off .s-icon,.m-off .branding-badge{{transition:none}}
+.drift{{position:fixed;inset:-25%;z-index:-1;opacity:0;pointer-events:none;will-change:transform;background:radial-gradient(circle at 30% 30%,{accent}55 0%,transparent 55%),radial-gradient(circle at 70% 70%,{accent}33 0%,transparent 60%)}}
+.m-lively .drift{{opacity:.5;animation:drift 24s ease-in-out infinite}}
 /* Respect the visitor's own motion setting: an accessibility requirement, not an option.
-   The pulsing avatar is the worst offender for motion-sensitive visitors. */
+   It wins over every motion class above — including Lively — so a device that asked for less
+   motion gets a still page whatever the card's owner chose. */
 @media (prefers-reduced-motion: reduce){{
-  .card,.av,.socials .s-icon{{animation:none!important}}
+  .card,.av-wrap::after,.socials .s-icon,.kblocks .kblock,.drift{{animation:none!important}}
+  .drift{{opacity:0!important}}
   .cta,.s-icon,.branding-badge{{transition:none!important}}
-  .cta:hover{{transform:none}}
+  .cta:hover,.cta:active{{transform:none}}
 }}
 @keyframes fadeIn{{from{{opacity:0;transform:translateY(16px)}}to{{opacity:1;transform:translateY(0)}}}}
-@keyframes pulse-glow{{0%,100%{{box-shadow:0 0 0 4px {accent},0 0 24px {accent}66}}50%{{box-shadow:0 0 0 5px {accent},0 0 36px {accent}88}}}}
+@keyframes ringPulse{{0%,100%{{transform:scale(1);opacity:.85}}50%{{transform:scale(1.07);opacity:.35}}}}
+@keyframes drift{{0%,100%{{transform:translate3d(-4%,-3%,0) scale(1.05)}}50%{{transform:translate3d(4%,3%,0) scale(1.12)}}}}
 {blocks_css}</style>
 {seo_scripts}
 {ga_html}
 {fb_html}
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
 </head>
-<body>
+<body class="m-{motion}">
 <div class="bg"></div>
+<div class="drift"></div>
 <div class="noise"></div>
 <div class="glow"></div>
 <div class="pattern"></div>
@@ -2657,7 +2722,8 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
         blocks_section = blocks_section,
         blocks_css = blocks_css,
         blocks_script = blocks_script,
-        branding_html = branding_html
+        branding_html = branding_html,
+        motion = motion
     ))
     .into_response()
 }

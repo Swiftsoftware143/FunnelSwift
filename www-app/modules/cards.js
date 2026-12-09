@@ -988,6 +988,22 @@ function MFC(data){
   patSec.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin:6px 0 0;line-height:1.4"},"Patterns stay faint so they never fight your text."));
   p1.appendChild(patSec);
 
+  // ── Motion (kanban t_c0327f61) ───────────────────────────────────────────────────────────────
+  // How much movement the public page makes. `subtle` is the DEFAULT and renders exactly the page
+  // every card already served, so an owner who never touches this sees no change. A visitor whose
+  // device asks for reduced motion always gets the still page, whatever is chosen here — that is an
+  // accessibility guarantee, not a fourth option.
+  var motSec=El("div",{style:"margin-top:12px"});
+  var motSel=El("select",{id:"mc-motion"});
+  [["off","Off — a still page"],
+   ["subtle","Subtle — a gentle fade-in (default)"],
+   ["lively","Lively — subtle plus a slow drifting glow"]].forEach(function(o){
+    motSel.appendChild(El("option",{value:o[0],selected:((c.motion||"subtle")===o[0])?"selected":null},o[1]));
+  });
+  motSec.appendChild(ff("Motion",motSel));
+  motSec.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin:6px 0 0;line-height:1.4"},"Visitors whose device asks for less motion always get a still page, whatever you choose."));
+  p1.appendChild(motSec);
+
   // ── Live readability guard (mirrors the server's refusal) ──
   var cw=El("div",{id:"mc-contrast",style:"font-size:10px;line-height:1.4;margin-top:8px;color:#94a3b8"});
   p1.appendChild(cw);
@@ -1416,6 +1432,9 @@ function SC2(id){
     gradient_from:getVal("mc-grad-from")||"",
     gradient_to:getVal("mc-grad-to")||"",
     pattern:getVal("mc-pattern")||"",
+    // kanban t_c0327f61: the card's own motion level. Always sent (the select always has a value),
+    // so `subtle` here is the same default the server folds an unreadable value onto.
+    motion:getVal("mc-motion")||"subtle",
     linkedin_url:getVal("mc-linkedin"), twitter_url:getVal("mc-twitter"),
     instagram_url:getVal("mc-instagram"), tiktok_url:getVal("mc-tiktok"),
     youtube_url:getVal("mc-youtube"), facebook_url:getVal("mc-facebook"),

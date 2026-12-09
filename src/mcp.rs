@@ -847,6 +847,11 @@ fn page_write_properties() -> Value {
         "button_text_color": { "type": "string" },
         "video_provider": { "type": "string", "description": "e.g. youtube, vimeo." },
         "video_id": { "type": "string" },
+        "motion": {
+            "type": "string",
+            "enum": ["off", "subtle", "lively"],
+            "description": "How much movement the public page makes. `off` = a still page; `subtle` (default) = a gentle fade-in with a 60ms entrance stagger; `lively` = subtle plus a slow gradient drift behind the card. A visitor whose device asks for reduced motion always gets the still page, whatever this says."
+        },
         "layout_blocks": {
             "type": "array",
             "items": { "type": "object" },
@@ -899,8 +904,8 @@ fn spec_create_page() -> ToolSpec {
          to give the page its content — link lists, buttons, a hero, a lead form, socials — and the \
          answer carries how many blocks were stored. Omitted, the page is created EMPTY, with no \
          blocks on it: that is a page waiting to be finished in the editor or with `update_page`, not \
-         a broken one. The five colours, `theme_slug`, `template_type` and the six social URLs are \
-         optional. Any argument this tool does not list is refused by name rather than ignored. \
+         a broken one. The five colours, `theme_slug`, `template_type`, `motion` (off | subtle | \
+         lively) and the six social URLs are optional. Any argument this tool does not list is refused by name rather than ignored. \
          Returns the new row. Audited with the key id and the card id.",
     )
     .title("Create page")
@@ -917,7 +922,10 @@ fn spec_update_page() -> ToolSpec {
         "update_page",
         "Change one of this workspace's landing pages: send only the fields to change (everything \
          `create_page` accepts, plus `id`) — title, slug, bio, tagline, theme_slug, template_type, \
-         avatar_url, the four colours, the six social URLs, `is_active` (false takes the page off the \
+         avatar_url, the four colours, the six social URLs, `motion` (off | subtle | lively — how much \
+         movement the public page makes: a still page, a gentle entrance, or that plus a slow gradient \
+         drift; a visitor who asked their device for reduced motion always gets the still page), \
+         `is_active` (false takes the page off the \
          public web — the switch `archive_page` flips — and true serves it again), or `layout_blocks` (the whole block array; \
          `blocks` is the same key under its plain name, and `[]` leaves the page empty). Premium themes/templates are still refused \
          when the plan does not grant them. When `layout_blocks` is sent the answer carries the block \

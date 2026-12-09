@@ -194,6 +194,29 @@ pub fn normalise_pattern(raw: &str) -> &'static str {
     ""
 }
 
+/// The card's MOTION vocabulary (kanban t_c0327f61): how much movement its own public page makes.
+/// `off` is a still page, `subtle` is what every card served before the setting existed, and
+/// `lively` adds a slow gradient drift. `prefers-reduced-motion: reduce` overrides all three in the
+/// stylesheet, because that is an accessibility requirement rather than an owner preference.
+pub const MOTIONS: [&str; 3] = ["off", "subtle", "lively"];
+
+/// Fold a client-sent motion token onto the accepted vocabulary.
+///
+/// Unlike the other surface treatments, an unknown token (including the empty string a cleared
+/// select sends) folds to the DEFAULT — `subtle` — and never to a fourth value the page has no CSS
+/// class for. Motion is a preference the owner chose for their own page, so the safe answer to
+/// "something unreadable arrived" is the look every card already served, not a still page the
+/// owner did not ask for.
+pub fn normalise_motion(raw: &str) -> &'static str {
+    let t = raw.trim().to_ascii_lowercase();
+    for m in MOTIONS {
+        if t == *m {
+            return m;
+        }
+    }
+    "subtle"
+}
+
 /// The background `background:` value for the public page.
 ///
 /// An explicit two-stop gradient (both stops valid hex) wins. Otherwise, if a gradient type is set
@@ -422,6 +445,21 @@ pub fn derive_palette(base: &str, scheme: &str) -> Option<Palette> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The motion vocabulary folds to one of exactly three classes, and anything unreadable is the
+    /// DEFAULT (the look every card served before the setting existed) — never "off", never a
+    /// fourth value the stylesheet has no class for (kanban t_c0327f61).
+    #[test]
+    fn motion_folds_onto_three_classes_and_defaults_to_subtle() {
+        assert_eq!(normalise_motion("off"), "off");
+        assert_eq!(normalise_motion(" Lively "), "lively");
+        assert_eq!(normalise_motion("SUBTLE"), "subtle");
+        // Unreadable input is the default, not a still page.
+        for raw in ["", "  ", "wobble", "0", "true", "reduce"] {
+            assert_eq!(normalise_motion(raw), "subtle", "input {raw:?}");
+        }
+        assert_eq!(MOTIONS.len(), 3);
+    }
 
     /// The port must agree with the editor's own helpers, to the byte. These are the values the
     /// JS side produces for the same input (checked against the module while shipping this).
