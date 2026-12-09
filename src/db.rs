@@ -240,11 +240,19 @@ impl Database {
             .filter(|u| !u.trim().is_empty())
             .unwrap_or_else(|| database_url.clone());
 
+        // The scope MUST be registered on `after_connect` AND `before_acquire` (kanban
+        // t_a3a46382). sqlx 0.8 runs `before_acquire` only from `check_idle_conn`, i.e. when an
+        // IDLE connection is checked out; a pool that has to CREATE one calls `connect()`, which
+        // runs `after_connect` only and hands the new connection to the caller with
+        // `app.tenant_id`/`app.service` UNSET. RLS then fails CLOSED and every query answers 0
+        // rows — invisibly at low traffic, under load for pool growth and workers. Measured on
+        // ADASwift (t_e063e2bc / 504d673) and XrideDispatch (t_ca195cd6 / 10e7299).
         let pool = PgPoolOptions::new()
             .max_connections(20)
             .min_connections(5)
             .acquire_timeout(Duration::from_secs(30))
             .idle_timeout(Duration::from_secs(600))
+            .after_connect(|conn, _meta| Box::pin(async move { apply_scope(conn, false).await }))
             .before_acquire(|conn, _meta| {
                 Box::pin(async move { apply_scope(conn, false).await.map(|()| true) })
             })
@@ -256,6 +264,7 @@ impl Database {
             .min_connections(1)
             .acquire_timeout(Duration::from_secs(30))
             .idle_timeout(Duration::from_secs(600))
+            .after_connect(|conn, _meta| Box::pin(async move { apply_scope(conn, true).await }))
             .before_acquire(|conn, _meta| {
                 Box::pin(async move { apply_scope(conn, true).await.map(|()| true) })
             })
