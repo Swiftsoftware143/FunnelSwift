@@ -439,7 +439,7 @@ function LCT(){
     content.innerHTML+='<p style="font-size:11px;color:#64748b;line-height:1.4;margin-bottom:10px">'+X(t.description||"").slice(0,80)+(t.description&&t.description.length>80?"...":"")+'</p>';
     
     content.appendChild(El("button",{"class":"btn btn-sm",style:"width:100%",onclick:function(){
-      if(tplLocked){KCUP('The "'+X(t.name)+'" template is a premium template. Upgrade to Kinetic Pro to unlock premium templates.');return;}
+      if(tplLocked){KCUP('The "'+X(t.name)+'" template is a premium template. Open Upgrade to see which plan includes it.');return;}
       MFC({template:t,slug:"",title:""});
     }},tplLocked?"🔒 Locked — Upgrade":"Use Template"));
     card.appendChild(content);

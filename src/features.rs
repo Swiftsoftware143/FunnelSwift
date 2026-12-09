@@ -201,45 +201,156 @@ pub async fn effective_plan_label(
     }))
 }
 
-/// The cheapest plan in this installation that actually GRANTS `feature_key`, as
-/// `(name, price, billing_cycle)`.
-///
-/// A refusal that only says "upgrade" leaves the customer with nowhere to go: this install carries
-/// six plans on two product sides, and the cheapest plan overall is not the cheapest one that
-/// includes the thing that was refused. Every row is judged by the SAME rules the gate uses
-/// ([`plan_row_flag`] for a boolean flag, the mapped limit column for a numeric one), so the plan
-/// a refusal names is one that would really pass the gate that refused.
-async fn cheapest_plan_with(state: &AppState, feature_key: &str) -> Option<(String, f64, String)> {
-    let rows: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(p) FROM plans p")
-        .fetch_all(&state.pool)
-        .await
-        .ok()?;
+/// One ACTIVE plan as an upgrade candidate: the name a sentence prints, its product side, price
+/// and billing cycle, the number its gates resolve for ONE feature key, and the serialised row (so
+/// a boolean flag can be read through [`plan_row_flag`] without a second query).
+#[derive(Clone)]
+struct PlanOffer {
+    name: String,
+    side: String,
+    price: f64,
+    cycle: String,
+    /// Effective numeric limit for the key, resolved like [`resolved_limit`] does:
+    /// `feature_limits` row first, plan column second, `None` = configured nowhere (= allow).
+    limit: Option<i32>,
+    row: Value,
+}
 
-    let mut best: Option<(String, f64, String)> = None;
-    for row in rows {
-        let grants = match limit_column(feature_key) {
-            // 0 = not included, >0 = capped, -1 = unlimited.
-            Some(column) => row
-                .get(column)
-                .and_then(Value::as_i64)
-                .map(|n| n != 0)
-                .unwrap_or(false),
-            None => plan_row_flag(&row, feature_key).unwrap_or(false),
-        };
-        if !grants {
-            continue;
+/// Every ACTIVE plan on this installation, with its EFFECTIVE number for `feature_key`.
+///
+/// The number is resolved with the SAME precedence the gate uses ([`pick_limit`] over the
+/// `feature_limits` row and the plan's own column). Both upgrade resolvers read offers from here,
+/// which is what makes the plan a refusal NAMES the same plan the gate would ALLOW — measured
+/// 2026-12-09 (kanban t_85c88738): the copy used to read the plan COLUMN straight off the row, so
+/// an entitlement changed in the admin panel (capture-starter's custom-domain number set to 0, a
+/// free plan granted a domain) moved the gate and NOT the sentence. It also read INACTIVE plans and
+/// ignored the product side, so a Capture workspace was told to "upgrade" to Kinetic Free.
+async fn plan_offers(state: &AppState, feature_key: &str) -> Vec<PlanOffer> {
+    let rows: Vec<(String, String, f64, String, Option<i32>, Value)> = match sqlx::query_as(
+        "SELECT p.name, COALESCE(p.side, 'main'), COALESCE(p.price, 0)::float8, \
+                COALESCE(p.billing_cycle, 'month'), fl.limit_value, to_jsonb(p) \
+           FROM plans p \
+           LEFT JOIN feature_limits fl \
+             ON fl.plan_id = p.id AND fl.feature_key = $1 \
+          WHERE p.is_active",
+    )
+    .bind(feature_key)
+    .fetch_all(&state.pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::warn!(
+                feature = feature_key,
+                error = %e,
+                "upgrade copy: plan offers could not be read — the refusal keeps its bare sentence"
+            );
+            return Vec::new();
         }
-        let name = row.get("name").and_then(Value::as_str).unwrap_or("?");
-        let price = row.get("price").and_then(Value::as_f64).unwrap_or(0.0);
-        let cycle = row
-            .get("billing_cycle")
-            .and_then(Value::as_str)
-            .unwrap_or("month");
-        if best.as_ref().map(|b| price < b.1).unwrap_or(true) {
-            best = Some((name.to_string(), price, cycle.to_string()));
+    };
+    rows.into_iter()
+        .map(|(name, side, price, cycle, row_limit, row)| PlanOffer {
+            name,
+            side,
+            price,
+            cycle,
+            // `pick_limit(None, …)`: a tenant override cannot speak for the CATALOGUE, so the plan
+            // level is `feature_limits` row -> plan column, exactly as `resolved_limit` reads it.
+            limit: pick_limit(None, row_limit, plan_column_limit(&row, feature_key)),
+            row,
+        })
+        .collect()
+}
+
+/// A plan on the customer's own product side (or on both). An unknown side filters nothing, so a
+/// row without the column still gets an answer.
+fn offer_on_side(o: &PlanOffer, side: Option<&str>) -> bool {
+    match side {
+        Some(wanted) => o.side == wanted || o.side == "both",
+        None => true,
+    }
+}
+
+/// Does this plan GRANT a numeric key? `0` = not included; `-1`/`>0` = it does; `None` = the key
+/// is configured nowhere, which the gate's house rule treats as ALLOW — so it grants too.
+fn offer_grants(o: &PlanOffer) -> bool {
+    o.limit.map(|n| n != 0).unwrap_or(true)
+}
+
+/// The cheapest offer in the slice that GRANTS the key (prices tie -> the first, which the query
+/// returns in catalogue order). Pure, so the selection rule is unit-tested without a database.
+fn pick_cheapest_granting(offers: &[PlanOffer]) -> Option<(String, f64, String)> {
+    let mut best: Option<(String, f64, String)> = None;
+    for o in offers.iter().filter(|o| offer_grants(o)) {
+        if best.as_ref().map(|b| o.price < b.1).unwrap_or(true) {
+            best = Some((o.name.clone(), o.price, o.cycle.clone()));
         }
     }
     best
+}
+
+/// The cheapest ACTIVE plan that GRANTS `feature_key`, preferring the customer's own product side.
+///
+/// A refusal that only says "upgrade" leaves the customer with nowhere to go: this install carries
+/// six plans on two product sides, and the cheapest plan overall is not the cheapest one that
+/// includes the thing that was refused. Judged by the gate's own numbers ([`plan_offers`]), so the
+/// plan a refusal names is one that would really pass the gate that refused.
+///
+/// The side preference is tried FIRST and a grant on the other side is only named when the
+/// customer's own side has none — a real plan that includes the feature beats "nothing exists".
+async fn cheapest_plan_with(
+    state: &AppState,
+    feature_key: &str,
+    side: Option<&str>,
+) -> Option<(String, f64, String)> {
+    let offers = plan_offers(state, feature_key).await;
+    let own_side: Vec<PlanOffer> = offers
+        .iter()
+        .filter(|o| offer_on_side(o, side))
+        .cloned()
+        .collect();
+    pick_cheapest_granting(&own_side).or_else(|| pick_cheapest_granting(&offers))
+}
+
+/// The cheapest ACTIVE plan that GRANTS a BOOLEAN flag (`premium_themes` & friends), preferring
+/// the customer's own product side. Same shape as [`cheapest_plan_with`], but a flag is read
+/// through [`plan_row_flag`] — the ONE rule every boolean gate shares — instead of a number.
+async fn cheapest_plan_granting_flag(
+    state: &AppState,
+    feature_key: &str,
+    side: Option<&str>,
+) -> Option<(String, f64, String)> {
+    let offers = plan_offers(state, feature_key).await;
+    let mut best: Option<(String, f64, String)> = None;
+    // own side first, then any side, so a wrong-side plan is only named when nothing else exists
+    for side_filter in [side, None] {
+        for o in offers.iter().filter(|o| offer_on_side(o, side_filter)) {
+            if !plan_row_flag(&o.row, feature_key).unwrap_or(false) {
+                continue;
+            }
+            if best.as_ref().map(|b| o.price < b.1).unwrap_or(true) {
+                best = Some((o.name.clone(), o.price, o.cycle.clone()));
+            }
+        }
+        if best.is_some() {
+            break;
+        }
+    }
+    best
+}
+
+/// The product side the workspace is on, as the plan catalogue spells it (`main` / `kinetic`).
+async fn tenant_side(state: &AppState, tenant_id: Uuid) -> Option<String> {
+    effective_plan(state, tenant_id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|p| {
+            p.row
+                .get("side")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
 }
 
 /// The refusal a gate returns when the workspace's plan simply does not include the thing.
@@ -263,7 +374,8 @@ async fn not_included(
         .map(|(name, _)| name)
         .unwrap_or_else(|| "your current plan".to_string());
 
-    let tail = match cheapest_plan_with(state, feature_key).await {
+    let side = tenant_side(state, tenant_id).await;
+    let tail = match cheapest_plan_with(state, feature_key, side.as_deref()).await {
         Some((name, price, cycle)) if price > 0.0 => format!(
             "{name} (${price:.2}/{cycle}) includes it — open Upgrade and request that plan."
         ),
@@ -361,56 +473,39 @@ async fn plan_raising_cap(
     current: i32,
     side: Option<&str>,
 ) -> Option<(String, i32, f64, String)> {
-    let column = limit_column(feature_key)?;
-    let rows: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(p) FROM plans p")
-        .fetch_all(&state.pool)
-        .await
-        .ok()?;
+    // Numeric keys only (`limit_column` is the gate's own allowlist): a boolean has no "ceiling to
+    // raise". The offers carry the number the GATE resolves (feature_limits row -> plan column), so
+    // an entitlement the admin panel lowered to 0 is never named as the plan that raises it, and one
+    // the panel raised is named even when the plan's column still says otherwise.
+    limit_column(feature_key)?;
+    let offers = plan_offers(state, feature_key).await;
+    let own_side: Vec<PlanOffer> = offers
+        .iter()
+        .filter(|o| offer_on_side(o, side))
+        .cloned()
+        .collect();
+    pick_raising(&own_side, current).or_else(|| pick_raising(&offers, current))
+}
+
+/// The cheapest offer that RAISES a reached cap `current`. `-1` (unlimited) always raises it, and
+/// a key configured nowhere (`None`) resolves to no ceiling at all — which also raises it, spelled
+/// as unlimited. Equal prices prefer the larger ceiling. Pure, so it is unit-tested.
+fn pick_raising(offers: &[PlanOffer], current: i32) -> Option<(String, i32, f64, String)> {
     let mut best: Option<(String, i32, f64, String)> = None;
-    for row in rows {
-        if !row
-            .get("is_active")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
-            continue;
-        }
-        let Some(raw) = row.get(column).and_then(Value::as_i64) else {
-            continue;
-        };
-        // Stay on the customer's own product side. A Capture workspace hitting its tag cap must be
-        // pointed at a Capture (or a both-sides Suite/Agency) plan: sending it to a KINETIC plan
-        // would answer "your tags are capped" with a different product, which reads as a mistake.
-        // An unknown side filters nothing, so a row without the column still gets an answer.
-        if let Some(wanted) = side {
-            let plan_side = row.get("side").and_then(Value::as_str).unwrap_or("");
-            if plan_side != wanted && plan_side != "both" {
-                continue;
-            }
-        }
-        let next = raw as i32;
+    for o in offers {
+        // `None` = not configured = the gate allows without a ceiling, i.e. unlimited.
+        let next = o.limit.unwrap_or(-1);
         if next != -1 && next <= current {
             continue;
         }
-        let name = row
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("?")
-            .to_string();
-        let price = row.get("price").and_then(Value::as_f64).unwrap_or(0.0);
-        let cycle = row
-            .get("billing_cycle")
-            .and_then(Value::as_str)
-            .unwrap_or("month")
-            .to_string();
         let better = match &best {
             None => true,
             Some((_, best_next, best_price, _)) => {
-                price < *best_price || (price == *best_price && next > *best_next)
+                o.price < *best_price || (o.price == *best_price && next > *best_next)
             }
         };
         if better {
-            best = Some((name, next, price, cycle));
+            best = Some((o.name.clone(), next, o.price, o.cycle.clone()));
         }
     }
     best
@@ -1047,9 +1142,34 @@ pub async fn enforce_theme_access(
         return Ok(());
     }
     Err(AppError::UpgradeRequired(format!(
-        "The \"{}\" theme is a premium theme. Upgrade to Kinetic Pro to unlock premium themes.",
-        theme
+        "The \"{}\" theme is a premium theme. {}",
+        theme,
+        premium_upgrade_tail(state, tenant_id).await
     )))
+}
+
+/// WHERE premium themes/templates ARE SOLD, resolved from the catalogue instead of typed into the
+/// sentence.
+///
+/// Until now both premium refusals hard-coded "Upgrade to Kinetic Pro", which nothing checked
+/// against the data (kanban t_85c88738): if the panel ever moved `premium_themes` to another plan —
+/// or took it off Kinetic Pro — the sentence would still sell a plan that refuses. It is read the
+/// same way every other upgrade sentence is: the cheapest ACTIVE plan on the customer's own side
+/// whose ROW literally grants the flag, and an honest "nobody sells it yet" when none does.
+async fn premium_upgrade_tail(state: &AppState, tenant_id: Uuid) -> String {
+    let side = tenant_side(state, tenant_id).await;
+    match cheapest_plan_granting_flag(state, PREMIUM_THEMES_KEY, side.as_deref()).await {
+        Some((name, price, cycle)) if price > 0.0 => format!(
+            "{name} (${price:.2}/{cycle}) includes premium themes and templates — open Upgrade and \
+             request that plan."
+        ),
+        Some((name, _, _)) => format!(
+            "The {name} plan includes premium themes and templates — open Upgrade to switch to it."
+        ),
+        None => "No plan on this installation includes them yet — tell our team from the Upgrade \
+                 screen."
+            .to_string(),
+    }
 }
 
 /// `plans.allowed_template_ids` — the per-plan template WHITELIST an operator sets from
@@ -1129,8 +1249,9 @@ pub async fn enforce_template_access(
         return Ok(());
     }
     Err(AppError::UpgradeRequired(format!(
-        "The \"{}\" template is a premium template. Upgrade to Kinetic Pro to unlock premium templates.",
-        template
+        "The \"{}\" template is a premium template. {}",
+        template,
+        premium_upgrade_tail(state, tenant_id).await
     )))
 }
 
@@ -1256,5 +1377,103 @@ mod resolution_rules {
         // random; the writer refuses these values outright (override_value_ok).
         assert_eq!(override_flag(-1), None);
         assert_eq!(override_flag(7), None);
+    }
+
+    // ── WHICH PLAN A REFUSAL NAMES (kanban t_85c88738) ────────────────────────────────────────
+    // The sentence has to name a plan the GATE WOULD ALLOW. These lock the selection rules: the
+    // offer's number is the one `resolved_limit` resolves (feature_limits row -> plan column).
+
+    fn offer(name: &str, side: &str, price: f64, limit: Option<i32>) -> PlanOffer {
+        PlanOffer {
+            name: name.into(),
+            side: side.into(),
+            price,
+            cycle: "month".into(),
+            limit,
+            row: serde_json::json!({"name": name, "side": side, "price": price}),
+        }
+    }
+
+    #[test]
+    fn the_cheapest_plan_that_actually_grants_is_the_one_named() {
+        // The live catalogue's custom-domain numbers (probed 2026-12-09).
+        let offers = vec![
+            offer("Capture Free", "main", 0.0, Some(0)),
+            offer("Kinetic Free", "kinetic", 0.0, Some(0)),
+            offer("Capture Starter", "main", 9.0, Some(1)),
+            offer("Kinetic Pro", "kinetic", 9.0, Some(1)),
+            offer("Suite", "both", 29.0, Some(3)),
+            offer("Agency / Scale", "both", 79.0, Some(10)),
+        ];
+        // A 0-limit free plan is never named, however cheap it is.
+        assert_eq!(pick_cheapest_granting(&offers[..2]), None);
+        // The cheapest GRANTING plan wins, not the cheapest plan.
+        assert_eq!(
+            pick_cheapest_granting(&offers).unwrap().0,
+            "Capture Starter"
+        );
+        // A key configured nowhere (`None`) is ALLOW at the gate, so it grants.
+        assert_eq!(
+            pick_cheapest_granting(&[offer("Capture Free", "main", 0.0, None)])
+                .unwrap()
+                .0,
+            "Capture Free"
+        );
+    }
+
+    #[test]
+    fn a_panel_zero_beats_the_column_so_that_plan_is_not_named() {
+        // THE DRIFT THIS CARD IS ABOUT: the plan column still says 1 while the admin panel's
+        // feature_limits row says 0. `pick_limit` gives the ROW precedence — the number the gate
+        // refuses on — so the offer must carry 0 and the plan must drop out of the sentence.
+        assert_eq!(pick_limit(None, Some(0), Some(1)), Some(0));
+        let offers = vec![
+            offer(
+                "Capture Starter",
+                "main",
+                9.0,
+                pick_limit(None, Some(0), Some(1)),
+            ),
+            offer("Suite", "both", 29.0, Some(3)),
+        ];
+        assert_eq!(pick_cheapest_granting(&offers).unwrap().0, "Suite");
+    }
+
+    #[test]
+    fn the_customers_own_product_side_is_preferred() {
+        let offers = vec![
+            offer("Kinetic Free", "kinetic", 0.0, Some(1)),
+            offer("Suite", "both", 29.0, Some(10)),
+        ];
+        let own_side: Vec<PlanOffer> = offers
+            .iter()
+            .filter(|o| offer_on_side(o, Some("main")))
+            .cloned()
+            .collect();
+        // A Capture workspace gets the both-sides plan, never the KINETIC one...
+        assert_eq!(pick_cheapest_granting(&own_side).unwrap().0, "Suite");
+        // ...while a Kinetic workspace keeps its own (free) plan.
+        let kinetic: Vec<PlanOffer> = offers
+            .iter()
+            .filter(|o| offer_on_side(o, Some("kinetic")))
+            .cloned()
+            .collect();
+        assert_eq!(pick_cheapest_granting(&kinetic).unwrap().0, "Kinetic Free");
+    }
+
+    #[test]
+    fn a_reaching_plan_must_raise_the_number_and_say_unlimited_honestly() {
+        let offers = vec![
+            offer("Capture Free", "main", 0.0, Some(25)),
+            offer("Capture Starter", "main", 9.0, Some(100)),
+            offer("Suite", "both", 29.0, None), // configured nowhere = no ceiling here
+        ];
+        let pick = pick_raising(&offers, 25).unwrap();
+        assert_eq!(pick.0, "Capture Starter");
+        assert_eq!(pick.1, 100);
+        // A plan already at (or below) the hit cap does not raise it.
+        assert_eq!(pick_raising(&offers[..1], 25), None);
+        // An unconfigured ceiling is unlimited, spelled -1 (cap_sentence prints "unlimited").
+        assert_eq!(pick_raising(&offers[2..], 500).unwrap().1, -1);
     }
 }
