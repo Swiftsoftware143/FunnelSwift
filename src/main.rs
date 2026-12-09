@@ -395,6 +395,16 @@ async fn auto_connect_coreswift_cli() -> Result<()> {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(2)
         .acquire_timeout(std::time::Duration::from_secs(10))
+        // The CLI lists EVERY workspace, so its connections must be in the service scope: the
+        // pool is created outside [`Database`], and without this hook `SELECT … FROM tenants` ran
+        // unscoped and answered 0 rows under FORCE RLS (kanban t_a3a46382). Same registration order
+        // as the service pool — after_connect AND before_acquire.
+        .after_connect(|conn, _meta| {
+            Box::pin(async move { crate::db::apply_service_scope(conn).await })
+        })
+        .before_acquire(|conn, _meta| {
+            Box::pin(async move { crate::db::apply_service_scope(conn).await.map(|()| true) })
+        })
         .connect(&database_url)
         .await?;
 

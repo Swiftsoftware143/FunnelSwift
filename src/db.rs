@@ -115,6 +115,16 @@ async fn apply_scope(
     Ok(())
 }
 
+/// The service-scope connection hook for the ONE pool outside [`Database`] — the
+/// `auto-connect-coreswift` CLI. Same closure the service pool uses, so the CLI's connections are
+/// cross-tenant exactly like the workers'; without it its `SELECT … FROM tenants` ran with no scope
+/// and answered 0 rows under FORCE RLS (kanban t_a3a46382).
+pub(crate) async fn apply_service_scope(
+    conn: &mut sqlx::PgConnection,
+) -> std::result::Result<(), sqlx::Error> {
+    apply_scope(conn, true).await
+}
+
 fn connect_options(url: &str) -> PgConnectOptions {
     url.parse::<PgConnectOptions>()
         .unwrap_or_else(|e| panic!("database URL is not a valid Postgres URL: {e}"))
