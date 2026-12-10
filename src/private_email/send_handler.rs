@@ -420,6 +420,16 @@ pub async fn send_via_provider(
     subject: &str,
     body_html: &str,
 ) -> Result<(), String> {
+    // A composed mail must not spend a bounce on an address that cannot receive (David, 2026-12-10).
+    // The normal mail path already refuses the reserved/harness class at its chokepoint; private email
+    // is a SECOND transport and had no guard, so a person could address example.invalid by hand and
+    // the relay would take it — a 550 charged to the domain every workspace on it shares.
+    if let Some(reserved) = crate::security::probe_addr::harness_domain(to) {
+        tracing::info!(to = %to, domain = %reserved, "private email not sent: reserved/harness recipient");
+        return Err(format!(
+            "{to} cannot receive mail ({reserved}) — nothing was sent"
+        ));
+    }
     let config = load_provider_config(db, domain_id, tenant_id).await?;
     let provider = providers::provider_for(&config);
     let body_text = html_to_text(body_html);
