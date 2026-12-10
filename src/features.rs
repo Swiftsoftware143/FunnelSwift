@@ -277,80 +277,127 @@ fn offer_grants(o: &PlanOffer) -> bool {
     o.limit.map(|n| n != 0).unwrap_or(true)
 }
 
-/// The cheapest offer in the slice that GRANTS the key (prices tie -> the first, which the query
-/// returns in catalogue order). Pure, so the selection rule is unit-tested without a database.
-fn pick_cheapest_granting(offers: &[PlanOffer]) -> Option<(String, f64, String)> {
+/// Is `feature_key` a BOOLEAN flag (a true/false entitlement) rather than a numeric ceiling?
+///
+/// The answer a refusal gives — "which plan do I ask for" — MUST be read with the same rule the
+/// gate that refused used. A flag resolved through the NUMERIC resolver ([`offer_grants`]) looks
+/// GRANTED on every plan that configures no number for it (`None` = allow), so the cheapest plan in
+/// the catalogue — usually the caller's own free tier — was named back at the customer as the fix.
+/// Measured live 2026-12-10 (kanban t_02d1797c): a Capture Free workspace's lead export answered
+/// "Lead export is not included in Capture Free. The Capture Free plan includes it".
+fn is_boolean_flag(feature_key: &str) -> bool {
+    flag_jsonb_key(feature_key).is_some()
+}
+
+/// Does this offer really grant `feature_key`, judged by the gate's own rule for that kind of key?
+fn offer_grants_key(o: &PlanOffer, feature_key: &str) -> bool {
+    if is_boolean_flag(feature_key) {
+        // A flag is granted only when the row literally carries `true` (the `features` jsonb key
+        // wins over the `has_*` column) — exactly what `enforce_feature_flag` decided a moment
+        // before this sentence was built.
+        plan_row_flag(&o.row, feature_key) == Some(true)
+    } else {
+        offer_grants(o)
+    }
+}
+
+/// What a refusal can honestly say about the catalogue.
+enum UpgradePick {
+    /// A real plan that grants the key AND sits at or above the caller's own tier.
+    Plan {
+        name: String,
+        price: f64,
+        cycle: String,
+    },
+    /// Some plan grants the key, but only BELOW the caller's tier — naming it would sell a
+    /// downgrade, so the sentence asks the team instead.
+    OnlyBelow,
+    /// No plan on this installation grants the key at all.
+    NoneAtAll,
+}
+
+/// The cheapest offer that grants `feature_key` and may be NAMED at this caller. Pure, so the
+/// selection rule is unit-tested without a database.
+///
+/// Two filters, each a measured defect:
+///   * the caller's OWN plan is never named — "not included in Capture Free. The Capture Free plan
+///     includes it" recommends buying what the customer already holds (t_02d1797c);
+///   * a plan CHEAPER than the caller's is never named — a refusal must not sell a downgrade.
+///
+/// `current` is `None` when the caller's tier could not be resolved; then nothing is filtered.
+/// Judged by [`plan_offers`], so the plan named is one that would really pass the gate that
+/// refused, and prices tie towards the first in catalogue order.
+fn pick_upgrade(
+    offers: &[PlanOffer],
+    feature_key: &str,
+    current: Option<(&str, f64)>,
+) -> UpgradePick {
     let mut best: Option<(String, f64, String)> = None;
-    for o in offers.iter().filter(|o| offer_grants(o)) {
+    let mut granted_somewhere = false;
+    for o in offers.iter().filter(|o| offer_grants_key(o, feature_key)) {
+        granted_somewhere = true;
+        if let Some((name, price)) = current {
+            if o.name == name || o.price < price {
+                continue;
+            }
+        }
         if best.as_ref().map(|b| o.price < b.1).unwrap_or(true) {
             best = Some((o.name.clone(), o.price, o.cycle.clone()));
         }
     }
-    best
+    match best {
+        Some((name, price, cycle)) => UpgradePick::Plan { name, price, cycle },
+        None if granted_somewhere => UpgradePick::OnlyBelow,
+        None => UpgradePick::NoneAtAll,
+    }
 }
 
-/// The cheapest ACTIVE plan that GRANTS `feature_key`, preferring the customer's own product side.
-///
-/// A refusal that only says "upgrade" leaves the customer with nowhere to go: this install carries
-/// six plans on two product sides, and the cheapest plan overall is not the cheapest one that
-/// includes the thing that was refused. Judged by the gate's own numbers ([`plan_offers`]), so the
-/// plan a refusal names is one that would really pass the gate that refused.
-///
-/// The side preference is tried FIRST and a grant on the other side is only named when the
-/// customer's own side has none — a real plan that includes the feature beats "nothing exists".
-async fn cheapest_plan_with(
+/// The upgrade answer for a workspace: the customer's own product side is tried FIRST, and the
+/// whole catalogue only when that side has nothing nameable — a real plan that includes the
+/// feature beats "nothing exists", which is what `OnlyBelow` / `NoneAtAll` are for.
+async fn cheapest_upgrade_plan(
     state: &AppState,
     feature_key: &str,
+    current: Option<(&str, f64)>,
     side: Option<&str>,
-) -> Option<(String, f64, String)> {
+) -> UpgradePick {
     let offers = plan_offers(state, feature_key).await;
     let own_side: Vec<PlanOffer> = offers
         .iter()
         .filter(|o| offer_on_side(o, side))
         .cloned()
         .collect();
-    pick_cheapest_granting(&own_side).or_else(|| pick_cheapest_granting(&offers))
-}
-
-/// The cheapest ACTIVE plan that GRANTS a BOOLEAN flag (`premium_themes` & friends), preferring
-/// the customer's own product side. Same shape as [`cheapest_plan_with`], but a flag is read
-/// through [`plan_row_flag`] — the ONE rule every boolean gate shares — instead of a number.
-async fn cheapest_plan_granting_flag(
-    state: &AppState,
-    feature_key: &str,
-    side: Option<&str>,
-) -> Option<(String, f64, String)> {
-    let offers = plan_offers(state, feature_key).await;
-    let mut best: Option<(String, f64, String)> = None;
-    // own side first, then any side, so a wrong-side plan is only named when nothing else exists
-    for side_filter in [side, None] {
-        for o in offers.iter().filter(|o| offer_on_side(o, side_filter)) {
-            if !plan_row_flag(&o.row, feature_key).unwrap_or(false) {
-                continue;
-            }
-            if best.as_ref().map(|b| o.price < b.1).unwrap_or(true) {
-                best = Some((o.name.clone(), o.price, o.cycle.clone()));
-            }
-        }
-        if best.is_some() {
-            break;
-        }
+    let own = pick_upgrade(&own_side, feature_key, current);
+    if matches!(own, UpgradePick::Plan { .. }) {
+        return own;
     }
-    best
+    pick_upgrade(&offers, feature_key, current)
 }
 
-/// The product side the workspace is on, as the plan catalogue spells it (`main` / `kinetic`).
-async fn tenant_side(state: &AppState, tenant_id: Uuid) -> Option<String> {
-    effective_plan(state, tenant_id)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|p| {
-            p.row
-                .get("side")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
+/// The plan the gates hold this workspace to, as the three things an upgrade sentence needs: its
+/// NAME (never recommended back to the customer), its PRICE (nothing cheaper is recommended) and
+/// its product SIDE (the customer's own catalogue half comes first).
+struct CallerTier {
+    name: Option<String>,
+    price: f64,
+    side: Option<String>,
+}
+
+async fn caller_tier(state: &AppState, tenant_id: Uuid) -> Option<CallerTier> {
+    let plan = effective_plan(state, tenant_id).await.ok().flatten()?;
+    Some(CallerTier {
+        name: plan
+            .row
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        price: plan.row.get("price").and_then(Value::as_f64).unwrap_or(0.0),
+        side: plan
+            .row
+            .get("side")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    })
 }
 
 /// The refusal a gate returns when the workspace's plan simply does not include the thing.
@@ -367,27 +414,37 @@ async fn not_included(
     feature_key: &str,
     label: &str,
 ) -> AppError {
-    let current = effective_plan_label(state, tenant_id)
-        .await
-        .ok()
-        .flatten()
-        .map(|(name, _)| name)
+    // ONE read of the caller's own tier: its name is what the refusal must NOT recommend back,
+    // its price is the floor below which nothing may be offered, its side is what gets tried first.
+    let tier = caller_tier(state, tenant_id).await;
+    let side = tier.as_ref().and_then(|t| t.side.clone());
+    let current = tier
+        .as_ref()
+        .and_then(|t| t.name.as_deref().map(|name| (name, t.price)));
+    let current_label = current
+        .as_ref()
+        .map(|(name, _)| (*name).to_string())
         .unwrap_or_else(|| "your current plan".to_string());
 
-    let side = tenant_side(state, tenant_id).await;
-    let tail = match cheapest_plan_with(state, feature_key, side.as_deref()).await {
-        Some((name, price, cycle)) if price > 0.0 => format!(
+    let tail = match cheapest_upgrade_plan(state, feature_key, current, side.as_deref()).await {
+        UpgradePick::Plan { name, price, cycle } if price > 0.0 => format!(
             "{name} (${price:.2}/{cycle}) includes it — open Upgrade and request that plan."
         ),
-        Some((name, _, _)) => {
+        UpgradePick::Plan { name, .. } => {
             format!("The {name} plan includes it — open Upgrade to switch to it.")
         }
-        None => "No plan on this installation includes it yet — tell our team from the Upgrade \
-                 screen."
+        // A plan grants it, but only one BELOW the caller — never sell a downgrade as an upgrade.
+        UpgradePick::OnlyBelow => format!(
+            "No plan above {current_label} includes it yet — tell our team from the Upgrade screen."
+        ),
+        UpgradePick::NoneAtAll => "No plan on this installation includes it yet — tell our team \
+                                   from the Upgrade screen."
             .to_string(),
     };
 
-    AppError::UpgradeRequired(format!("{label} is not included in {current}. {tail}"))
+    AppError::UpgradeRequired(format!(
+        "{label} is not included in {current_label}. {tail}"
+    ))
 }
 
 /// One WARN per plan-less workspace per process, not one per gate evaluation: the fallback is
@@ -1154,20 +1211,32 @@ pub async fn enforce_theme_access(
 /// Until now both premium refusals hard-coded "Upgrade to Kinetic Pro", which nothing checked
 /// against the data (kanban t_85c88738): if the panel ever moved `premium_themes` to another plan —
 /// or took it off Kinetic Pro — the sentence would still sell a plan that refuses. It is read the
-/// same way every other upgrade sentence is: the cheapest ACTIVE plan on the customer's own side
-/// whose ROW literally grants the flag, and an honest "nobody sells it yet" when none does.
+/// same way every other upgrade sentence is: the cheapest ACTIVE plan whose ROW literally grants
+/// the flag, on the customer's own side first, that is not the plan the customer is already on and
+/// not cheaper than it — and an honest "nobody sells it yet" when none does.
 async fn premium_upgrade_tail(state: &AppState, tenant_id: Uuid) -> String {
-    let side = tenant_side(state, tenant_id).await;
-    match cheapest_plan_granting_flag(state, PREMIUM_THEMES_KEY, side.as_deref()).await {
-        Some((name, price, cycle)) if price > 0.0 => format!(
+    let tier = caller_tier(state, tenant_id).await;
+    let side = tier.as_ref().and_then(|t| t.side.clone());
+    let current = tier
+        .as_ref()
+        .and_then(|t| t.name.as_deref().map(|name| (name, t.price)));
+    let current_label = current
+        .as_ref()
+        .map(|(name, _)| (*name).to_string())
+        .unwrap_or_else(|| "your current plan".to_string());
+    match cheapest_upgrade_plan(state, PREMIUM_THEMES_KEY, current, side.as_deref()).await {
+        UpgradePick::Plan { name, price, cycle } if price > 0.0 => format!(
             "{name} (${price:.2}/{cycle}) includes premium themes and templates — open Upgrade and \
              request that plan."
         ),
-        Some((name, _, _)) => format!(
+        UpgradePick::Plan { name, .. } => format!(
             "The {name} plan includes premium themes and templates — open Upgrade to switch to it."
         ),
-        None => "No plan on this installation includes them yet — tell our team from the Upgrade \
-                 screen."
+        UpgradePick::OnlyBelow => format!(
+            "No plan above {current_label} includes them yet — tell our team from the Upgrade screen."
+        ),
+        UpgradePick::NoneAtAll => "No plan on this installation includes them yet — tell our team \
+                                   from the Upgrade screen."
             .to_string(),
     }
 }
@@ -1379,9 +1448,11 @@ mod resolution_rules {
         assert_eq!(override_flag(7), None);
     }
 
-    // ── WHICH PLAN A REFUSAL NAMES (kanban t_85c88738) ────────────────────────────────────────
-    // The sentence has to name a plan the GATE WOULD ALLOW. These lock the selection rules: the
-    // offer's number is the one `resolved_limit` resolves (feature_limits row -> plan column).
+    // ── WHICH PLAN A REFUSAL NAMES (kanban t_85c88738, t_02d1797c) ───────────────────────────
+    // The sentence has to name a plan the GATE WOULD ALLOW, read with the SAME rule the gate used
+    // (a number for a numeric key, a true/false flag for a boolean), and never the caller's own
+    // tier nor a cheaper one. The offer's number is the one `resolved_limit` resolves
+    // (feature_limits row -> plan column).
 
     fn offer(name: &str, side: &str, price: f64, limit: Option<i32>) -> PlanOffer {
         PlanOffer {
@@ -1392,6 +1463,87 @@ mod resolution_rules {
             limit,
             row: serde_json::json!({"name": name, "side": side, "price": price}),
         }
+    }
+
+    /// A plan carrying a BOOLEAN flag the way the real catalogue does: the `has_*` column, plus
+    /// the `features` jsonb key that outranks it (`None` = the column decides). Its numeric limit
+    /// is left unconfigured — that is exactly what made the old resolver name it as the fix.
+    fn flag_offer(
+        name: &str,
+        side: &str,
+        price: f64,
+        column: &str,
+        granted: bool,
+        jsonb: Option<bool>,
+    ) -> PlanOffer {
+        use serde_json::{json, Map, Value};
+        let mut row = Map::new();
+        row.insert("name".into(), json!(name));
+        row.insert("side".into(), json!(side));
+        row.insert("price".into(), json!(price));
+        row.insert(column.to_string(), json!(granted));
+        if let Some(v) = jsonb {
+            let alias = flag_jsonb_key(column).unwrap_or(column).to_string();
+            let mut features = Map::new();
+            features.insert(alias, json!(v));
+            row.insert("features".into(), Value::Object(features));
+        }
+        PlanOffer {
+            name: name.into(),
+            side: side.into(),
+            price,
+            cycle: "month".into(),
+            limit: None,
+            row: Value::Object(row),
+        }
+    }
+
+    /// The LEAD EXPORT catalogue exactly as this install carries it (probed 2026-12-10):
+    /// `has_import_export` is false on both free plans and true from Capture Starter up.
+    fn import_export_catalogue() -> Vec<PlanOffer> {
+        vec![
+            flag_offer(
+                "Capture Free",
+                "main",
+                0.0,
+                "has_import_export",
+                false,
+                None,
+            ),
+            flag_offer(
+                "Kinetic Free",
+                "kinetic",
+                0.0,
+                "has_import_export",
+                false,
+                None,
+            ),
+            flag_offer(
+                "Capture Starter",
+                "main",
+                9.0,
+                "has_import_export",
+                true,
+                None,
+            ),
+            flag_offer(
+                "Kinetic Pro",
+                "kinetic",
+                9.0,
+                "has_import_export",
+                false,
+                None,
+            ),
+            flag_offer("Suite", "both", 29.0, "has_import_export", true, None),
+            flag_offer(
+                "Agency / Scale",
+                "both",
+                79.0,
+                "has_import_export",
+                true,
+                None,
+            ),
+        ]
     }
 
     #[test]
@@ -1405,25 +1557,160 @@ mod resolution_rules {
             offer("Suite", "both", 29.0, Some(3)),
             offer("Agency / Scale", "both", 79.0, Some(10)),
         ];
-        // A 0-limit free plan is never named, however cheap it is.
-        assert_eq!(pick_cheapest_granting(&offers[..2]), None);
+        // A 0-limit free plan is never named, however cheap it is — and when NOTHING grants it the
+        // sentence says so rather than inventing a plan.
+        assert!(matches!(
+            pick_upgrade(&offers[..2], "max_custom_domains", None),
+            UpgradePick::NoneAtAll
+        ));
         // The cheapest GRANTING plan wins, not the cheapest plan.
-        assert_eq!(
-            pick_cheapest_granting(&offers).unwrap().0,
-            "Capture Starter"
-        );
+        match pick_upgrade(&offers, "max_custom_domains", None) {
+            UpgradePick::Plan { name, .. } => assert_eq!(name, "Capture Starter"),
+            _ => panic!("a granting plan must be named"),
+        }
         // A key configured nowhere (`None`) is ALLOW at the gate, so it grants.
-        assert_eq!(
-            pick_cheapest_granting(&[offer("Capture Free", "main", 0.0, None)])
-                .unwrap()
-                .0,
-            "Capture Free"
+        match pick_upgrade(
+            &[offer("Capture Free", "main", 0.0, None)],
+            "max_custom_domains",
+            None,
+        ) {
+            UpgradePick::Plan { name, .. } => assert_eq!(name, "Capture Free"),
+            _ => panic!("an unconfigured key grants"),
+        }
+    }
+
+    #[test]
+    fn a_free_tier_is_never_named_back_at_its_own_customer() {
+        // THE LIVE DEFECT (t_02d1797c): a Capture Free workspace's lead export answered
+        // "not included in Capture Free. The Capture Free plan includes it", because a boolean
+        // flag has no number for the numeric resolver to refuse on.
+        let offers = import_export_catalogue();
+        match pick_upgrade(&offers, "has_import_export", Some(("Capture Free", 0.0))) {
+            UpgradePick::Plan { name, price, .. } => {
+                assert_eq!(name, "Capture Starter");
+                assert_eq!(price, 9.0);
+            }
+            _ => panic!("Capture Starter grants import/export"),
+        }
+        // The flag rule, not the number: Capture Free has no numeric limit configured at all
+        // (`None` = allow to the numeric resolver) yet must not be offered.
+        assert!(
+            !offer_grants_key(&offers[0], "has_import_export"),
+            "an unconfigured flag column is a REFUSAL, not an allow"
         );
+        assert!(offer_grants_key(&offers[2], "has_import_export"));
+    }
+
+    #[test]
+    fn the_callers_own_plan_is_never_the_answer_even_when_it_grants_the_flag() {
+        // A tenant override can refuse a feature its own plan grants. The sentence must then point
+        // at the next tier UP, never back at the plan the customer already holds.
+        let offers = import_export_catalogue();
+        match pick_upgrade(&offers, "has_import_export", Some(("Capture Starter", 9.0))) {
+            UpgradePick::Plan { name, price, .. } => {
+                assert_eq!(name, "Suite");
+                assert_eq!(price, 29.0);
+            }
+            _ => panic!("Suite grants import/export"),
+        }
+    }
+
+    #[test]
+    fn a_downgrade_is_never_offered_and_says_so_instead() {
+        // Only a CHEAPER plan grants the flag: naming it would sell a downgrade as an upgrade.
+        let offers = vec![
+            flag_offer("Capture Free", "main", 0.0, "has_import_export", true, None),
+            flag_offer(
+                "Capture Starter",
+                "main",
+                9.0,
+                "has_import_export",
+                false,
+                None,
+            ),
+            flag_offer("Suite", "both", 29.0, "has_import_export", false, None),
+        ];
+        assert!(matches!(
+            pick_upgrade(&offers, "has_import_export", Some(("Capture Starter", 9.0))),
+            UpgradePick::OnlyBelow
+        ));
+        // With no caller tier resolved nothing is filtered, so the free plan is a fair answer.
+        match pick_upgrade(&offers, "has_import_export", None) {
+            UpgradePick::Plan { name, .. } => assert_eq!(name, "Capture Free"),
+            _ => panic!("a granting plan exists"),
+        }
+    }
+
+    #[test]
+    fn a_flag_no_plan_grants_says_nobody_sells_it() {
+        let offers = vec![
+            flag_offer(
+                "Capture Free",
+                "main",
+                0.0,
+                "has_import_export",
+                false,
+                None,
+            ),
+            flag_offer("Suite", "both", 29.0, "has_import_export", false, None),
+        ];
+        assert!(matches!(
+            pick_upgrade(&offers, "has_import_export", Some(("Capture Free", 0.0))),
+            UpgradePick::NoneAtAll
+        ));
+    }
+
+    #[test]
+    fn the_jsonb_flag_outranks_the_column() {
+        // `plan_row_flag`'s rule, as the gate applies it: `features.premium_themes` wins.
+        let offers = vec![
+            flag_offer("Capture Free", "main", 0.0, "premium_themes", false, None),
+            flag_offer(
+                "Capture Starter",
+                "main",
+                9.0,
+                "premium_themes",
+                false,
+                Some(false),
+            ),
+            flag_offer(
+                "Kinetic Pro",
+                "kinetic",
+                9.0,
+                "premium_themes",
+                true,
+                Some(true),
+            ),
+            flag_offer("Suite", "both", 29.0, "premium_themes", false, Some(true)),
+        ];
+        // A Capture Free workspace: no MAIN-side plan grants premium themes here (Starter's jsonb
+        // says false), so the pure picker takes the cheapest grant in the catalogue. The side
+        // preference lives one level up, in `cheapest_upgrade_plan`.
+        match pick_upgrade(&offers, "premium_themes", Some(("Capture Free", 0.0))) {
+            UpgradePick::Plan { name, price, .. } => {
+                assert_eq!(name, "Kinetic Pro");
+                assert_eq!(price, 9.0);
+            }
+            _ => panic!("Kinetic Pro grants premium themes"),
+        }
+        // A jsonb `false` outranks a true column — the plan is not a candidate.
+        let column_true_jsonb_false = flag_offer(
+            "Capture Starter",
+            "main",
+            9.0,
+            "premium_themes",
+            true,
+            Some(false),
+        );
+        assert!(!offer_grants_key(
+            &column_true_jsonb_false,
+            "premium_themes"
+        ));
     }
 
     #[test]
     fn a_panel_zero_beats_the_column_so_that_plan_is_not_named() {
-        // THE DRIFT THIS CARD IS ABOUT: the plan column still says 1 while the admin panel's
+        // THE DRIFT THAT CARD WAS ABOUT: the plan column still says 1 while the admin panel's
         // feature_limits row says 0. `pick_limit` gives the ROW precedence — the number the gate
         // refuses on — so the offer must carry 0 and the plan must drop out of the sentence.
         assert_eq!(pick_limit(None, Some(0), Some(1)), Some(0));
@@ -1436,7 +1723,10 @@ mod resolution_rules {
             ),
             offer("Suite", "both", 29.0, Some(3)),
         ];
-        assert_eq!(pick_cheapest_granting(&offers).unwrap().0, "Suite");
+        match pick_upgrade(&offers, "max_custom_domains", None) {
+            UpgradePick::Plan { name, .. } => assert_eq!(name, "Suite"),
+            _ => panic!("Suite grants custom domains"),
+        }
     }
 
     #[test]
@@ -1451,14 +1741,20 @@ mod resolution_rules {
             .cloned()
             .collect();
         // A Capture workspace gets the both-sides plan, never the KINETIC one...
-        assert_eq!(pick_cheapest_granting(&own_side).unwrap().0, "Suite");
+        match pick_upgrade(&own_side, "max_custom_domains", None) {
+            UpgradePick::Plan { name, .. } => assert_eq!(name, "Suite"),
+            _ => panic!("Suite is on both sides"),
+        }
         // ...while a Kinetic workspace keeps its own (free) plan.
         let kinetic: Vec<PlanOffer> = offers
             .iter()
             .filter(|o| offer_on_side(o, Some("kinetic")))
             .cloned()
             .collect();
-        assert_eq!(pick_cheapest_granting(&kinetic).unwrap().0, "Kinetic Free");
+        match pick_upgrade(&kinetic, "max_custom_domains", None) {
+            UpgradePick::Plan { name, .. } => assert_eq!(name, "Kinetic Free"),
+            _ => panic!("Kinetic Free grants it"),
+        }
     }
 
     #[test]
