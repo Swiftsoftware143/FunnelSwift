@@ -353,6 +353,9 @@ html[data-theme="dark"] [style*="border-left:3px"]{border-left-color:#818cf8!imp
        handler and had NO screen in either console, so a workspace could not manage its own
        campaigns. A backend route with no UI is a defect. -->
   <a data-tab="campaigns" onclick="S('campaigns')">Campaigns</a>
+  <!-- IncentiveSwift campaign links (David, 2026-12-10). Hidden until the connection answers; the
+       module reveals it. A workspace that never connected never sees a dead door. -->
+  <a data-tab="ilinks" id="nav-ilinks" style="display:none" onclick="S('ilinks')">Campaign links</a>
   <!-- kanban t_8d827f42: the playbook library — standing strategies as versioned records.
        Backed by /api/v1/playbooks and the event inbox at /api/v1/playbook-events. -->
   <a data-tab="playbooks" onclick="S('playbooks')">Playbooks</a>
@@ -472,6 +475,7 @@ html[data-theme="dark"] [style*="border-left:3px"]{border-left-color:#818cf8!imp
 <script src="/shell-brand.js?v=20261205u"></script>
 <script src="/modules/dashboard.min.js?v=20261205u"></script>
 <script src="/modules/campaigns.min.js?v=20261205u"></script>
+<script src="/modules/incentive-links.min.js?v=20261210a"></script>
 <script src="/modules/playbooks.min.js?v=20261208pb"></script>
 <script src="/modules/affiliates.min.js?v=20261208exact"></script>
 <script src="/modules/leads.min.js?v=20261205u"></script>

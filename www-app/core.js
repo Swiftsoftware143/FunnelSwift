@@ -267,6 +267,8 @@ function S(t){
   var L={dashboard:D,analytics:LAAN,profile:LPROF,leads:LD,cards:LKC,tags:LT,tg:LG,integrations:LI,apr:LPR,tenants:LN,affiliates:LA,ap:LP,payouts:LPA,myaff:LMA,plans:LPLL,webhooks:LW,stags:LST,sgroups:LSG,mcp:LMCP,settings:LM,campaigns:LCAM,"lead-stages":LLS,allcards:LAC,seo:LSEO,afleads:LAL,scan:LSYN,insights:LINS};
   /* Playbooks (kanban t_8d827f42) lives in a later <script> block than this router, same hazard
      the LWTL comment above records: resolve it only once it exists. */
+  /* IncentiveSwift campaign links (2026-12-10). Later <script> block, same hazard as the rest. */
+  if(typeof LILINKS==="function") L.ilinks=LILINKS;
   if(typeof LPB==="function") L.playbooks=LPB;
   if(typeof LWTL==="function") L.wtl=LWTL;
   /* LSUP is declared in the same later block as LWTL, so naming it in the map above would throw

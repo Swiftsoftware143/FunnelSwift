@@ -1580,6 +1580,12 @@ pub fn create_router(
             "/api/v1/incentiveswift/config",
             get(incentiveswift_handler::get_incentiveswift_config),
         )
+        // The WEB screen's door: same tenant key, resolved server-side, so the browser never holds a
+        // bearer that can read the whole loyalty account. Returns links ready to send.
+        .route(
+            "/api/v1/incentiveswift/campaigns",
+            get(incentiveswift_handler::list_incentiveswift_campaigns),
+        )
         .route(
             "/api/v1/web-to-lead",
             post(web_to_lead_handler::handle_web_to_lead),
