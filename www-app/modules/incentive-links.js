@@ -68,11 +68,17 @@ function LILINKS(){
         ' <span style="color:#94a3b8;font-size:12px">'+X(r.type||"")+'</span></div>'
         +'</div>'
         +(link
-          ? '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">'
-            +'<input class="input" readonly value="'+X(link)+'" style="flex:1;min-width:220px" onclick="this.select()">'
-            +'<button class="btn btn-o" data-il-copy="'+X(link)+'">Copy link</button>'
-            +'<a class="btn" href="'+X(link)+'" target="_blank" rel="noopener">Open</a>'
+          // The LINK is the point of this screen, so it is a real, tappable anchor — not text in a
+          // box and not only a copy button. It opens in a new tab so the person can send it without
+          // losing the list they were reading (David, 2026-12-10: "it should be clickable").
+          ? '<div style="margin-top:10px">'
+            +'<div style="font-size:11px;color:#94a3b8;letter-spacing:.5px;margin-bottom:3px">LINK</div>'
+            +'<a href="'+X(link)+'" target="_blank" rel="noopener" '
+            +'data-il-link="'+X(link)+'" '
+            +'style="color:#1f6feb;font-size:14px;word-break:break-all;text-decoration:underline">'
+            +X(link)+'</a>'
             +'</div>'
+            +'<div style="margin-top:10px"><button class="btn btn-o" data-il-copy="'+X(link)+'">Copy link</button></div>'
           : '<p style="color:#b91c1c;font-size:13px;margin:8px 0 0">This campaign has no public link yet.</p>')
         +'</div>';
     }).join("");
