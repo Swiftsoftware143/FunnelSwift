@@ -302,6 +302,51 @@ impl Database {
         })
     }
 
+    /// THE DB-FREE BUILD (fleet boot-proof contract). Same pool OPTIONS and same scope hooks as
+    /// [`Database::new`], but `connect_lazy_with` dials nothing until a connection is first acquired.
+    /// It exists so `check-routes` can construct the whole router graph — the step that panics on an
+    /// overlapping mount — BEFORE any pool is opened and before `migrate()` can advance the schema.
+    /// A deploy whose router cannot be built must never reach the database.
+    pub fn lazy() -> Self {
+        let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+        let migration_url = std::env::var("MIGRATION_DATABASE_URL")
+            .ok()
+            .filter(|u| !u.trim().is_empty())
+            .unwrap_or_else(|| database_url.clone());
+
+        let pool = PgPoolOptions::new()
+            .max_connections(20)
+            .min_connections(0)
+            .acquire_timeout(Duration::from_secs(30))
+            .after_connect(|conn, _meta| Box::pin(async move { apply_scope(conn, false).await }))
+            .before_acquire(|conn, _meta| {
+                Box::pin(async move { apply_scope(conn, false).await.map(|()| true) })
+            })
+            .connect_lazy_with(connect_options(&database_url));
+
+        let service_pool = PgPoolOptions::new()
+            .max_connections(8)
+            .min_connections(0)
+            .acquire_timeout(Duration::from_secs(30))
+            .after_connect(|conn, _meta| Box::pin(async move { apply_scope(conn, true).await }))
+            .before_acquire(|conn, _meta| {
+                Box::pin(async move { apply_scope(conn, true).await.map(|()| true) })
+            })
+            .connect_lazy_with(connect_options(&database_url));
+
+        let owner_pool = PgPoolOptions::new()
+            .max_connections(3)
+            .min_connections(0)
+            .connect_lazy_with(connect_options(&migration_url));
+
+        Self {
+            pool,
+            service_pool,
+            owner_pool,
+            schema: SchemaStatus::new(),
+        }
+    }
+
     /// The request pool. Tenant-scoped per checkout; FAIL-CLOSED outside a scope.
     pub fn pool(&self) -> &Pool<Postgres> {
         &self.pool

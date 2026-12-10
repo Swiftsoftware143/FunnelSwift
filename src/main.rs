@@ -127,6 +127,40 @@ async fn main() -> Result<()> {
         return db::service_scope(auto_connect_coreswift_cli()).await;
     }
 
+    // `check-routes` (fleet boot-proof contract): CONSTRUCT the entire router graph and exit, with
+    // NO database, NO listener, NO worker and NO migration. axum panics WHILE CONSTRUCTING on an
+    // overlapping mount, which compiles clean and dies at startup — and if that happened after
+    // `migrate()` the schema would be ahead of the last good image, blocking rollback. So this runs
+    // before any pool is dialled and before a single migration can apply.
+    if std::env::args().nth(1).as_deref() == Some("check-routes") {
+        // POSITIVE CONTROL FIRST: mount one path+method twice on purpose. axum panics while
+        // constructing ("Overlapping method route"), which is the ONLY way to prove the instrument
+        // can fire — a green from a detector nobody has seen trip is worth nothing.
+        if std::env::args().nth(2).as_deref() == Some("--self-test-overlap") {
+            let _duplicate = axum::Router::<()>::new()
+                .route("/__bootproof", axum::routing::get(|| async { "one" }))
+                .route("/__bootproof", axum::routing::get(|| async { "two" }));
+            println!("SELFTEST-UNEXPECTED-NO-PANIC");
+            return Ok(());
+        }
+        let database = Database::lazy();
+        let state = AppState::new(
+            database.pool().clone(),
+            database.schema().clone(),
+            std::env::var("JWT_SECRET").unwrap_or_else(|_| "boot-proof".to_string()),
+            std::env::var("INTERNAL_SYNC_KEY").unwrap_or_else(|_| "boot-proof".to_string()),
+            std::env::var("WORKFLOWSWIFT_URL")
+                .unwrap_or_else(|_| "http://localhost:8085".to_string()),
+            std::env::var("CORESWIFT_URL").unwrap_or_else(|_| "http://localhost:8084".to_string()),
+        );
+        let deadline = body_deadline::BodyReadDeadline::from_env();
+        let door = mcp::build_door(state.clone())
+            .map_err(|e| std::io::Error::other(format!("MCP door refused: {e}")))?;
+        let _router = create_router(state, deadline, door);
+        println!("ROUTES-OK");
+        return Ok(());
+    }
+
     // Initialize database
     let database = Database::new().await?;
 
