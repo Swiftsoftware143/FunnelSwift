@@ -768,7 +768,12 @@ fn spec_update_funnel() -> ToolSpec {
         "update_funnel",
         "Change one of this workspace's funnels: send only the fields to change. name, headline, \
          subheadline, cta_label, thank_you, ask_phone and is_active are writable; `views` is not. \
-         A funnel id belonging to another workspace answers not_found. Audited.",
+         The three PAGE PROTECTIONS are writable too, exactly as on a card: `password` (empty \
+         clears it, otherwise at least 8 characters; stored only as a hash), `consent_required`, \
+         `age_gate_type` (none | age_18 | age_21 | custom), `age_gate_message` and \
+         `consent_decline_redirect` (an http(s) URL). A protected page answers a password or gate \
+         screen before it renders and is kept out of search engines. A funnel id belonging to \
+         another workspace answers not_found. Audited.",
     )
     .title("Update funnel")
     .idempotent()
@@ -782,7 +787,12 @@ fn spec_update_funnel() -> ToolSpec {
             "cta_label": { "type": "string" },
             "thank_you": { "type": "string" },
             "ask_phone": { "type": "boolean" },
-            "is_active": { "type": "boolean", "description": "false pauses the public page." }
+            "is_active": { "type": "boolean", "description": "false pauses the public page." },
+            "password": { "type": "string", "description": "Sets the page password (min 8 characters). Send an empty string to remove it. Never returned by any tool." },
+            "consent_required": { "type": "boolean", "description": "Ask visitors to accept before the page is shown." },
+            "age_gate_type": { "type": "string", "enum": ["none", "age_18", "age_21", "custom"], "description": "Age gate shown before the page. `none` removes it." },
+            "age_gate_message": { "type": "string", "description": "The sentence shown on the consent/age gate (500 characters max; empty uses the default)." },
+            "consent_decline_redirect": { "type": "string", "description": "Where a declined visitor is sent (absolute http:// or https:// URL; empty means a 'page will not be shown' note)." }
         },
         "required": ["id"],
         "additionalProperties": false
@@ -835,7 +845,7 @@ fn page_write_properties() -> Value {
         "tagline": { "type": "string" },
         "meta_description": { "type": "string", "description": "The one-line summary a link preview shows." },
         "avatar_url": { "type": "string" },
-        "type": { "type": "string", "description": "Card kind, e.g. bio-link, business_card, hero, mini_funnel (the editor's underscore ids or their hyphenated aliases)." },
+        "type": { "type": "string", "description": "Page type: bio-link, business_card or mini-page (Micro Page). A Micro Page's offer and hero styles are stored as the legacy ids mini_funnel and hero and are accepted here as the same page type." },
         "card_type": { "type": "string", "description": "Alias of `type`." },
         "template_type": { "type": "string", "description": "Catalogue template id. Premium templates are refused when the plan does not grant them." },
         "theme_slug": { "type": "string", "description": "Card theme. Premium themes are refused when the plan does not grant them." },
@@ -1935,7 +1945,9 @@ pub fn registry(state: AppState) -> Registry {
             let tenants = ctx.scope.as_text_array();
             let rows = sqlx::query(
                 "SELECT f.id, f.name, f.slug, f.headline, f.subheadline, f.cta_label, f.is_active, \
-                        f.ask_phone, f.views::bigint AS views, (f.created_at AT TIME ZONE 'UTC') AS created_at \
+                        f.ask_phone, f.views::bigint AS views, (f.created_at AT TIME ZONE 'UTC') AS created_at, \
+                        (f.password_hash IS NOT NULL) AS password_protected, f.consent_required, \
+                        f.age_gate_type \
                  FROM funnels f \
                  WHERE f.tenant_id::text = any($2::text[]) \
                  ORDER BY f.created_at DESC LIMIT $1",
@@ -1957,6 +1969,10 @@ pub fn registry(state: AppState) -> Registry {
                         "cta_label": text(r, "cta_label"),
                         "active": boolean(r, "is_active"),
                         "ask_phone": boolean(r, "ask_phone"),
+                        // The protections, boolean-only: the password hash never leaves the DB.
+                        "password_protected": boolean(r, "password_protected"),
+                        "consent_required": boolean(r, "consent_required"),
+                        "age_gate_type": text(r, "age_gate_type"),
                         "views": int(r, "views"),
                         "created_at": stamp(r, "created_at"),
                     })

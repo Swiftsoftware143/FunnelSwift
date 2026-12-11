@@ -201,7 +201,7 @@
             keys. The customer receives a confirmation and you receive an alert naming the customer,
             their address and the workspace, so a cancellation is never silent.</li>
           <li><strong>Delete account and data</strong> — takes effect immediately and cannot be
-            undone. It destroys the workspace and every record in it: leads, campaigns, tags, mini pages,
+            undone. It destroys the workspace and every record in it: leads, campaigns, tags, micro pages,
             cards, forms, team members and their sign-ins, inbox mail and attachments, the profile picture
             and logo, API keys and sessions. The audit trail goes too, apart from one line recording that
             the deletion happened.</li>
@@ -278,8 +278,8 @@
           <tr><td>Webhooks on/off</td><td>Switch</td><td>Turn webhooks on or off</td></tr>
           <tr><td>Import &amp; export</td><td>Switch</td><td>Let a workspace import and export leads</td></tr>
           <tr><td>Dual routing</td><td>Switch</td><td>A plan-page marker only — sending to several places is done by webhooks</td></tr>
-          <tr><td>Mini Page · Offer</td><td>Switch</td><td>The Mini Page · Offer style of a mini page</td></tr>
-          <tr><td>Card gating</td><td>Switch</td><td>Password, consent and age gates on a card</td></tr>
+          <tr><td>Micro Page offers</td><td>Switch</td><td>The offer style of a Micro Page</td></tr>
+          <tr><td>Card gating</td><td>Switch</td><td>Password, consent and age gates on a card <em>or a mini page</em> (the same three protections, the same screens)</td></tr>
           <tr><td>Card analytics</td><td>Switch</td><td>Card analytics</td></tr>
           <tr><td>Premium themes</td><td>Switch</td><td>Premium themes and templates</td></tr>
           <tr><td>White label</td><td>Switch</td><td>White-label branding</td></tr>
@@ -368,9 +368,9 @@
           <tr><td><strong>Blank Canvases</strong></td><td>4</td><td>Premium — Kinetic Pro and up</td></tr>
           <tr><td><strong>Bio links (the free set)</strong></td><td>6</td><td>Free plans</td></tr>
           <tr><td><strong>Business Cards</strong></td><td>19</td><td>Premium</td></tr>
-          <tr><td><strong>Mini Pages</strong></td><td>11</td><td>Premium</td></tr>
-          <tr><td><strong>Mini Page · Offer</strong></td><td>5</td><td>Premium</td></tr>
-          <tr><td><strong>Mini Page · Hero</strong></td><td>5</td><td>Premium</td></tr>
+          <tr><td><strong>Micro Pages</strong></td><td>11</td><td>Premium</td></tr>
+          <tr><td><strong>Micro Page offers</strong></td><td>5</td><td>Premium</td></tr>
+          <tr><td><strong>Micro Page heroes</strong></td><td>5</td><td>Premium</td></tr>
         </table>
       </div>
 
@@ -383,7 +383,7 @@
           <li><strong>Free plan:</strong> Branding badge is always shown — cannot be hidden</li>
           <li><strong>Kinetic Pro, Suite and Agency / Scale:</strong> Tenant can toggle branding badge OFF in their settings</li>
           <li><strong>Affiliate link:</strong> If the tenant is an affiliate, the badge carries their referral code — tracking clicks through their affiliate account</li>
-          <li><strong>Card type aware:</strong> Badge text changes automatically: "Digital Business Card", "Bio Link", "Mini Page", "Mini Page · Offer"</li>
+          <li><strong>Card type aware:</strong> Badge text changes automatically: "Digital Business Card", "Bio Link", "Micro Page"</li>
         </ul>
       </div>
 
@@ -924,7 +924,7 @@ Notes</pre>
       <div class="card">
         <h3 id="guide-site-settings">🌐 Site Settings</h3>
         <p>Whole-site settings — the screen says they include the SEO values injected
-        into every card, mini page and public page. <strong>Add or update a setting</strong> writes one
+        into every card, micro page and public page. <strong>Add or update a setting</strong> writes one
         key: type the key, type the value, save. Saving an existing key changes it rather than adding a
         second row.</p>
         <p><strong>SEO injection preview</strong> shows exactly what a public page receives — the meta
@@ -1016,7 +1016,7 @@ Notes</pre>
 
       <div class="card">
         <h3>Q: How does the branding badge know what card type to show?</h3>
-        <p>The badge reads the card's type and shows the matching label: "Digital Business Card", "Bio Link", "Mini Page", or "Mini Page · Offer". It also checks the tenant's plan for white-label status and whether they have toggled hiding.</p>
+        <p>The badge reads the card's type and shows the matching label: "Digital Business Card", "Bio Link", or "Micro Page". It also checks the tenant's plan for white-label status and whether they have toggled hiding.</p>
       </div>
 
       <div class="card">

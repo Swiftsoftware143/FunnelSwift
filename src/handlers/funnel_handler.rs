@@ -50,26 +50,18 @@ pub async fn list_funnels(auth: AuthUser, State(state): State<AppState>) -> AppR
     let tenant_id = tenant_of(&auth);
     // The four page strings ship with the LIST because the console's page editor prefills from the
     // row it already holds: one request, and the form cannot disagree with the row the customer
-    // clicked.
-    let rows: Vec<(
-        Uuid,
-        String,
-        String,
-        chrono::NaiveDateTime,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        bool,
-        bool,
-        i64,
-        i64,
-    )> = sqlx::query_as(
-        "SELECT f.id, f.name, COALESCE(f.slug,''), f.created_at, f.headline, f.subheadline, f.cta_label, \
-                f.thank_you, f.is_active, f.ask_phone, \
+    // clicked. The gate columns ship as `password_protected` (a BOOLEAN — the hash never leaves the
+    // database) plus the consent/age settings, so the same editor opens on the customer's own
+    // choices (kanban t_78c342b5).
+    use sqlx::Row;
+    let rows = sqlx::query(
+        "SELECT f.id, f.name, COALESCE(f.slug,'') AS slug, f.created_at, f.headline, f.subheadline, \
+                f.cta_label, f.thank_you, f.is_active, f.ask_phone, \
+                (f.password_hash IS NOT NULL) AS password_protected, \
+                f.consent_required, f.age_gate_type, f.age_gate_message, f.consent_decline_redirect, \
                 (SELECT count(*) FROM leads l \
                   WHERE l.tenant_id = f.tenant_id \
-                    AND l.custom_fields->>'funnel_id' = f.id::text), \
+                    AND l.custom_fields->>'funnel_id' = f.id::text) AS lead_count, \
                 f.views \
          FROM funnels f WHERE f.tenant_id = $1 ORDER BY f.created_at DESC",
     )
@@ -78,61 +70,55 @@ pub async fn list_funnels(auth: AuthUser, State(state): State<AppState>) -> AppR
     .await
     .map_err(|e| tracing::error!("list_funnels query failed: {:?}", e))
     .unwrap_or_default();
-    // NAMED fields, not the tuple's positional order. The console that renders this list is the app
-    // host's Funnels screen, and a JSON array of arrays forces it to index by position — one added
-    // column in the SELECT and every row silently shows the wrong cell. (`rows` was a tuple until
-    // 2026-10-17; nothing consumed it, so this is a shape fix, not a breaking change.)
+    // NAMED fields, not positional columns: one added column in the SELECT must never shift every
+    // cell of the Funnels screen by one. (`rows` was a tuple until 2026-10-17; nothing consumed it,
+    // so this is a shape fix, not a breaking change.)
     let funnels: Vec<Value> = rows
         .into_iter()
-        .map(
-            |(
-                id,
-                name,
-                slug,
-                created_at,
-                headline,
-                subheadline,
-                cta_label,
-                thank_you,
-                is_active,
-                ask_phone,
-                lead_count,
-                views,
-            )| {
-                json!({
-                    "id": id.to_string(),
-                    "name": name,
-                    "slug": slug,
-                    "created_at": created_at,
-                    // The pause switch (migration 116): false means the public page shows a closed
-                    // notice and refuses submissions, while the row and its link stay exactly where
-                    // they are. Shipped in the LIST so the row's own button can say Pause or Resume
-                    // without a second request.
-                    "is_active": is_active,
-                    // Does the shared page ask for a phone number (migration 117)? Shipped so the
-                    // page editor opens on the customer's own choice instead of a blank checkbox.
-                    "ask_phone": ask_phone,
-                    // How many leads this funnel's public page has captured. A lead written by
-                    // `submit_funnel_lead` carries the funnel's id in `custom_fields.funnel_id`,
-                    // so the count is derived from the leads table rather than a second counter
-                    // that could drift from the rows it claims to count. The row is the proof.
-                    "lead_count": lead_count,
-                    // How many people have OPENED this page. The lead count above is the
-                    // numerator and this is the denominator, so the screen can show a conversion
-                    // rate instead of a bare number. Counted by `render_funnel` (link-preview
-                    // fetchers and crawlers are skipped); a paused page still counts views.
-                    "views": views,
-                    // What the shared page says, so the editor opens on the CUSTOMER's words rather
-                    // than empty boxes. NULL means "not set" and the renderer falls back.
-                    "headline": headline,
-                    "subheadline": subheadline,
-                    "cta_label": cta_label,
-                    "thank_you": thank_you,
-                    // The page a customer shares: slug-only, no tenant in the path (see render_funnel).
-                    "public_path": format!("/funnel/{slug}"),
-                })
-            },
-        )
+        .map(|r| {
+            let id: Uuid = r.try_get("id").unwrap_or_default();
+            let slug: String = r.try_get("slug").unwrap_or_default();
+            let name: String = r.try_get("name").unwrap_or_default();
+            json!({
+                "id": id.to_string(),
+                "name": name,
+                "slug": slug,
+                "created_at": r.try_get::<chrono::NaiveDateTime, _>("created_at").ok(),
+                // The pause switch (migration 116): false means the public page shows a closed
+                // notice and refuses submissions, while the row and its link stay exactly where
+                // they are. Shipped in the LIST so the row's own button can say Pause or Resume
+                // without a second request.
+                "is_active": r.try_get::<bool, _>("is_active").unwrap_or(true),
+                // Does the shared page ask for a phone number (migration 117)? Shipped so the
+                // page editor opens on the customer's own choice instead of a blank checkbox.
+                "ask_phone": r.try_get::<bool, _>("ask_phone").unwrap_or(false),
+                // THE GATES (migration 175, kanban t_78c342b5) — the same settings a card carries.
+                // Only whether a password EXISTS is projected; the hash itself never leaves the DB.
+                "password_protected": r.try_get::<bool, _>("password_protected").unwrap_or(false),
+                "consent_required": r.try_get::<bool, _>("consent_required").unwrap_or(false),
+                "age_gate_type": r.try_get::<Option<String>, _>("age_gate_type").unwrap_or(None),
+                "age_gate_message": r.try_get::<Option<String>, _>("age_gate_message").unwrap_or(None),
+                "consent_decline_redirect": r.try_get::<Option<String>, _>("consent_decline_redirect").unwrap_or(None),
+                // How many leads this funnel's public page has captured. A lead written by
+                // `submit_funnel_lead` carries the funnel's id in `custom_fields.funnel_id`,
+                // so the count is derived from the leads table rather than a second counter
+                // that could drift from the rows it claims to count. The row is the proof.
+                "lead_count": r.try_get::<i64, _>("lead_count").unwrap_or(0),
+                // How many people have OPENED this page. The lead count above is the
+                // numerator and this is the denominator, so the screen can show a conversion
+                // rate instead of a bare number. Counted by `render_funnel` (link-preview
+                // fetchers and crawlers are skipped); a paused page still counts views.
+                "views": r.try_get::<i64, _>("views").unwrap_or(0),
+                // What the shared page says, so the editor opens on the CUSTOMER's words rather
+                // than empty boxes. NULL means "not set" and the renderer falls back.
+                "headline": r.try_get::<Option<String>, _>("headline").unwrap_or(None),
+                "subheadline": r.try_get::<Option<String>, _>("subheadline").unwrap_or(None),
+                "cta_label": r.try_get::<Option<String>, _>("cta_label").unwrap_or(None),
+                "thank_you": r.try_get::<Option<String>, _>("thank_you").unwrap_or(None),
+                // The page a customer shares: slug-only, no tenant in the path (see render_funnel).
+                "public_path": format!("/funnel/{slug}"),
+            })
+        })
         .collect();
     Ok(Json(json!(funnels)))
 }
@@ -379,42 +365,43 @@ pub async fn get_funnel(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<Value>> {
     let tenant_id = tenant_of(&auth);
-    let row: Option<(
-        Uuid,
-        String,
-        String,
-        chrono::NaiveDateTime,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        bool,
-        i64,
-    )> = sqlx::query_as(
-        "SELECT id, name, COALESCE(slug,''), created_at, headline, subheadline, cta_label, thank_you, ask_phone, \
-                views \
+    use sqlx::Row;
+    let row = sqlx::query(
+        "SELECT id, name, COALESCE(slug,'') AS slug, created_at, headline, subheadline, cta_label, \
+                thank_you, is_active, ask_phone, (password_hash IS NOT NULL) AS password_protected, \
+                consent_required, age_gate_type, age_gate_message, consent_decline_redirect, views \
          FROM funnels WHERE id = $1 AND tenant_id = $2",
     )
     .bind(id)
     .bind(tenant_id)
     .fetch_optional(&state.pool)
-    .await?;
-    let (id, name, slug, created_at, headline, subheadline, cta_label, thank_you, ask_phone, views) =
-        row.ok_or_else(|| AppError::NotFound("Funnel not found".into()))?;
+    .await?
+    .ok_or_else(|| AppError::NotFound("Funnel not found".into()))?;
+    let slug: String = row.try_get("slug").unwrap_or_default();
+    let name: String = row.try_get("name").unwrap_or_default();
+    let id: Uuid = row.try_get("id").unwrap_or_default();
     Ok(Json(json!({
         "id": id.to_string(),
         "name": name,
         "slug": slug,
-        "created_at": created_at,
+        "created_at": row.try_get::<chrono::NaiveDateTime, _>("created_at").ok(),
+        "is_active": row.try_get::<bool, _>("is_active").unwrap_or(true),
         // What the shared page says. NULL means "not set" and the renderer falls back — the same
         // meaning it has in the list, which the editor prefills from.
-        "headline": headline,
-        "subheadline": subheadline,
-        "cta_label": cta_label,
-        "thank_you": thank_you,
-        "ask_phone": ask_phone,
+        "headline": row.try_get::<Option<String>, _>("headline").unwrap_or(None),
+        "subheadline": row.try_get::<Option<String>, _>("subheadline").unwrap_or(None),
+        "cta_label": row.try_get::<Option<String>, _>("cta_label").unwrap_or(None),
+        "thank_you": row.try_get::<Option<String>, _>("thank_you").unwrap_or(None),
+        "ask_phone": row.try_get::<bool, _>("ask_phone").unwrap_or(false),
+        // The gates, in the same shape the list ships. `password_protected` is a BOOLEAN: the hash
+        // is never projected to any door (kanban t_78c342b5).
+        "password_protected": row.try_get::<bool, _>("password_protected").unwrap_or(false),
+        "consent_required": row.try_get::<bool, _>("consent_required").unwrap_or(false),
+        "age_gate_type": row.try_get::<Option<String>, _>("age_gate_type").unwrap_or(None),
+        "age_gate_message": row.try_get::<Option<String>, _>("age_gate_message").unwrap_or(None),
+        "consent_decline_redirect": row.try_get::<Option<String>, _>("consent_decline_redirect").unwrap_or(None),
         // Views, the same number `list_funnels` ships — one funnel shape on the wire.
-        "views": views,
+        "views": row.try_get::<i64, _>("views").unwrap_or(0),
         // The page a customer shares: slug-only, no tenant in the path (see render_funnel).
         "public_path": format!("/funnel/{slug}"),
     })))
@@ -435,43 +422,42 @@ pub async fn update_funnel(
             .any(|(k, _, _)| payload.get(*k).is_some())
         && payload.get("is_active").is_none()
         && payload.get("ask_phone").is_none()
+        && !GATE_FIELDS.iter().any(|k| payload.get(*k).is_some())
     {
         return Err(AppError::BadRequest(
-            "No writable field: send 'name', 'headline', 'subheadline', 'cta_label', 'thank_you' or \
-             'is_active', or 'ask_phone'"
+            "No writable field: send 'name', 'headline', 'subheadline', 'cta_label', 'thank_you', \
+             'is_active', 'ask_phone', or one of 'password', 'consent_required', 'age_gate_type', \
+             'age_gate_message', 'consent_decline_redirect'"
                 .into(),
         ));
     }
 
-    let existing: Option<(
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        bool,
-        bool,
-    )> = sqlx::query_as(
-        "SELECT name, headline, subheadline, cta_label, thank_you, is_active, ask_phone FROM funnels WHERE id = $1 AND tenant_id = $2",
+    use sqlx::Row;
+    let existing = sqlx::query(
+        "SELECT name, headline, subheadline, cta_label, thank_you, is_active, ask_phone, \
+                password_hash, consent_required, age_gate_type, age_gate_message, consent_decline_redirect \
+         FROM funnels WHERE id = $1 AND tenant_id = $2",
     )
     .bind(id)
     .bind(tenant_id)
     .fetch_optional(&state.pool)
     .await?;
-    let Some((
-        mut name,
-        mut headline,
-        mut subheadline,
-        mut cta_label,
-        mut thank_you,
-        is_active,
-        ask_phone,
-    )) = existing
-    else {
+    let Some(r) = existing else {
         return Err(AppError::NotFound("Funnel not found".into()));
     };
-    let mut is_active = is_active;
-    let mut ask_phone = ask_phone;
+    let mut name: String = r.try_get("name").unwrap_or_default();
+    let mut headline: Option<String> = r.try_get("headline").unwrap_or(None);
+    let mut subheadline: Option<String> = r.try_get("subheadline").unwrap_or(None);
+    let mut cta_label: Option<String> = r.try_get("cta_label").unwrap_or(None);
+    let mut thank_you: Option<String> = r.try_get("thank_you").unwrap_or(None);
+    let mut is_active: bool = r.try_get("is_active").unwrap_or(true);
+    let mut ask_phone: bool = r.try_get("ask_phone").unwrap_or(false);
+    let mut password_hash: Option<String> = r.try_get("password_hash").unwrap_or(None);
+    let mut consent_required: bool = r.try_get("consent_required").unwrap_or(false);
+    let mut age_gate_type: Option<String> = r.try_get("age_gate_type").unwrap_or(None);
+    let mut age_gate_message: Option<String> = r.try_get("age_gate_message").unwrap_or(None);
+    let mut consent_decline_redirect: Option<String> =
+        r.try_get("consent_decline_redirect").unwrap_or(None);
 
     // The NAME is the row's label and the page's <title>. The SLUG is the funnel's public address
     // and a customer may have shared (or printed) it, so a rename deliberately does NOT move the
@@ -522,9 +508,95 @@ pub async fn update_funnel(
         }
     }
 
+    // ── The three protections (migration 175, kanban t_78c342b5) ──────────────────────────────
+    // Same feature flag, same 8-character rule and the same argon2 PHC scheme as the card's
+    // password setter, so one plan entitlement sells both page types.
+    if GATE_FIELDS.iter().any(|k| payload.get(*k).is_some()) {
+        crate::features::enforce_feature_flag(&state, tenant_id, "has_card_gating", "Page gating")
+            .await?;
+    }
+    if let Some(raw) = payload.get("password") {
+        let Some(pw) = raw.as_str() else {
+            return Err(AppError::BadRequest("password must be a string".into()));
+        };
+        let pw = pw.trim();
+        if pw.is_empty() {
+            // Clearing the password re-opens the page; the cookie is bound to the hash, so every
+            // outstanding unlock cookie becomes meaningless the moment the hash changes.
+            password_hash = None;
+        } else {
+            if pw.chars().count() < 8 {
+                return Err(AppError::BadRequest(
+                    "Password must be at least 8 characters".into(),
+                ));
+            }
+            use argon2::password_hash::{rand_core::OsRng, PasswordHasher, SaltString};
+            let salt = SaltString::generate(&mut OsRng);
+            let hash = argon2::Argon2::default()
+                .hash_password(pw.as_bytes(), &salt)
+                .map_err(|e| AppError::Internal(format!("Password hash error: {e}")))?;
+            password_hash = Some(hash.to_string());
+        }
+    }
+    if let Some(raw) = payload.get("consent_required") {
+        let Some(flag) = raw.as_bool() else {
+            return Err(AppError::BadRequest(
+                "consent_required must be true or false".into(),
+            ));
+        };
+        consent_required = flag;
+    }
+    if let Some(raw) = payload.get("age_gate_type") {
+        let Some(v) = raw.as_str() else {
+            return Err(AppError::BadRequest(
+                "age_gate_type must be a string".into(),
+            ));
+        };
+        age_gate_type = super::kinetic_handler::normalize_age_gate_type(v)
+            .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    }
+    if let Some(raw) = payload.get("age_gate_message") {
+        let Some(v) = raw.as_str() else {
+            return Err(AppError::BadRequest(
+                "age_gate_message must be a string".into(),
+            ));
+        };
+        let v = v.trim();
+        if v.chars().count() > 500 {
+            return Err(AppError::BadRequest(
+                "age_gate_message must be 500 characters or fewer".into(),
+            ));
+        }
+        age_gate_message = if v.is_empty() {
+            None
+        } else {
+            Some(v.to_string())
+        };
+    }
+    if let Some(raw) = payload.get("consent_decline_redirect") {
+        let Some(v) = raw.as_str() else {
+            return Err(AppError::BadRequest(
+                "consent_decline_redirect must be a string".into(),
+            ));
+        };
+        let v = v.trim();
+        // Only an absolute http(s) address is stored, so a javascript:/data: value can never be
+        // honoured by the interstitial (which re-validates at render time as well).
+        if v.is_empty() {
+            consent_decline_redirect = None;
+        } else if !(v.starts_with("http://") || v.starts_with("https://")) {
+            return Err(AppError::BadRequest(
+                "consent_decline_redirect must be an http:// or https:// URL".into(),
+            ));
+        } else {
+            consent_decline_redirect = Some(v.to_string());
+        }
+    }
+
     sqlx::query(
         "UPDATE funnels SET name=$1, headline=$2, subheadline=$3, cta_label=$4, thank_you=$5, \
-         is_active=$6, ask_phone=$7 WHERE id=$8 AND tenant_id=$9",
+         is_active=$6, ask_phone=$7, password_hash=$8, consent_required=$9, age_gate_type=$10, \
+         age_gate_message=$11, consent_decline_redirect=$12 WHERE id=$13 AND tenant_id=$14",
     )
     .bind(&name)
     .bind(&headline)
@@ -533,6 +605,11 @@ pub async fn update_funnel(
     .bind(&thank_you)
     .bind(is_active)
     .bind(ask_phone)
+    .bind(password_hash.as_deref())
+    .bind(consent_required)
+    .bind(age_gate_type.as_deref())
+    .bind(age_gate_message.as_deref())
+    .bind(consent_decline_redirect.as_deref())
     .bind(id)
     .bind(tenant_id)
     .execute(&state.pool)
@@ -547,6 +624,12 @@ pub async fn update_funnel(
         "thank_you": thank_you,
         "is_active": is_active,
         "ask_phone": ask_phone,
+        // Boolean only — the hash is written, never read back out of this door.
+        "password_protected": password_hash.is_some(),
+        "consent_required": consent_required,
+        "age_gate_type": age_gate_type,
+        "age_gate_message": age_gate_message,
+        "consent_decline_redirect": consent_decline_redirect,
     })))
 }
 pub async fn delete_funnel(
@@ -602,6 +685,40 @@ fn looks_like_link_preview(headers: &HeaderMap) -> bool {
     ]
     .iter()
     .any(|needle| lower.contains(needle))
+}
+
+/// One mini page as the public renderer needs it: the page content, its owner, and the three
+/// protections (kanban t_78c342b5). Named fields, not a 14-element tuple, so adding a column can
+/// never shift a cell of a rendered page.
+struct FunnelRow {
+    id: Uuid,
+    tenant_id: Uuid,
+    name: String,
+    headline: Option<String>,
+    subheadline: Option<String>,
+    cta_label: Option<String>,
+    thank_you: Option<String>,
+    is_active: bool,
+    ask_phone: bool,
+    password_hash: Option<String>,
+    consent_required: bool,
+    age_gate_type: Option<String>,
+    age_gate_message: Option<String>,
+    consent_decline_redirect: Option<String>,
+}
+
+impl FunnelRow {
+    /// The gate columns in the shape the SHARED decision path understands (the same `GateConfig`
+    /// kinetic cards feed it), so consent and age behave identically on both page types.
+    fn gate_config(&self) -> super::kinetic_handler::GateConfig {
+        super::kinetic_handler::GateConfig {
+            tenant_id: self.tenant_id,
+            consent_required: self.consent_required,
+            age_gate_type: self.age_gate_type.clone(),
+            age_gate_message: self.age_gate_message.clone(),
+            consent_decline_redirect: self.consent_decline_redirect.clone(),
+        }
+    }
 }
 
 pub async fn render_funnel(
@@ -667,18 +784,10 @@ pub async fn render_funnel(
     // not own. The account-wide fallback survives only where there is no scope at all (product
     // domain), which is the one place it was meant to keep a printed link alive.
     let scope = super::kinetic_handler::request_scope(&state, &host, &headers).await;
-    let looked_up = sqlx::query_as::<_, (
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        bool,
-        bool,
-        Uuid,
-        Uuid,
-    )>(
-        "SELECT name, headline, subheadline, cta_label, thank_you, is_active, ask_phone, tenant_id, id \
+    use sqlx::Row;
+    let looked_up = sqlx::query(
+        "SELECT name, headline, subheadline, cta_label, thank_you, is_active, ask_phone, tenant_id, id, \
+                password_hash, consent_required, age_gate_type, age_gate_message, consent_decline_redirect \
          FROM funnels WHERE slug = $1 AND ($2::uuid IS NULL OR tenant_id = $2) \
          ORDER BY (tenant_id = $2) DESC NULLS LAST, created_at ASC, id LIMIT 1",
     )
@@ -686,6 +795,24 @@ pub async fn render_funnel(
     .bind(scope)
     .fetch_optional(&state.pool)
     .await
+    .map(|opt| {
+        opt.map(|r| FunnelRow {
+            name: r.try_get("name").unwrap_or_default(),
+            headline: r.try_get("headline").unwrap_or(None),
+            subheadline: r.try_get("subheadline").unwrap_or(None),
+            cta_label: r.try_get("cta_label").unwrap_or(None),
+            thank_you: r.try_get("thank_you").unwrap_or(None),
+            is_active: r.try_get("is_active").unwrap_or(true),
+            ask_phone: r.try_get("ask_phone").unwrap_or(false),
+            tenant_id: r.try_get("tenant_id").unwrap_or_default(),
+            id: r.try_get("id").unwrap_or_default(),
+            password_hash: r.try_get("password_hash").unwrap_or(None),
+            consent_required: r.try_get("consent_required").unwrap_or(false),
+            age_gate_type: r.try_get("age_gate_type").unwrap_or(None),
+            age_gate_message: r.try_get("age_gate_message").unwrap_or(None),
+            consent_decline_redirect: r.try_get("consent_decline_redirect").unwrap_or(None),
+        })
+    })
     .map_err(|e| tracing::error!("render_funnel lookup failed for slug '{}': {:?}", slug, e));
 
     let (status, row) = match looked_up {
@@ -698,16 +825,125 @@ pub async fn render_funnel(
     // fallback keeps older links alive; it must never be silent, or the cross-workspace render is
     // rediscovered as a fresh defect — which is exactly how THIS card was found.
     if let (Some(scope), Some(r)) = (scope, row.as_ref()) {
-        if r.7 != scope {
+        if r.tenant_id != scope {
             tracing::warn!(
                 "funnel scope fallback: host '{}' asked for '/funnel/{}' but its workspace {} \
                  holds no such funnel; serving the account-wide funnel owned by workspace {}",
                 host,
                 slug,
                 scope,
-                r.7
+                r.tenant_id
             );
         }
+    }
+
+    // ── The three protections (migration 175, kanban t_78c342b5) ──────────────────────────────
+    // The SAME renderers and the SAME refusal shapes as a kinetic card, so a visitor cannot tell
+    // which page type they are on. Order matches the card renderer: password, then consent, then
+    // age. A page with no gate set renders byte-identically to before this change.
+    //
+    // A GATE REACHED HERE IS A MODELED ANSWER, NOT A FAULT: the interstitial is a 200 with the
+    // shared screen; a wrong password is the card gate's 401 JSON shape from `/funnel/:slug/unlock`
+    // and an under-age answer is a recorded decline with a plain sentence — never a generic error.
+    if status == StatusCode::OK {
+        if let Some(r) = row.as_ref() {
+            let gate_title = if r.name.trim().is_empty() {
+                "Protected page".to_string()
+            } else {
+                html_escape(&r.name)
+            };
+            if let Some(phc) = r.password_hash.as_deref().filter(|h| !h.trim().is_empty()) {
+                let cookie_name = format!("kc_gate_{}", r.id.simple());
+                let expected =
+                    super::kinetic_handler::card_unlock_token(&state.jwt_secret, &r.id, phc);
+                let presented = headers
+                    .get(axum::http::header::COOKIE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|raw| super::kinetic_handler::cookie_lookup(raw, &cookie_name));
+                if presented.as_deref() != Some(expected.as_str()) {
+                    return axum::response::Html(super::kinetic_handler::render_password_gate(
+                        &gate_title,
+                    ))
+                    .into_response();
+                }
+            }
+            let cfg = r.gate_config();
+            let decline = cfg.consent_decline_redirect.clone().unwrap_or_default();
+            let decline_target = super::kinetic_handler::safe_redirect_target(&decline);
+            let action = format!("/api/v1/funnels/{}/gate", r.id);
+            if cfg.consent_required {
+                let cookie_name = format!("kc_consent_{}", r.id.simple());
+                let expected = super::kinetic_handler::card_unlock_token(
+                    &state.jwt_secret,
+                    &r.id,
+                    &super::kinetic_handler::consent_gate_signature(&decline),
+                );
+                let presented = headers
+                    .get(axum::http::header::COOKIE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|raw| super::kinetic_handler::cookie_lookup(raw, &cookie_name));
+                if presented.as_deref() != Some(expected.as_str()) {
+                    let msg = super::kinetic_handler::gate_wording(&cfg, "consent");
+                    return axum::response::Html(super::kinetic_handler::render_gate_interstitial(
+                        &gate_title,
+                        "consent",
+                        &msg,
+                        &action,
+                        decline_target,
+                        "No problem — this page will not be shown.",
+                    ))
+                    .into_response();
+                }
+            }
+            if let Some(age_type) = cfg
+                .age_gate_type
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| super::kinetic_handler::is_age_gate_type(t))
+            {
+                let cookie_name = format!("kc_age_{}", r.id.simple());
+                let expected = super::kinetic_handler::card_unlock_token(
+                    &state.jwt_secret,
+                    &r.id,
+                    &super::kinetic_handler::age_gate_signature(age_type),
+                );
+                let presented = headers
+                    .get(axum::http::header::COOKIE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|raw| super::kinetic_handler::cookie_lookup(raw, &cookie_name));
+                if presented.as_deref() != Some(expected.as_str()) {
+                    let msg = super::kinetic_handler::gate_wording(&cfg, "age");
+                    return axum::response::Html(super::kinetic_handler::render_gate_interstitial(
+                        &gate_title,
+                        "age",
+                        &msg,
+                        &action,
+                        decline_target,
+                        &msg,
+                    ))
+                    .into_response();
+                }
+            }
+        }
+    }
+
+    // A PROTECTED MINI PAGE IS NEVER INDEXABLE (David, 2026-12-11). The gate screens already say
+    // noindex; the REAL page must carry it too, and `seo_handler` drops every gated row from the
+    // sitemap, so a protected link can never be discovered by a crawler.
+    let gated = row
+        .as_ref()
+        .map(|r| {
+            r.password_hash
+                .as_deref()
+                .is_some_and(|h| !h.trim().is_empty())
+                || r.consent_required
+                || r.age_gate_type
+                    .as_deref()
+                    .is_some_and(super::kinetic_handler::is_age_gate_type)
+        })
+        .unwrap_or(false);
+    if gated {
+        seo_meta.push_str("<meta name=\"robots\" content=\"noindex,nofollow\">\n");
     }
 
     // ONE VIEW, COUNTED HERE (2026-11-24). The Funnels screen showed how many leads a page captured
@@ -720,7 +956,7 @@ pub async fn render_funnel(
     // the row this request already read, BY ID (t_c50db970): keyed by slug it would also count
     // hits on a page whose slug another workspace owns, inflating a stranger's number.
     if status == StatusCode::OK && !looks_like_link_preview(&headers) {
-        if let Some(funnel_id) = row.as_ref().map(|r| r.8) {
+        if let Some(funnel_id) = row.as_ref().map(|r| r.id) {
             if let Err(e) = sqlx::query("UPDATE funnels SET views = views + 1 WHERE id = $1")
                 .bind(funnel_id)
                 .execute(&state.pool)
@@ -734,17 +970,17 @@ pub async fn render_funnel(
     // PAUSED (migration 116): the page and its link stay exactly where they are, but the form is
     // replaced with a closed notice and `submit_funnel_lead` refuses — so a visitor holding a
     // cached copy of the open page still cannot leave a lead.
-    let paused = row.as_ref().map(|r| !r.5).unwrap_or(false);
+    let paused = row.as_ref().map(|r| !r.is_active).unwrap_or(false);
     // Does this funnel's page ask for a phone number (migration 117)? Read before the row is
     // destructured below, so the page's shape is decided by the row and nothing else.
-    let ask_phone = row.as_ref().map(|r| r.6).unwrap_or(false);
+    let ask_phone = row.as_ref().map(|r| r.ask_phone).unwrap_or(false);
     // THE CUSTOMER'S OWN IDENTITY ON THE PAGE THEY SHARE (cron 2026-11-19). A funnel link is the
     // customer's landing page, and until now it always rendered in the app's indigo whatever the
     // workspace had set: the Settings screen's brand name, brand colour and logo were spent on the
     // transactional EMAILS only. Same document (`branding::load`) the mail header reads, so there is
     // one source of truth. Nothing configured means nothing changes: `load` answers None for a
     // workspace with no brand name and no logo bytes, and the page then renders exactly as before.
-    let branding = match row.as_ref().map(|r| r.7) {
+    let branding = match row.as_ref().map(|r| r.tenant_id) {
         Some(tid) => crate::branding::load(&state.pool, tid).await,
         None => None,
     };
@@ -808,7 +1044,8 @@ pub async fn render_funnel(
     // lead instead of "under construction". The RAW values are kept for the inline script (a JS
     // string must not carry HTML entities) and escaped only on the way into the markup.
     let (raw_name, raw_headline, raw_subheadline, raw_cta, raw_thanks) = match row {
-        Some((name, h, sl, c, t, _, _, _, _)) => {
+        Some(r) => {
+            let (name, h, sl, c, t) = (r.name, r.headline, r.subheadline, r.cta_label, r.thank_you);
             let headline = h
                 .filter(|v| !v.trim().is_empty())
                 .unwrap_or_else(|| name.clone());
@@ -987,6 +1224,17 @@ button:disabled{{opacity:.6;cursor:default}}
   var err  = document.getElementById('fn-err');
   var thanks   = {thank_you_js};
   var ctaLabel = {cta_js};
+  // UTM + referrer survive the gate (kanban t_78c342b5). The gate reloads the SAME URL, and this
+  // reads it at submit time, so a visitor who arrived with ?utm_source=... still attributes the
+  // lead after passing a password, consent or age gate.
+  var attribution = {{}};
+  try {{
+    var qp = new URLSearchParams(location.search);
+    ['utm_source','utm_medium','utm_campaign','utm_content','utm_term'].forEach(function(k){{
+      var v = qp.get(k); if(v) attribution[k] = v;
+    }});
+    attribution.referrer_url = document.referrer || '';
+  }} catch(e) {{}}
   if(!form) return;
   form.addEventListener('submit', function(ev){{
     ev.preventDefault();
@@ -1011,7 +1259,7 @@ button:disabled{{opacity:.6;cursor:default}}
     fetch('/funnel/' + encodeURIComponent(slug) + '/submit', {{
       method: 'POST',
       headers: {{ 'Content-Type': 'application/json' }},
-      body: JSON.stringify({{ name: name, email: email, phone: phone, product: product, website: (document.getElementById('fn-website') || {{}}).value || '' }})
+      body: JSON.stringify(Object.assign({{ name: name, email: email, phone: phone, product: product, website: (document.getElementById('fn-website') || {{}}).value || '' }}, attribution))
     }}).then(function(r){{
       return r.json().then(function(j){{ return {{ ok: r.ok, j: j }}; }});
     }}).then(function(o){{
@@ -1220,6 +1468,25 @@ pub async fn submit_funnel_lead(
     custom_fields.insert("funnel_id".to_string(), json!(funnel_id.to_string()));
     custom_fields.insert("funnel_slug".to_string(), json!(slug));
     custom_fields.insert("product".to_string(), json!(picked_product));
+    // UTM SURVIVES THE GATE (kanban t_78c342b5). The page script sends these five plus the external
+    // referrer from the CURRENT url, and the gate reloads the same url — so a visitor who passed a
+    // password/consent/age gate still attributes the lead to the campaign that brought them. They
+    // are written explicitly (bounded) rather than left to the harvest's pass-through, so a caller
+    // can neither smuggle a huge blob nor reshape a reserved key.
+    for key in [
+        "utm_source",
+        "utm_medium",
+        "utm_campaign",
+        "utm_content",
+        "utm_term",
+        "referrer_url",
+    ] {
+        let raw = body.get(key).and_then(|v| v.as_str()).unwrap_or("");
+        custom_fields.insert(
+            key.to_string(),
+            json!(crate::security::lead_fields::fit(raw, 300)),
+        );
+    }
     let custom_fields = Value::Object(custom_fields);
 
     // ONE LEAD PER PERSON PER FUNNEL PAGE (2026-11-21). A visitor who presses the button twice, or a
@@ -1512,6 +1779,17 @@ const PAGE_FIELDS: [(&str, usize, &str); 4] = [
     ("thank_you", 300, "thank-you message"),
 ];
 
+/// The gate fields `update_funnel` accepts (migration 175, kanban t_78c342b5). Any one of them
+/// makes the body writable and turns on the SAME plan flag a card uses (`has_card_gating`) — the
+/// protections are one feature on both page types, never a second, un-priced one.
+const GATE_FIELDS: [&str; 5] = [
+    "password",
+    "consent_required",
+    "age_gate_type",
+    "age_gate_message",
+    "consent_decline_redirect",
+];
+
 /// One optional page field as it arrived: ABSENT (leave the stored value alone), CLEAR (the
 /// customer emptied the box — store NULL and fall back to the renderer's default), or SET.
 enum FieldEdit {
@@ -1548,4 +1826,147 @@ fn js_string(raw: &str) -> String {
     serde_json::to_string(raw)
         .unwrap_or_else(|_| "\"\"".to_string())
         .replace("</", "<\\/")
+}
+
+/// POST /funnel/:slug/unlock — the mini page's half of the password gate (kanban t_78c342b5).
+///
+/// Same cookie name, token scheme and JSON shapes as the kinetic card's door, so a wrong password
+/// is a POLICY answer with a sentence (`401 {"unlocked":false,"error":"Incorrect password"}`) and
+/// the shared gate screen prints "Incorrect password. Try again." — never a generic error page.
+/// The page addressed is the one the request HOST can see, exactly like `render_funnel`.
+pub async fn unlock_funnel(
+    axum::extract::Path(slug): axum::extract::Path<String>,
+    axum::extract::Host(host): axum::extract::Host,
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(req): Json<super::kinetic_handler::CardUnlockRequest>,
+) -> axum::response::Response {
+    use sqlx::Row;
+    let scope = super::kinetic_handler::request_scope(&state, &host, &headers).await;
+    let row = sqlx::query(
+        "SELECT id, password_hash FROM funnels WHERE slug = $1 \
+         AND ($2::uuid IS NULL OR tenant_id = $2) \
+         ORDER BY (tenant_id = $2) DESC NULLS LAST, created_at ASC, id LIMIT 1",
+    )
+    .bind(&slug)
+    .bind(scope)
+    .fetch_optional(&state.pool)
+    .await;
+    let r = match row {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"unlocked": false, "error": "Page not found"})),
+            )
+                .into_response()
+        }
+        Err(e) => {
+            tracing::error!("unlock_funnel lookup failed for slug '{}': {}", slug, e);
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"unlocked": false, "error": "Lookup failed"})),
+            )
+                .into_response();
+        }
+    };
+    let page_id: Uuid = r.try_get("id").unwrap_or_default();
+    let stored: Option<String> = r.try_get("password_hash").unwrap_or(None);
+    let stored = stored.filter(|h| !h.trim().is_empty());
+    let Some(stored) = stored else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"unlocked": false, "error": "This page is not password protected"})),
+        )
+            .into_response();
+    };
+    if !super::kinetic_handler::verify_card_password(&req.password, &stored) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"unlocked": false, "error": "Incorrect password"})),
+        )
+            .into_response();
+    }
+    let token = super::kinetic_handler::card_unlock_token(&state.jwt_secret, &page_id, &stored);
+    let cookie = format!(
+        "kc_gate_{}={}; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax",
+        page_id.simple(),
+        token
+    );
+    (
+        StatusCode::OK,
+        [(axum::http::header::SET_COOKIE, cookie)],
+        Json(json!({"unlocked": true})),
+    )
+        .into_response()
+}
+
+/// POST /api/v1/funnels/:id/gate — the mini page's half of the consent/age gate (kanban
+/// t_78c342b5). It delegates to the SAME decision path as a kinetic card, which records the
+/// decision (and refusal) in `page_gate_decisions` with the exact wording shown, so "they said
+/// they were 18" is provable. Public, addressed by id: the row's current configuration decides
+/// which gates exist, so a stale page can never mint a cookie for a gate the owner switched off.
+pub async fn confirm_funnel_gate(
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<super::kinetic_handler::CardGateConfirmRequest>,
+) -> axum::response::Response {
+    use sqlx::Row;
+    let row = sqlx::query(
+        "SELECT tenant_id, consent_required, age_gate_type, age_gate_message, consent_decline_redirect \
+         FROM funnels WHERE id = $1 LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await;
+    let r = match row {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"confirmed": false, "error": "Page not found"})),
+            )
+                .into_response()
+        }
+        Err(e) => {
+            tracing::error!("confirm_funnel_gate lookup failed for page {}: {}", id, e);
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"confirmed": false, "error": "Lookup failed"})),
+            )
+                .into_response();
+        }
+    };
+    let cfg = super::kinetic_handler::GateConfig {
+        tenant_id: r.try_get("tenant_id").unwrap_or_default(),
+        consent_required: r.try_get("consent_required").unwrap_or(false),
+        age_gate_type: r.try_get("age_gate_type").unwrap_or(None),
+        age_gate_message: r.try_get("age_gate_message").unwrap_or(None),
+        consent_decline_redirect: r.try_get("consent_decline_redirect").unwrap_or(None),
+    };
+    match super::kinetic_handler::decide_gate(
+        &state,
+        &cfg,
+        "mini_page",
+        id,
+        req.gate.trim(),
+        &req.decision,
+        &headers,
+    )
+    .await
+    {
+        Ok(Some(cookie)) => (
+            StatusCode::OK,
+            [(axum::http::header::SET_COOKIE, cookie)],
+            Json(json!({"confirmed": true})),
+        )
+            .into_response(),
+        Ok(None) => (
+            StatusCode::OK,
+            Json(json!({"confirmed": false, "declined": true})),
+        )
+            .into_response(),
+        Err((status, body)) => (status, Json(body)).into_response(),
+    }
 }

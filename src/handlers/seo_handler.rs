@@ -95,6 +95,9 @@ pub async fn sitemap_xml(State(state): State<AppState>) -> Response {
         "SELECT f.slug, f.created_at FROM funnels f \
          LEFT JOIN tenants t ON t.id = f.tenant_id \
          WHERE COALESCE(f.slug,'') <> '' AND f.is_active \
+           AND COALESCE(f.password_hash,'') = '' \
+           AND COALESCE(f.age_gate_type,'') = '' \
+           AND f.consent_required = false \
            AND COALESCE(t.probe_harness,'') = '' \
            AND COALESCE(t.email,'') !~* '@(example\\.invalid|maxxspace\\.com)$' \
            AND f.slug !~* '(^|[-_])(probe|test)([-_]|$)' \

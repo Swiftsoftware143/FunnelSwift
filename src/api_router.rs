@@ -203,6 +203,9 @@ pub fn create_router(
             "/funnel/:slug/submit",
             post(funnel_handler::submit_funnel_lead),
         )
+        // The mini page's password gate (kanban t_78c342b5) — same cookie, token scheme and JSON
+        // shapes as the card's `/k/:slug/unlock`, so a wrong password is a policy answer.
+        .route("/funnel/:slug/unlock", post(funnel_handler::unlock_funnel))
         .route(
             "/card/:id/track",
             post(crate::handlers::card_analytics_handler::track_card_event),
@@ -1473,6 +1476,13 @@ pub fn create_router(
         .route(
             "/api/v1/kinetic/cards/:id/gate",
             post(kinetic_handler::confirm_card_gate),
+        )
+        // Consent + age half of the SAME feature on a MINI PAGE (kanban t_78c342b5): the owner
+        // sets the gates through the existing PUT /api/v1/funnels/:id, and this is the anonymous
+        // viewer's confirmation/refusal (public — see `is_public` in auth/route_policy.rs).
+        .route(
+            "/api/v1/funnels/:id/gate",
+            post(funnel_handler::confirm_funnel_gate),
         )
         .route(
             "/api/v1/kinetic/buttons/:id",

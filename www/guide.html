@@ -185,7 +185,7 @@
       <a href="#kinetic-overview" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🃏</span> Overview</a>
       <a href="#kinetic-templates" class="nav-item" onclick="closeMobile()"><span class="nav-icon">📐</span> Templates</a>
       <a href="#kinetic-motion" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🎞️</span> Motion</a>
-      <a href="#kinetic-minifunnel" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🎯</span> Mini Page · Offer</a>
+      <a href="#kinetic-minifunnel" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🎯</span> Micro Page</a>
       <a href="#kinetic-analytics" class="nav-item" onclick="closeMobile()"><span class="nav-icon">📈</span> Analytics</a>
       <a href="#kinetic-qr" class="nav-item" onclick="closeMobile()"><span class="nav-icon">📱</span> QR Codes</a>
       <a href="#branding-badge" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🏷️</span> Branding Badge</a>
@@ -284,6 +284,8 @@
       <p>Every funnel page has its own link, and that link belongs to your workspace. Share it from your own domain (for example <code>c.yourbusiness.com/funnel/spring-promo</code>) and a visitor sees YOUR page, even if another business on FunnelSwift happens to give its page the same name &mdash; the name only has to be unique inside your workspace, so nobody can take your link by using your words. A link printed on the shared host still opens the page it always opened.</p>
       <p>Add <code>?pick=1</code> to the end of a funnel link to let the visitor choose which software product they want: the page shows a picker, and the visitor&rsquo;s choice becomes a tag on the lead in the form <code>CoreSwift Prospect</code> &mdash; the tag CoreSwift reads to start that product&rsquo;s onboarding. To fix the page to one product instead of asking, use <code>?product=CoreSwift</code> (CoreSwift, FunnelSwift, IncentiveSwift, WorkflowSwift or MissedCall): no picker appears, and every lead carries that product&rsquo;s tag. A plain link with neither shows no picker and tags nothing, so no product onboarding starts.</p>
       <p>When a visitor fills in a public funnel page, FunnelSwift emails the workspace owner straight away with the visitor's name, email address and phone number. Press reply and your answer reaches the visitor, because the message is addressed to you and the visitor's address sits in the body. The lead appears on this screen at the same moment — the email is a heads-up, not the record. A funnel you have paused accepts no submissions, so it produces no email either. On a busy funnel that is a lot of mail, so <strong>Settings → Lead notifications</strong> carries a switch: untick it and no lead email is sent, while the lead still lands on this screen and your webhooks still fire.</p>
+        <p><strong>Protecting a page.</strong> A page can be private. Open it under <strong>Funnels</strong> and use <strong>Protect this page</strong>: set a password (8 characters or more &mdash; we store only a scrambled hash, never the password itself), ask visitors to accept before they see it, or require 18+, 21+ or your own age requirement. A visitor who gets it wrong reads a plain sentence and stays on the gate; someone who says they are under age is refused and their answer is recorded against the visit, so you can prove the check happened. A protected page is kept out of search engines and out of the sitemap, and the campaign tags on the link (the <code>?utm_...</code> parts) survive the gate and land on the lead. This is the Suite/Agency &ldquo;Card gating&rdquo; feature, and it works the same on a card and on a page.</p>
+
 
       <h3>Editing Leads</h3>
       <p>Click any lead to view details. In edit mode, you can change any field, add custom fields, change tags, and update notes. Stage progression: <span class="badge badge-blue">New</span> → <span class="badge badge-indigo">Contacted</span> → <span class="badge badge-orange">Qualified</span> → <span class="badge badge-orange">Proposal</span> → <span class="badge badge-indigo">Negotiation</span> → <span class="badge badge-green">Closed Won</span> → <span class="badge badge-red">Closed Lost</span>.</p>
@@ -370,7 +372,7 @@
       <h3>Creating a Kinetic Card</h3>
       <ol class="step-list">
         <li><strong>Navigate to Kinetic Cards</strong><p>From the sidebar, click <strong>Cards</strong> under the main navigation.</p></li>
-        <li><strong>Choose a Template</strong><p>Click "+ New card". Choose from 54 templates across 5 archetypes — Bio Link, Business Card, Mini Page, Mini Page · Offer, or Hero. Or build from scratch with a blank canvas. Picking a template carries its full block layout into your new card — what the preview shows is what you get, block for block.</p></li>
+        <li><strong>Choose a Template</strong><p>Click "+ New card". Choose from 54 templates across the three page types — Bio Link, Digital Business Card, or Micro Page. Or build from scratch with a blank canvas. Picking a template carries its full block layout into your new card — what the preview shows is what you get, block for block.</p></li>
         <li><strong>Configure Content</strong><p>Fill in the fields on the Info / Look &amp; Feel / Social / Media tabs, then open the <strong>Blocks</strong> tab to add, edit, re-order and preview the card's content blocks — hero, lead form, buttons, social icons and the rest. Social links are on the Social tab and render as icons on your card.</p></li>
         <li><strong>Choose a Theme</strong><p>Pick from 8 visual themes — Cyber Dark, Ghost White, Ocean, Forest, Sunset, Ruby, Midnight, or Arctic. Each theme sets the card's color palette, fonts, and visual identity.</p></li>
         <li><strong>Style the Card</strong><p>On the <strong>Look &amp; Feel</strong> tab, a <strong>Colour Scheme</strong> derives the whole palette from one base colour: <strong>Monochromatic</strong> steps a single hue in lightness, and <strong>Analogous</strong> blends neighbouring hues. Add a <strong>two-stop gradient</strong> (linear or radial) to blend the colours across the background, and one <strong>pattern</strong> (dots, grid, diagonal, crosshatch or grain) that stays faint so it never fights your text. The editor checks the contrast of your text and button against their backgrounds and refuses a card that is too hard to read, telling you which pair to fix. <strong>Apply scheme</strong> saves it to the card immediately and on the MCP door as <code>apply_card_palette</code>, so a key or an AI assistant derives exactly the same readable palette.</p></li>
@@ -391,7 +393,7 @@
           <tr><td>Lead Form</td><td>Inline lead capture form with configurable fields — each field has its own name, label, input type and required flag; submissions arrive in your Leads</td></tr>
           <tr><td>Social Icons</td><td>Social media profile links rendered as buttons on the card</td></tr>
           <tr><td>Business Card</td><td>Avatar/logo, name, job title, company, headline, biography and website</td></tr>
-          <tr><td>Mini Page · Offer</td><td>Product image/video + CTA — the affiliate bridge block</td></tr>
+          <tr><td>Offer section</td><td>Product image/video + CTA — the offer part of a Micro Page</td></tr>
           <tr><td>Thank You</td><td>Confirmation headline and message with an optional next step</td></tr>
           <tr><td>Link, Image, Video</td><td>A single link button, a captioned image, or an MP4 video</td></tr>
           <tr><td>Link list</td><td>A stack of full-width link rows — one per city, product or page — each with a label, a URL and an optional icon. Rows are added, removed and re-ordered individually; this is the block a link tree is built from</td></tr>
@@ -434,20 +436,20 @@
         </div>
         <div class="tmpl-card">
           <span class="tmpl-icon">📄</span>
-          <h4>Mini Page</h4>
-          <p>Compact landing with hero + feature grid + lead form</p>
+          <h4>Micro Page</h4>
+          <p>One focused page — a headline with one action, or a pitch with pricing and a CTA</p>
           <span class="badge badge-blue tmpl-badge">Landing Page</span>
         </div>
         <div class="tmpl-card">
           <span class="tmpl-icon">🎯</span>
-          <h4>Mini Page · Offer</h4>
-          <p>Affiliate bridge — product image/video + strong CTA</p>
+          <h4>Micro Page · Offer</h4>
+          <p>The offer style — product image/video + strong CTA</p>
           <span class="badge badge-green tmpl-badge">Affiliate Focus</span>
         </div>
         <div class="tmpl-card">
           <span class="tmpl-icon">🎨</span>
-          <h4>Hero</h4>
-          <p>Full-screen immersive landing for launches & storefronts</p>
+          <h4>Micro Page · Hero</h4>
+          <p>The hero style — full-screen immersive page for launches & storefronts</p>
           <span class="badge badge-orange tmpl-badge">Flagship</span>
         </div>
       </div>
@@ -472,20 +474,20 @@
       <p>The template library includes industry-specific variations for each archetype. Examples include:</p>
       <ul>
         <li><strong>Real Estate Agent</strong> — Business Card with property showcase, Bio Link with listing links</li>
-        <li><strong>Musician / Artist</strong> — Hero page for album drops, Bio Link for streaming platforms</li>
-        <li><strong>Fitness Coach</strong> — Mini Page with program tiers, Mini Page · Offer for challenge sign-ups</li>
-        <li><strong>Restaurant / Café</strong> — Bio Link with menu + reservation, Mini Page · Offer for catering</li>
-        <li><strong>Consultant / Coach</strong> — Business Card + booking, Mini Page for service packages</li>
-        <li><strong>E-commerce / Creator</strong> — Hero page for product drops, Mini Page · Offer for limited offers</li>
+        <li><strong>Musician / Artist</strong> — Micro Page (hero style) for album drops, Bio Link for streaming platforms</li>
+        <li><strong>Fitness Coach</strong> — Micro Page with program tiers, offer style for challenge sign-ups</li>
+        <li><strong>Restaurant / Café</strong> — Bio Link with menu + reservation, Micro Page for catering</li>
+        <li><strong>Consultant / Coach</strong> — Digital Business Card + booking, Micro Page for service packages</li>
+        <li><strong>E-commerce / Creator</strong> — Micro Page (hero style) for product drops, offer style for limited offers</li>
         <li><strong>Healthcare / Clinic</strong> — Business Card with appointment booking, Bio Link with services</li>
-        <li><strong>Event / Wedding</strong> — Mini Page for RSVPs, Bio Link for gift registry</li>
+        <li><strong>Event / Wedding</strong> — Micro Page for RSVPs, Bio Link for gift registry</li>
       </ul>
       <p>Simply choose your archetype, pick an industry template, apply a theme, and your card is ready.</p>
 
       <h3>Build from Scratch</h3>
-      <p>Prefer to start from a blank canvas? Each archetype has a <strong>Build from Scratch</strong> option — four blank canvases (one per archetype: Bio Link, Business Card, Mini Page, Mini Page · Offer) that let you assemble layout blocks from the ground up.</p>
+      <p>Prefer to start from a blank canvas? Each archetype has a <strong>Build from Scratch</strong> option — three blank canvases (one per page type: Bio Link, Digital Business Card, Micro Page) that let you assemble layout blocks from the ground up.</p>
       <div class="alert alert-info">
-        <strong>Blank canvases:</strong> Build from Scratch cards start with zero pre-populated content. Add only the layout blocks you need — hero, bio, buttons, lead form, socials, QR code, mini page block — in any order. Blank canvases belong to the premium catalogue — Kinetic Pro and the tiers above it can use a blank canvas for every archetype.
+        <strong>Blank canvases:</strong> Build from Scratch cards start with zero pre-populated content. Add only the layout blocks you need — hero, bio, buttons, lead form, socials, QR code, offer section — in any order. Blank canvases belong to the premium catalogue — Kinetic Pro and the tiers above it can use a blank canvas for every archetype.
       </div>
 
       <h3>Template Gating by Plan</h3>
@@ -493,7 +495,7 @@
         <thead><tr><th>Plan</th><th>Templates Available</th><th>Details</th></tr></thead>
         <tbody>
           <tr><td><strong>Free plans</strong> (Kinetic Free, Capture Free)</td><td><span class="badge badge-orange">6</span></td><td>The six Bio Link templates — every other gallery tile shows a lock</td></tr>
-          <tr><td><strong>Kinetic Pro</strong></td><td><span class="badge badge-green">54</span></td><td>Full template library — all 5 archetypes, all industry variants, all 8 themes</td></tr>
+          <tr><td><strong>Kinetic Pro</strong></td><td><span class="badge badge-green">54</span></td><td>Full template library — all three page types, all industry variants, all 8 themes</td></tr>
           <tr><td><strong>Agency / Scale</strong></td><td><span class="badge badge-indigo">54 + White Label</span></td><td>Full library plus white label controls — remove all FunnelSwift branding</td></tr>
         </tbody>
       </table>
@@ -501,10 +503,14 @@
         <strong>Free plan templates:</strong> a free workspace gets the six Bio Link templates. Every other tile in the gallery — the four starter designs, the four blank canvases and every industry variant — is premium. Upgrade to <strong>Kinetic Pro</strong> to unlock the full 54-template library; Agency / Scale adds white label on top.
       </div>
 
-      <h2 id="kinetic-minifunnel">🎯 Mini Page · Offer Template</h2>
-      <p>The Mini Page · Offer template is designed specifically for affiliate marketing and product promotions. Create a focused bridge page between a traffic source (social media, ad, QR code) and your offer.</p>
+      <h2 id="kinetic-minifunnel">🎯 Micro Page (Hero Page / Offer Page)</h2>
+      <p>A Micro Page is the one page that other tools split into two separate products. It sits between a traffic source (social media, an ad, a QR code) and what you want the visitor to do — and it comes in two styles, edited in the same place:</p>
+      <ul>
+        <li><strong>Offer style</strong> — a product image or video, a title and subtitle, and a large call-to-action button. This is the affiliate bridge.</li>
+        <li><strong>Hero style</strong> — a full-screen headline with one action, for album drops, product launches and storefronts.</li>
+      </ul>
 
-      <h3>Features</h3>
+      <h3>What every Micro Page has</h3>
       <ul>
         <li><strong>Product Showcase</strong> — Display a product image (or video embed) with title and subtitle</li>
         <li><strong>Strong CTA</strong> — Large call-to-action button with custom text and URL</li>
@@ -514,22 +520,23 @@
       </ul>
 
       <div class="alert alert-warning">
-        <strong>Use case:</strong> Mini Pages are ideal for Facebook/Instagram ads, influencer shoutouts, and QR code campaigns. Instead of sending traffic to a generic landing page, create a branded bridge page that leads to your offer. Choose from 8 themes to perfectly match your ad creative or brand aesthetic.
+        <strong>Use case:</strong> Micro Pages are ideal for Facebook/Instagram ads, influencer shoutouts, and QR code campaigns. Instead of sending traffic to a generic landing page, create a branded page that leads to your offer.
       </div>
 
-      <h3>Setting Up a Mini Page · Offer</h3>
+      <h3>Setting Up a Micro Page</h3>
       <ol class="step-list">
-        <li><strong>New card</strong><p>Click "+ New card" and select the "Mini Page · Offer" template.</p></li>
+        <li><strong>New card</strong><p>Click "+ New card" and choose <strong>Micro Page</strong> as the page type.</p></li>
+        <li><strong>Pick the style</strong><p>Start from an offer template (a product image or video plus the CTA) or a hero template (a full-screen headline). Both create a Micro Page — the style is a choice, not a different product.</p></li>
         <li><strong>Product Image or Video</strong><p>Upload a product image URL or paste a video embed URL (YouTube/Vimeo). One or the other — pick what converts best.</p></li>
         <li><strong>Write Copy</strong><p>Add a compelling title and subtitle that drives the visitor to click the CTA.</p></li>
         <li><strong>Set CTA</strong><p>Enter the button text (e.g. "Get My Free Trial", "Claim Discount") and the destination URL.</p></li>
         <li><strong>Pick Theme</strong><p>Choose from 8 themes — Cyber Dark (tech/gaming), Ghost White (corporate), Ocean (finance/healthcare), Forest (wellness/eco), Sunset (fitness/food), Ruby (sales/promos), Midnight (luxury), or Arctic (design/photo).</p></li>
         <li><strong>Enable Lead Form</strong><p>Optionally add a name + email form before the CTA to capture leads before the click.</p></li>
-        <li><strong>Publish</strong><p>Save and share. Your Mini Page · Offer is live at <code>/k/YOUR-SLUG</code>.</p></li>
+        <li><strong>Publish</strong><p>Save and share. Your Micro Page is live at <code>/m/YOUR-SLUG</code>.</p></li>
       </ol>
 
       <div class="alert alert-success">
-        <strong>Pro tip:</strong> Use different slugs for different traffic sources (e.g. /k/insta-offer, /k/email-blast, /k/qr-poster) so you can track which source converts best via Insights.
+        <strong>Pro tip:</strong> Use different slugs for different traffic sources (e.g. /m/insta-offer, /m/email-blast, /m/qr-poster) so you can track which source converts best via Insights.
       </div>
 
       <h2 id="kinetic-analytics">📈 Analytics</h2>
@@ -581,15 +588,13 @@
       </ul>
 
       <h3>Auto-Detected Card Types</h3>
-      <p>The badge message automatically detects your card's archetype and displays one of these labels:</p>
+      <p>The badge message automatically detects your page type and displays one of these labels:</p>
       <table>
         <thead><tr><th>Archetype</th><th>Badge Text</th></tr></thead>
         <tbody>
           <tr><td>Bio Link</td><td>Claim your free <strong>Bio Link</strong> →</td></tr>
           <tr><td>Business Card</td><td>Claim your free <strong>Digital Business Card</strong> →</td></tr>
-          <tr><td>Mini Page</td><td>Claim your free <strong>Mini Page</strong> →</td></tr>
-          <tr><td>Mini Page · Offer</td><td>Claim your free <strong>Mini Page · Offer</strong> →</td></tr>
-          <tr><td>Hero</td><td>Claim your free <strong>Mini Page · Hero</strong> →</td></tr>
+          <tr><td>Micro Page</td><td>Claim your free <strong>Micro Page</strong> →</td></tr>
         </tbody>
       </table>
 
@@ -1122,8 +1127,8 @@ window.FunnelSwiftConfig = {
         <div class="faq-a">Yes — on paid plans, you can configure a custom domain. Cards are served from your domain instead of funnelswift.net/k/your-slug.</div>
       </div>
       <div class="faq-item">
-        <button class="faq-q" onclick="this.nextElementSibling.classList.toggle('open')">What's the Mini Page · Offer template for?</button>
-        <div class="faq-a">Mini Pages are designed for affiliate marketing and product promotions. Display a product image or video with a strong CTA button. Choose from 8 themes to match your ad creative. Great for Facebook/Instagram ads, influencer campaigns, and QR code bridge pages.</div>
+        <button class="faq-q" onclick="this.nextElementSibling.classList.toggle('open')">What's a Micro Page for?</button>
+        <div class="faq-a">A Micro Page is a single focused page between your traffic source and your offer. The offer style shows a product image or video with a strong CTA button; choose from 8 themes to match your ad creative. Great for Facebook/Instagram ads, influencer campaigns, and QR code bridge pages.</div>
       </div>
       <div class="faq-item">
         <button class="faq-q" onclick="this.nextElementSibling.classList.toggle('open')">How does template gating work? What templates do I get on the free plan?</button>
@@ -1131,7 +1136,7 @@ window.FunnelSwiftConfig = {
       </div>
       <div class="faq-item">
         <button class="faq-q" onclick="this.nextElementSibling.classList.toggle('open')">Can I build a card from scratch without using a template?</button>
-        <div class="faq-a">Yes! Every archetype has a <strong>Build from Scratch</strong> blank canvas option. You start with zero pre-populated content and add only the layout blocks you need — hero, bio, buttons, lead form, social icons, QR code, mini page — in any order you want. Blank canvases count toward your template limit. They are part of the premium catalogue, so Kinetic Pro and the tiers above it can use a blank canvas for every archetype.</div>
+        <div class="faq-a">Yes! Every archetype has a <strong>Build from Scratch</strong> blank canvas option. You start with zero pre-populated content and add only the layout blocks you need — hero, bio, buttons, lead form, social icons, QR code, micro page — in any order you want. Blank canvases count toward your template limit. They are part of the premium catalogue, so Kinetic Pro and the tiers above it can use a blank canvas for every archetype.</div>
       </div>
       <div class="faq-item">
         <button class="faq-q" onclick="this.nextElementSibling.classList.toggle('open')">Does FunnelSwift sync with CoreSwift CRM?</button>
@@ -1142,8 +1147,8 @@ window.FunnelSwiftConfig = {
         <div class="faq-a">This page (guide.html) is the full user guide. Every dashboard screen also carries its own help: click the 💡 Help button in the section header, or the 💡 button at the bottom-right corner, to read what that screen does.</div>
       </div>
       <div class="faq-item">
-        <button class="faq-q" onclick="this.nextElementSibling.classList.toggle('open')">How do I make a Mini Page · Hero with a blended background?</button>
-        <div class="faq-a">The Hero template creates a full-screen hero section with an optional background image/video and gradient overlay. When you create a Kinetic Card, select the Mini Page · Hero template settings. Set the background image URL, choose gradient colors, and adjust the blend angle. The hero takes up the full screen with your headline, subtitle, and CTA button overlaid on the blended background.</div>
+        <button class="faq-q" onclick="this.nextElementSibling.classList.toggle('open')">How do I make a Micro Page in the hero style with a blended background?</button>
+        <div class="faq-a">The hero style draws a full-screen hero section with an optional background image/video and gradient overlay. Create a Micro Page and start from a hero template, then set the background image URL, choose gradient colors, and adjust the blend angle. The hero takes up the full screen with your headline, subtitle, and CTA button overlaid on the blended background.</div>
       </div>
 
     </div>

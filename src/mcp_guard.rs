@@ -237,20 +237,25 @@ mod tests {
             }
         }
 
-        // The page password appears ONCE in SQL, as a boolean, never as the stored hash.
+        // The page password appears as a BOOLEAN, never as the stored hash: once for a kinetic
+        // card (`has_password`) and once for a mini page (`password_protected`, kanban
+        // t_78c342b5). Two page kinds, two boolean projections — still zero hash reads.
         let password_uses: Vec<&&str> = statements
             .iter()
             .filter(|sql| sql.contains("password_hash"))
             .collect();
         assert_eq!(
             password_uses.len(),
-            1,
-            "password_hash is read by one statement"
+            2,
+            "password_hash is read by one statement per page kind, as a boolean only"
         );
-        assert!(
-            password_uses[0].contains("(c.password_hash IS NOT NULL)"),
-            "the only use is the boolean `has_password`, never the hash"
-        );
+        for sql in &password_uses {
+            assert!(
+                sql.contains("(c.password_hash IS NOT NULL)")
+                    || sql.contains("(f.password_hash IS NOT NULL)"),
+                "the only use is a boolean (has_password / password_protected), never the hash: {sql:?}"
+            );
+        }
 
         // The layout blob is only ever COUNTED, never selected.
         for sql in statements

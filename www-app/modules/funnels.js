@@ -17,6 +17,21 @@ var FN=[];
    from the API after a write, which would otherwise wipe the message the customer just earned
    (measured 2026-10-17: the funnel WAS created, the row rendered, and the confirmation was blank). */
 var FNSAY=null;
+/* Does this workspace's plan grant `has_card_gating`? Mini pages sell the SAME protections a card
+   does (kanban t_78c342b5), so the same flag decides it — never a second, un-priced feature.
+   Read from /api/v1/auth/me -> current_plan.features.card_gating; unknown/absent means false and
+   the controls wear the lock, while the SERVER (402) stays the real gate. */
+function FNGating(){
+  var f=U&&U.current_plan&&U.current_plan.features;
+  if(!f) return false;
+  var v=f.card_gating;
+  return v===true||v==="true"||v===1||v==="1";
+}
+function FNGateUpgrade(msg){
+  if(typeof KCUP==="function"){ KCUP(msg); }
+  else if(typeof S==="function"){ window.alert(msg); S("billing"); }
+  else { window.alert(msg); }
+}
 function fnSay(msg,bad){
   FNSAY={msg:msg,bad:!!bad};
   var m=$("fn-msg"); if(!m) return;
@@ -88,7 +103,7 @@ function fnShowLeads(f){
 function QRF(f){
   O("QR code: "+(f.name||f.slug||"funnel"),function(){
     var box=El("div",{style:"text-align:center;padding:12px;border:1px solid #e2e8f0;border-radius:10px;min-height:120px"});
-    box.innerHTML='<p style="font-size:12px;color:#64748b;margin:0">Preparing the code\u2026</p>';
+    box.innerHTML='<p style="font-size:12px;color:#64748b;margin:0">Preparing the code…</p>';
     $("mb").appendChild(box);
     api("/api/v1/kinetic/qr",{method:"POST",body:JSON.stringify({funnel_id:f.id,title:(f.name||"Funnel")+" QR"})})
     .then(function(row){
@@ -97,7 +112,7 @@ function QRF(f){
       var svg="/api/v1/kinetic/qr/"+encodeURIComponent(row.id)+"/svg";
       var page="https://funnelswift.net"+(f.public_path||("/funnel/"+(f.slug||"")));
       box.innerHTML='<img alt="QR code for '+X(f.name||"this funnel page")+'" src="'+png+'" style="width:240px;height:240px;display:block;margin:0 auto">'
-        +'<p style="font-size:11px;color:#64748b;margin:6px 0 0">Scan to open <b>'+X(page)+'</b>. Put it on a flyer, a van or a shop window \u2014 every scan opens the page and counts as a view.</p>';
+        +'<p style="font-size:11px;color:#64748b;margin:6px 0 0">Scan to open <b>'+X(page)+'</b>. Put it on a flyer, a van or a shop window — every scan opens the page and counts as a view.</p>';
       var fm=$("mf");
       fm.appendChild(El("a",{"class":"btn","href":png,"download":(f.slug||"funnel")+"-qr.png",style:"text-decoration:none"},"Download PNG"));
       fm.appendChild(El("a",{"class":"btn","href":svg,"download":(f.slug||"funnel")+"-qr.svg",style:"text-decoration:none"},"Download SVG"));
@@ -127,6 +142,7 @@ function fnPause(f){
    and the page falls back to its default, which is why "" is sent rather than the key omitted. */
 function fnEdit(f){
   var host=$("fn-edit"); if(!host) return;
+  var gateOn=FNGating();
   host.innerHTML='<div class="cc" style="border:1px solid #cbd5e1">'
     +'<h4 style="font-size:14px;margin-bottom:4px">Public page — '+X(f.name)+'</h4>'
     +'<p style="color:#64748b;font-size:12px;margin-bottom:10px">What a visitor reads at '
@@ -146,10 +162,60 @@ function fnEdit(f){
     +'<label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#334155;margin:0 0 12px;cursor:pointer">'
       +'<input type="checkbox" id="fn-askphone" '+(f.ask_phone?'checked':'')+'> Ask visitors for a phone number</label>'
     +'<p style="color:#64748b;font-size:12px;margin:0 0 10px">Add <code>?pick=1</code> to the link to let a visitor choose the software, or <code>?product=CoreSwift</code> to fix it to one &mdash; the choice becomes the lead&rsquo;s &ldquo;CoreSwift Prospect&rdquo; tag for CoreSwift. A plain link tags nothing.</p>'
-    +'<button class="btn btn-p" id="fn-save">Save page</button> '
+    /* PROTECTIONS (kanban t_78c342b5). The same three a card has — password, consent and an age
+       gate — with the same screens and the same words, so a visitor cannot tell which page type
+       they are on. One Save writes them through PUT /api/v1/funnels/:id (the same plan flag a
+       card uses is enforced there with a 402). The password box is only sent when someone types
+       one, so changing the consent tick can never silently clear a password. */
+    +'<div style="margin-top:10px;border-top:1px dashed #e2e8f0;padding-top:10px'+(gateOn?'':'')+'">'
+    +'<label style="font-size:11px;font-weight:600;color:#475569;display:block;margin-bottom:6px">Protect this page'+(gateOn?'':' <span style="color:#a855f7">🔒 Suite/Agency</span>')+'</label>'
+    +'<p style="font-size:10px;color:#94a3b8;margin:0 0 6px;line-height:1.4">Visitors must get past these before the page is shown. The password is stored only as a hash; a protected page is kept out of search engines.</p>'
+    +'<input id="fn-gate-pw" type="password" autocomplete="new-password" placeholder="'+(f.password_protected?'Password is set — type a new one to change it':'Password (min 8 characters)')+'" style="width:100%;padding:7px 9px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;margin-bottom:6px;box-sizing:border-box">'
+    +'<label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#334155;margin:0 0 6px;cursor:pointer"><input type="checkbox" id="fn-gate-consent" '+(f.consent_required?'checked':'')+'> Ask visitors to accept before viewing</label>'
+    +'<select id="fn-gate-age" style="width:100%;padding:7px 9px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;margin-bottom:6px;box-sizing:border-box">'
+      +'<option value="none">No age gate</option><option value="age_18">18+ only</option><option value="age_21">21+ only</option><option value="custom">Custom age requirement</option></select>'
+    +'<input id="fn-gate-msg" type="text" maxlength="500" value="'+X(f.age_gate_message||"")+'" placeholder="Message shown on the gate (optional)" style="width:100%;padding:7px 9px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;margin-bottom:6px;box-sizing:border-box">'
+    +'<input id="fn-gate-redirect" type="text" value="'+X(f.consent_decline_redirect||"")+'" placeholder="Where a decline goes (https://…, optional)" style="width:100%;padding:7px 9px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;box-sizing:border-box">'
+    +'<div style="margin-top:6px"><button class="btn" id="fn-gate-save" type="button">Save protection</button> <span id="fn-gate-status" style="font-size:12px;margin-left:8px;color:#64748b"></span></div></div>'
+    +'<button class="btn btn-p" id="fn-save" style="margin-top:10px">Save page</button> '
     +'<button class="btn" id="fn-close">Close</button>'
     +'<div id="fn-edit-msg" style="font-size:13px;margin-top:8px"></div></div>';
+  var ageSel=$("fn-gate-age");
+  if(ageSel) ageSel.value=f.age_gate_type||"none";
   $("fn-close").onclick=function(){host.innerHTML="";};
+  $("fn-gate-save").onclick=function(){
+    if(!gateOn){
+      FNGateUpgrade("Password, consent and age gates are a Suite/Agency feature. Upgrade to protect this page.");
+      return;
+    }
+    var gb={
+      consent_required:!!(($("fn-gate-consent")||{}).checked),
+      age_gate_type:(($("fn-gate-age")||{}).value)||"none",
+      age_gate_message:(($("fn-gate-msg")||{}).value||"").trim(),
+      consent_decline_redirect:(($("fn-gate-redirect")||{}).value||"").trim()
+    };
+    var gpw=(($("fn-gate-pw")||{}).value||"");
+    /* Only a TYPED password is sent. Sending "" would clear the existing one every time somebody
+       changed just the consent tick — a silent wipe of a protection they configured. */
+    if(gpw) gb.password=gpw;
+    var gbtn=$("fn-gate-save"), gst=$("fn-gate-status");
+    gbtn.disabled=true;gst.style.color="#64748b";gst.textContent="Saving...";
+    api("/api/v1/funnels/"+f.id,{method:"PUT",body:JSON.stringify(gb)}).then(function(r){
+      gbtn.disabled=false;gst.style.color="#16a34a";gst.textContent="Protection saved ✓";
+      if($("fn-gate-pw")) $("fn-gate-pw").value="";
+      if(r){
+        f.password_protected=!!r.password_protected;
+        f.consent_required=!!r.consent_required;
+        f.age_gate_type=r.age_gate_type;
+        f.age_gate_message=r.age_gate_message;
+        f.consent_decline_redirect=r.consent_decline_redirect;
+      }
+      if($("fn-gate-pw")) $("fn-gate-pw").placeholder=f.password_protected?"Password is set — type a new one to change it":"Password (min 8 characters)";
+    }).catch(function(e){
+      gbtn.disabled=false;gst.style.color="#dc2626";
+      gst.textContent=(e&&e.message)||"Could not save the protection.";
+    });
+  };
   $("fn-save").onclick=function(){
     var b=$("fn-save"); b.disabled=true; b.textContent="Saving...";
     var body={headline:$("fn-hl").value.trim(),subheadline:$("fn-sub").value.trim(),
@@ -204,6 +270,7 @@ function LAFN(){
       var tr=El("tr");
       tr.innerHTML='<td><strong>'+X(f.name)+'</strong>'
         +(f.is_active===false?' <span class="badge" style="background:#fef3c7;color:#92400e;font-size:11px;padding:2px 6px;border-radius:4px">Closed</span>':'')
+        +((f.password_protected||f.consent_required||(f.age_gate_type&&f.age_gate_type!=="none"))?' <span class="badge" style="background:#ede9fe;color:#6d28d9;font-size:11px;padding:2px 6px;border-radius:4px" title="Visitors must pass a password, consent or age gate; the page is noindex">🔒 Protected</span>':'')
         +'</td>'
         +'<td style="font-size:12px"><a href="'+X(url)+'" target="_blank" rel="noopener">'+X(url)+'</a></td>'
         +'<td style="font-size:12px;text-align:right" class="fn-lc"></td>'

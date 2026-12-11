@@ -295,6 +295,10 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // no JWT; the handler issues the HMAC for the card's *current* gate configuration only (an
     // unconfigured gate is refused).
     "/api/v1/kinetic/cards/:id/gate",
+    // Public viewer confirmation of a MINI PAGE's consent / age gate (kanban t_78c342b5). Same
+    // contract as the card door above: the anonymous viewer, the page addressed by id, the row's
+    // CURRENT configuration decides which gates exist. The decision is recorded as evidence.
+    "/api/v1/funnels/:id/gate",
     // The address verifier's own token (kanban t_25c4a0d0). Public BY CONSTRUCTION: it answers only
     // on a hostname that already claims a workspace, with that workspace's opaque random token, and
     // it is the proof a custom-domain verification compares against. No card data, no ids, no PII.
@@ -717,7 +721,15 @@ mod tests {
             // verifier's own token, which answers only on a hostname that already claims a
             // workspace). 285 mounts, 285 unique, 253 on the API surface, 28 public, 3 internal,
             // 222 private, 32 served.
-            (285, 285, 253, 28, 3, 222, 32),
+            // 2026-12-11 (kanban t_78c342b5, mini-page gates): +1 mounted API route — PUBLIC
+            // (`POST /api/v1/funnels/:id/gate`, the anonymous viewer's consent/age decision on a
+            // mini page; the row's current configuration is the only thing that can be confirmed
+            // and the decision is recorded as evidence). The password half is a SERVED surface
+            // (`POST /funnel/:slug/unlock`), so it moves no API count. RE-MEASURED from the router
+            // on the same run (the retired /f/ and /h/ prefixes in 229ecae had left this tuple
+            // stale and `cargo test` red on HEAD): 280 mounts, 280 unique, 255 on the API surface,
+            // 29 public, 3 internal, 223 private, 25 served.
+            (280, 280, 255, 29, 3, 223, 25),
             "the census in the module docs no longer matches the router"
         );
     }

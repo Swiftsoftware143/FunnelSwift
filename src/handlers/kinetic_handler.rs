@@ -436,8 +436,6 @@ fn cta_for_prefix(prefix: &str) -> (&'static str, &'static str) {
             "Digital Business Card",
         ),
         "m" => ("Claim your free Micro Page →", "Micro Page"),
-        "f" => ("Claim your free Mini Funnel →", "Mini Funnel"),
-        "h" => ("Claim your free Hero Page →", "Hero Page"),
         _ => ("Claim your free Kinetic Card →", "Kinetic Card"),
     }
 }
@@ -776,7 +774,7 @@ pub async fn create_card(
     // Precedence is the one t_8151c83f established: an explicit `template_type` (what the editor's
     // Template Type select sends) wins, else the card kind the client sent, else the fallback.
     let template_type = crate::card_types::stored(body["template_type"].as_str(), card_kind);
-    // Mini funnels are a plan-gated card type (has_mini_funnels). The gate reads the NORMALISED
+    // A Micro Page offer is a plan-gated card type (has_mini_funnels). The gate reads the NORMALISED
     // value now: before t_747b4dd6 it compared the literal "mini_funnel", so a client sending the
     // hyphenated kind stored a gated card type on a plan without the flag (measured: 201).
     if template_type == crate::card_types::MINI_FUNNEL {
@@ -784,7 +782,7 @@ pub async fn create_card(
             &state,
             tenant_id,
             "has_mini_funnels",
-            "Mini funnels",
+            "Micro Page offers",
         )
         .await?;
     }
@@ -2828,17 +2826,19 @@ pub async fn render_card(
     // NOTE: the *setter* (and the editor UI) is still open — see
     // /opt/swift/audits/funnelswift/FunnelSwift-feature-verification-2026-09-20.md.
     // The plan flag is enforced by the setter; rendering honours any hash that exists.
-    if let Ok(Some(phc)) = r.try_get::<Option<String>, _>("password_hash") {
-        if !phc.trim().is_empty() {
-            let cookie_name = format!("kc_gate_{}", card_id.simple());
-            let expected = card_unlock_token(&state.jwt_secret, &card_id, &phc);
-            let presented = headers
-                .get(axum::http::header::COOKIE)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|raw| cookie_lookup(raw, &cookie_name));
-            if presented.as_deref() != Some(expected.as_str()) {
-                return axum::response::Html(render_password_gate(&title)).into_response();
-            }
+    let card_password_hash: Option<String> = r
+        .try_get::<Option<String>, _>("password_hash")
+        .unwrap_or(None)
+        .filter(|h| !h.trim().is_empty());
+    if let Some(phc) = card_password_hash.as_deref() {
+        let cookie_name = format!("kc_gate_{}", card_id.simple());
+        let expected = card_unlock_token(&state.jwt_secret, &card_id, phc);
+        let presented = headers
+            .get(axum::http::header::COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|raw| cookie_lookup(raw, &cookie_name));
+        if presented.as_deref() != Some(expected.as_str()) {
+            return axum::response::Html(render_password_gate(&title)).into_response();
         }
     }
 
@@ -2877,7 +2877,7 @@ pub async fn render_card(
     // Interstitial copy: the owner's message when they set one, otherwise the per-gate
     // default (18+ and 21+ get their own wording).
     let consent_msg = if gate_message.trim().is_empty() {
-        "We need your consent before showing this card.".to_string()
+        "We need your consent before showing this page.".to_string()
     } else {
         gate_message.clone()
     };
@@ -2902,12 +2902,14 @@ pub async fn render_card(
             .and_then(|v| v.to_str().ok())
             .and_then(|raw| cookie_lookup(raw, &cookie_name));
         if presented.as_deref() != Some(expected.as_str()) {
+            let action = format!("/api/v1/kinetic/cards/{}/gate", card_id);
             return axum::response::Html(render_gate_interstitial(
                 &title,
                 "consent",
                 &consent_msg,
-                &card_id,
+                &action,
                 decline_target,
+                "No problem — this page will not be shown.",
             ))
             .into_response();
         }
@@ -2927,15 +2929,25 @@ pub async fn render_card(
             .and_then(|v| v.to_str().ok())
             .and_then(|raw| cookie_lookup(raw, &cookie_name));
         if presented.as_deref() != Some(expected.as_str()) {
+            let action = format!("/api/v1/kinetic/cards/{}/gate", card_id);
             return axum::response::Html(render_gate_interstitial(
                 &title,
                 "age",
                 &age_msg,
-                &card_id,
+                &action,
                 decline_target,
+                &age_msg,
             ))
             .into_response();
         }
+    }
+
+    // A PROTECTED PAGE IS NEVER INDEXABLE (David, 2026-12-11 — kanban t_78c342b5). A page behind
+    // a password, a consent ask or an age gate is not public content: a search result that opens
+    // into a gate wastes the crawl and can surface a private link's title. The gate screens
+    // already carry noindex; this makes the REAL page carry it too, whichever gate is configured.
+    if card_password_hash.is_some() || consent_required || is_age_gate_type(&age_gate_type) {
+        seo_meta.push_str("<meta name=\"robots\" content=\"noindex,nofollow\">\n");
     }
 
     let _video_provider: Option<String> = r.try_get("video_provider").unwrap_or(None);
@@ -3859,7 +3871,7 @@ pub fn card_unlock_token(secret: &str, card_id: &Uuid, password_hash: &str) -> S
 }
 
 /// Pull one cookie value out of a raw `Cookie:` header.
-fn cookie_lookup(raw: &str, name: &str) -> Option<String> {
+pub(crate) fn cookie_lookup(raw: &str, name: &str) -> Option<String> {
     raw.split(';').find_map(|part| {
         let mut it = part.trim().splitn(2, '=');
         match (it.next(), it.next()) {
@@ -3885,10 +3897,12 @@ pub fn verify_card_password(password: &str, stored: &str) -> bool {
     bcrypt::verify(password, stored).unwrap_or(false)
 }
 
-/// HTML served instead of a gated card. The form posts JSON to `<current
-/// path>/unlock` (built from `location.pathname`, so nothing from the URL is
-/// interpolated into the script) and reloads on success.
-fn render_password_gate(title: &str) -> String {
+/// HTML served instead of a gated card OR mini page (kanban t_78c342b5 shares this renderer
+/// between both page types, which is why the copy says "page" and nothing says which kind of
+/// page it is). The form posts JSON to `<current path>/unlock` (built from `location.pathname`,
+/// so nothing from the URL is interpolated into the script) and reloads on success — the reload
+/// keeps the query string, so UTM parameters survive the gate.
+pub(crate) fn render_password_gate(title: &str) -> String {
     format!(
         r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -3906,7 +3920,7 @@ button{{width:100%;margin-top:12px;padding:12px;border:0;border-radius:10px;back
 </style></head>
 <body><div class="box">
 <h1>{title}</h1>
-<p>This card is password protected. Enter the password to view it.</p>
+<p>This page is password protected. Enter the password to view it.</p>
 <form id="gate"><input id="pw" type="password" autocomplete="current-password" placeholder="Password" required autofocus>
 <button type="submit">Unlock</button></form>
 <p id="err" class="err" style="display:none">Incorrect password. Try again.</p>
@@ -3931,28 +3945,28 @@ fetch(u,{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.
 /// The age gate values the renderer honours. 'none' (the column default, i.e. NULL)
 /// and anything outside this allowlist mean "no age gate" — the setter 400s on a bad
 /// value precisely so a typo can never leave a gate silently not rendering.
-fn is_age_gate_type(t: &str) -> bool {
+pub(crate) fn is_age_gate_type(t: &str) -> bool {
     matches!(t, "age_18" | "age_21" | "custom")
 }
 
 /// Default copy for an age gate the owner gave no message for.
 fn age_gate_default_message(t: &str) -> &'static str {
     match t {
-        "age_21" => "You must be 21 or over to view this card.",
-        "age_18" => "You must be 18 or over to view this card.",
-        _ => "Please confirm you are old enough to view this card.",
+        "age_21" => "You must be 21 or over to view this page.",
+        "age_18" => "You must be 18 or over to view this page.",
+        _ => "Please confirm you are old enough to view this page.",
     }
 }
 
 /// Configuration binding for the consent cookie: the gate's own configuration is part
 /// of the HMAC input, so reconfiguring the gate invalidates every outstanding consent
 /// cookie — the property the password cookie gets from hashing the password.
-fn consent_gate_signature(decline_redirect: &str) -> String {
+pub(crate) fn consent_gate_signature(decline_redirect: &str) -> String {
     format!("consent:{}", decline_redirect.trim())
 }
 
 /// Configuration binding for the age cookie (its configuration is the gate type).
-fn age_gate_signature(age_gate_type: &str) -> String {
+pub(crate) fn age_gate_signature(age_gate_type: &str) -> String {
     format!("age:{}", age_gate_type.trim())
 }
 
@@ -3983,7 +3997,7 @@ pub fn safe_redirect_target(raw: &str) -> Option<&str> {
 /// Canonicalise an incoming `age_gate_type`: `none`/empty clear the gate (NULL), the
 /// three real types are stored verbatim, everything else is a 400 so that a bad value
 /// can never be persisted (which is how a gate silently stops rendering).
-fn normalize_age_gate_type(v: &str) -> AppResult<Option<String>> {
+pub(crate) fn normalize_age_gate_type(v: &str) -> AppResult<Option<String>> {
     match v.trim() {
         "" | "none" => Ok(None),
         s if is_age_gate_type(s) => Ok(Some(s.to_string())),
@@ -4012,28 +4026,32 @@ fn optional_json_bool(body: &Value, key: &str) -> AppResult<Option<bool>> {
     }
 }
 
-/// HTML served instead of a consent- or age-gated card.
+/// HTML served instead of a consent- or age-gated card OR mini page (kanban t_78c342b5 shares
+/// this renderer between both page types, so the screens — and the words on them — are identical).
 ///
-/// `title` arrives already html-escaped (as with `render_password_gate`); everything
-/// else is escaped here. The confirm button POSTs `{"gate": <gate>}` to the public,
-/// id-addressed gate route and reloads. Decline follows the owner's redirect when one
-/// is configured and validated, otherwise it shows a neutral "nothing to see" panel.
-/// No owner-supplied text ever reaches the script: the only interpolated attribute is
-/// an already-validated absolute http(s) URL.
-fn render_gate_interstitial(
+/// `title` arrives already html-escaped (as with `render_password_gate`); everything else is
+/// escaped here. `action` is the page's own PUBLIC gate route, built in Rust (never a visitor
+/// value). The confirm button POSTs `{"gate": <gate>, "decision": "accepted"}` and reloads.
+/// DECLINE also POSTs (`decision: "declined"`) before showing anything, so a refusal is recorded
+/// as evidence too; then it follows the owner's redirect when one is configured and validated,
+/// otherwise it shows `decline_note` — for an age gate that is the gate's own sentence, so an
+/// under-age visitor is told plainly why the page stays closed.
+/// No owner-supplied text ever reaches the script: the only interpolated attribute is an
+/// already-validated absolute http(s) URL.
+pub(crate) fn render_gate_interstitial(
     title: &str,
     gate: &str,
     message: &str,
-    card_id: &Uuid,
+    action: &str,
     decline_target: Option<&str>,
+    decline_note: &str,
 ) -> String {
-    // `gate` is a literal from the two call sites below.
+    // `gate` is a literal from the call sites (cards and mini pages both).
     let (heading, confirm_label) = if gate == "age" {
         ("Age verification", "Yes, I'm old enough")
     } else {
         ("Before you continue", "Continue")
     };
-    let action = format!("/api/v1/kinetic/cards/{}/gate", card_id);
     let redirect_attr = match decline_target {
         Some(url) => format!(" data-redirect=\"{}\"", html_escape(url)),
         None => String::new(),
@@ -4060,20 +4078,25 @@ button.ghost{{background:transparent;border:1px solid #374151;color:#9ca3af;font
 <button id="acc" type="button">{confirm_label}</button>
 <button id="dec" type="button" class="ghost">No thanks</button>
 <p id="err" class="err" style="display:none">Something went wrong. Please try again.</p>
-<div id="declined" style="display:none"><p class="decl">No problem — this card will not be shown.</p></div>
+<div id="declined" style="display:none"><p class="decl">{decline_note}</p></div>
 </div>
 <script>
 (function(){{var box=document.querySelector('.box'),acc=document.getElementById('acc'),
 dec=document.getElementById('dec'),err=document.getElementById('err'),dn=document.getElementById('declined');
-var redirect=box.getAttribute('data-redirect');
+var redirect=box.getAttribute('data-redirect'),busy=false;
+function fail(){{acc.disabled=false;err.style.display='block';}}
+function settle(decision,done){{
+if(busy)return;busy=true;
+fetch('{action}',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{gate:'{gate}',decision:decision}})}})
+.then(function(r){{busy=false;if(r.ok){{done();}}else{{fail();}}}})
+.catch(function(){{busy=false;fail();}});}}
 dec.addEventListener('click',function(){{
+settle('declined',function(){{
 if(redirect){{location.href=redirect;return;}}
-acc.style.display='none';dec.style.display='none';err.style.display='none';dn.style.display='block';}});
+acc.style.display='none';dec.style.display='none';err.style.display='none';dn.style.display='block';}});}});
 acc.addEventListener('click',function(){{
 acc.disabled=true;
-fetch('{action}',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{gate:'{gate}'}})}})
-.then(function(r){{if(r.ok){{location.reload()}}else{{acc.disabled=false;err.style.display='block'}}}})
-.catch(function(){{acc.disabled=false;err.style.display='block'}});}});
+settle('accepted',function(){{location.reload();}});}});
 }})();
 </script>
 </body></html>"#,
@@ -4083,7 +4106,8 @@ fetch('{action}',{{method:'POST',headers:{{'Content-Type':'application/json'}},b
         confirm_label = confirm_label,
         action = action,
         redirect_attr = redirect_attr,
-        gate = gate
+        gate = gate,
+        decline_note = html_escape(decline_note)
     )
 }
 
@@ -4203,11 +4227,204 @@ pub async fn set_card_gating(
 pub struct CardGateConfirmRequest {
     #[serde(default)]
     pub gate: String,
+    /// "accepted" (the confirm button) or "declined" (the No-thanks button). Absent means
+    /// accepted, which keeps every already-shipped gate page working.
+    #[serde(default)]
+    pub decision: String,
 }
 
-/// POST /api/v1/kinetic/cards/:id/gate — an anonymous viewer's own confirmation of a
-/// consent or age gate; sets the matching cookie so the interstitial can reload into
-/// the real card.
+/// The gate columns, as one value both page types (kinetic cards and mini pages) feed into the
+/// SAME decision path. Keeping this shared is what makes the two page types indistinguishable to
+/// a visitor and keeps their evidence rows in one table (kanban t_78c342b5).
+pub(crate) struct GateConfig {
+    pub tenant_id: Uuid,
+    pub consent_required: bool,
+    pub age_gate_type: Option<String>,
+    pub age_gate_message: Option<String>,
+    pub consent_decline_redirect: Option<String>,
+}
+
+/// Exactly the sentence the renderer shows for this gate. The interstitial and the evidence row
+/// both call this, so a stored decision can never claim the visitor accepted wording that was
+/// not on their screen.
+pub(crate) fn gate_wording(cfg: &GateConfig, gate: &str) -> String {
+    let msg = cfg.age_gate_message.as_deref().unwrap_or("").trim();
+    if !msg.is_empty() {
+        return msg.to_string();
+    }
+    if gate == "age" {
+        age_gate_default_message(cfg.age_gate_type.as_deref().unwrap_or("")).to_string()
+    } else {
+        "We need your consent before showing this page.".to_string()
+    }
+}
+
+/// Record what a visitor was shown and what they answered. One row per decision, in the shared
+/// `page_gate_decisions` table (migration 175), for BOTH page kinds — this is the evidence a
+/// business may have to produce for "they said they were 18". The IP is HMACed with the app
+/// secret: enough to correlate a dispute, never a plain address at rest.
+#[allow(clippy::too_many_arguments)] // the decision's own fields; a struct here would be one call site's noise
+pub(crate) async fn record_gate_decision(
+    pool: &sqlx::PgPool,
+    secret: &str,
+    tenant_id: Uuid,
+    page_kind: &str,
+    page_id: Uuid,
+    gate: &str,
+    decision: &str,
+    age_gate_type: Option<&str>,
+    wording: &str,
+    headers: &axum::http::HeaderMap,
+) -> Result<(), sqlx::Error> {
+    let ip = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| raw.split(',').next())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            headers
+                .get("x-real-ip")
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+    let ip_hash: Option<String> = ip.map(|ip| {
+        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.as_bytes());
+        hex::encode(ring::hmac::sign(&key, format!("gate-ip:{ip}").as_bytes()).as_ref())
+    });
+    let user_agent: Option<String> = headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(|ua| ua.chars().take(500).collect());
+    let wording_sha256 = hex::encode(ring::digest::digest(
+        &ring::digest::SHA256,
+        wording.as_bytes(),
+    ));
+    sqlx::query(
+        "INSERT INTO page_gate_decisions \
+           (tenant_id, page_kind, page_id, gate, decision, age_gate_type, wording, wording_sha256, ip_hash, user_agent) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+    )
+    .bind(tenant_id)
+    .bind(page_kind)
+    .bind(page_id)
+    .bind(gate)
+    .bind(decision)
+    .bind(age_gate_type)
+    .bind(wording)
+    .bind(wording_sha256)
+    .bind(ip_hash.as_deref())
+    .bind(user_agent.as_deref())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// The one decision path: validate the gate against the row's CURRENT configuration, record the
+/// decision as evidence, and (only on accept) mint the cookie. `Ok(None)` is a recorded decline.
+/// Every refusal is a MODELED answer with its own sentence — a wrong gate or a bad decision is a
+/// 400 policy reply, never a 500.
+pub(crate) async fn decide_gate(
+    state: &AppState,
+    cfg: &GateConfig,
+    page_kind: &str,
+    page_id: Uuid,
+    gate: &str,
+    decision: &str,
+    headers: &axum::http::HeaderMap,
+) -> Result<Option<String>, (StatusCode, Value)> {
+    let decision = match decision.trim() {
+        "" | "accepted" => "accepted",
+        "declined" => "declined",
+        _ => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                json!({"confirmed": false, "error": "decision must be \"accepted\" or \"declined\""}),
+            ))
+        }
+    };
+    let (cookie_name, token, age_type) = match gate {
+        "consent" => {
+            if !cfg.consent_required {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    json!({"confirmed": false, "error": "This page does not ask for consent"}),
+                ));
+            }
+            let decline = cfg.consent_decline_redirect.clone().unwrap_or_default();
+            (
+                format!("kc_consent_{}", page_id.simple()),
+                card_unlock_token(
+                    &state.jwt_secret,
+                    &page_id,
+                    &consent_gate_signature(&decline),
+                ),
+                None,
+            )
+        }
+        "age" => {
+            let t = cfg
+                .age_gate_type
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if !is_age_gate_type(&t) {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    json!({"confirmed": false, "error": "This page has no age gate"}),
+                ));
+            }
+            (
+                format!("kc_age_{}", page_id.simple()),
+                card_unlock_token(&state.jwt_secret, &page_id, &age_gate_signature(&t)),
+                Some(t),
+            )
+        }
+        _ => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                json!({"confirmed": false, "error": "gate must be \"consent\" or \"age\""}),
+            ))
+        }
+    };
+    let wording = gate_wording(cfg, gate);
+    record_gate_decision(
+        &state.pool,
+        &state.jwt_secret,
+        cfg.tenant_id,
+        page_kind,
+        page_id,
+        gate,
+        decision,
+        age_type.as_deref(),
+        &wording,
+        headers,
+    )
+    .await
+    .map_err(|e| {
+        tracing::error!(
+            "gate decision could not be recorded ({} {}): {}",
+            page_kind,
+            page_id,
+            e
+        );
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"confirmed": false, "error": "The decision could not be recorded"}),
+        )
+    })?;
+    if decision == "declined" {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "{cookie_name}={token}; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax"
+    )))
+}
+
+/// POST /api/v1/kinetic/cards/:id/gate — an anonymous viewer's own confirmation (or refusal) of a
+/// consent or age gate; sets the matching cookie so the interstitial can reload into the real card.
 ///
 /// Public (`auth/global_auth.rs` lets this one path through unauthenticated) and
 /// deliberately tenant-agnostic: the viewer is anonymous, the card is addressed by id,
@@ -4217,12 +4434,14 @@ pub struct CardGateConfirmRequest {
 pub async fn confirm_card_gate(
     axum::extract::Path(card_id): axum::extract::Path<Uuid>,
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Json(req): Json<CardGateConfirmRequest>,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     use sqlx::Row;
     let row = sqlx::query(
-        "SELECT consent_required, age_gate_type, consent_decline_redirect FROM kinetic_cards WHERE id = $1 LIMIT 1",
+        "SELECT tenant_id, consent_required, age_gate_type, age_gate_message, consent_decline_redirect \
+         FROM kinetic_cards WHERE id = $1 LIMIT 1",
     )
     .bind(card_id)
     .fetch_optional(&state.pool)
@@ -4249,69 +4468,46 @@ pub async fn confirm_card_gate(
                 .into_response();
         }
     };
-
-    let (cookie_name, token) = match req.gate.trim() {
-        "consent" => {
-            let required: bool = r
-                .try_get::<Option<bool>, _>("consent_required")
-                .unwrap_or(None)
-                .unwrap_or(false);
-            if !required {
-                return (
-                    axum::http::StatusCode::BAD_REQUEST,
-                    Json(
-                        json!({"confirmed": false, "error": "This card does not ask for consent"}),
-                    ),
-                )
-                    .into_response();
-            }
-            let decline: String = r
-                .try_get::<Option<String>, _>("consent_decline_redirect")
-                .unwrap_or(None)
-                .unwrap_or_default();
-            (
-                format!("kc_consent_{}", card_id.simple()),
-                card_unlock_token(
-                    &state.jwt_secret,
-                    &card_id,
-                    &consent_gate_signature(&decline),
-                ),
-            )
-        }
-        "age" => {
-            let t: String = r
-                .try_get::<Option<String>, _>("age_gate_type")
-                .unwrap_or(None)
-                .unwrap_or_default();
-            let t = t.trim().to_string();
-            if !is_age_gate_type(&t) {
-                return (
-                    axum::http::StatusCode::BAD_REQUEST,
-                    Json(json!({"confirmed": false, "error": "This card has no age gate"})),
-                )
-                    .into_response();
-            }
-            (
-                format!("kc_age_{}", card_id.simple()),
-                card_unlock_token(&state.jwt_secret, &card_id, &age_gate_signature(&t)),
-            )
-        }
-        _ => {
-            return (
-                axum::http::StatusCode::BAD_REQUEST,
-                Json(json!({"confirmed": false, "error": "gate must be \"consent\" or \"age\""})),
-            )
-                .into_response()
-        }
+    let cfg = GateConfig {
+        tenant_id: r.try_get("tenant_id").unwrap_or_default(),
+        consent_required: r
+            .try_get::<Option<bool>, _>("consent_required")
+            .unwrap_or(None)
+            .unwrap_or(false),
+        age_gate_type: r
+            .try_get::<Option<String>, _>("age_gate_type")
+            .unwrap_or(None),
+        age_gate_message: r
+            .try_get::<Option<String>, _>("age_gate_message")
+            .unwrap_or(None),
+        consent_decline_redirect: r
+            .try_get::<Option<String>, _>("consent_decline_redirect")
+            .unwrap_or(None),
     };
-
-    let cookie = format!("{cookie_name}={token}; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax");
-    (
-        axum::http::StatusCode::OK,
-        [(axum::http::header::SET_COOKIE, cookie)],
-        Json(json!({"confirmed": true})),
+    match decide_gate(
+        &state,
+        &cfg,
+        "card",
+        card_id,
+        req.gate.trim(),
+        &req.decision,
+        &headers,
     )
-        .into_response()
+    .await
+    {
+        Ok(Some(cookie)) => (
+            axum::http::StatusCode::OK,
+            [(axum::http::header::SET_COOKIE, cookie)],
+            Json(json!({"confirmed": true})),
+        )
+            .into_response(),
+        Ok(None) => (
+            axum::http::StatusCode::OK,
+            Json(json!({"confirmed": false, "declined": true})),
+        )
+            .into_response(),
+        Err((status, body)) => (status, Json(body)).into_response(),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -4508,12 +4704,14 @@ mod tests {
 
     #[test]
     fn interstitial_escapes_owner_text_and_only_emits_a_validated_redirect() {
+        let action = format!("/api/v1/kinetic/cards/{}/gate", cid());
         let html = render_gate_interstitial(
             "Card &amp; Co",
             "age",
             "You must be 18+ <script>alert(1)</script>",
-            &cid(),
+            &action,
             safe_redirect_target("https://ok.test/bye"),
+            "You must be 18 or over to view this page.",
         );
         assert!(html.contains("You must be 18+ &lt;script&gt;alert(1)&lt;/script&gt;"));
         assert!(!html.contains("<script>alert(1)</script>"));
@@ -4524,8 +4722,9 @@ mod tests {
             "T",
             "consent",
             "hello",
-            &cid(),
+            &action,
             safe_redirect_target("javascript:alert(1)"),
+            "No problem — this page will not be shown.",
         );
         // no valid target => no attribute is emitted at all (the script's own
         // getAttribute('data-redirect') lookup is still there and reads null), so
@@ -4737,6 +4936,46 @@ mod canonical_address_tests {
         assert_eq!(
             retired_address_target("kntcrd.com", "b", "david"),
             "/b/david"
+        );
+    }
+
+    /// The sentence stored as consent/age evidence is THE SENTENCE ON THE SCREEN: the interstitial
+    /// and the evidence row both go through `gate_wording` (kanban t_78c342b5), so a stored
+    /// decision can never claim wording the visitor did not see. The mini page's renderer uses the
+    /// same function, which is why one test covers both page types.
+    #[test]
+    fn the_recorded_wording_is_the_sentence_on_the_screen() {
+        let cfg = |msg: Option<&str>, age: Option<&str>| GateConfig {
+            tenant_id: Uuid::nil(),
+            consent_required: true,
+            age_gate_type: age.map(str::to_string),
+            age_gate_message: msg.map(str::to_string),
+            consent_decline_redirect: None,
+        };
+        // No owner message => the per-gate default, age gates get their own sentence.
+        assert_eq!(
+            gate_wording(&cfg(None, None), "consent"),
+            "We need your consent before showing this page."
+        );
+        assert_eq!(
+            gate_wording(&cfg(None, Some("age_18")), "age"),
+            "You must be 18 or over to view this page."
+        );
+        assert_eq!(
+            gate_wording(&cfg(None, Some("age_21")), "age"),
+            "You must be 21 or over to view this page."
+        );
+        // The owner's own message wins for BOTH gates, exactly as the renderer shows it.
+        assert_eq!(
+            gate_wording(
+                &cfg(Some("  Adults only, please.  "), Some("age_21")),
+                "age"
+            ),
+            "Adults only, please."
+        );
+        assert_eq!(
+            gate_wording(&cfg(Some("Adults only, please."), None), "consent"),
+            "Adults only, please."
         );
     }
 }
