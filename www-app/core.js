@@ -209,6 +209,7 @@ var TI={dashboard:"Dashboard",workspaces:"Workspaces",inbox:"Inbox",analytics:"A
    NOTE: is_admin is deliberately NOT widened to company_admin. company_admin is this fleet's
    TENANT-admin role, not the platform operator: widening it would show a tenant the four 403s
    above. The split is by data ownership. */
+var OWNER_ONLY={affiliates:1,myaff:1,aff:1};
 var ADMIN_ONLY={allcards:1,stags:1,sgroups:1,ap:1,tenants:1,payouts:1,plans:1,seo:1};
 /* kanban t_dc79fb2a - tabs RETIRED in favour of a screen that already carries them. `domains`
    ("Domain Settings") duplicated the visible `settings` screen's custom-domain control, writing the
@@ -243,6 +244,11 @@ TI.playbooks="Playbooks";
    DefaultBodyLimit), and a photo straight off a phone is several megabytes. */
 
 function S(t){
+  if(OWNER_ONLY[t]&&!(U&&(U.is_admin||((U.role||"").toLowerCase()==="owner")||((U.role||"").toLowerCase()==="admin")))){
+    $("pt").textContent=(TI[t]||t);
+    $("ct").innerHTML='<div class="cc"><h3>Account owner only</h3><p style="color:#64748b;font-size:13px;padding:4px 0">The <strong>'+X(TI[t]||t)+'</strong> screen belongs to the account owner. A team member cannot see or change it — an affiliate is its own account with its own email.</p></div>';
+    return;
+  }
   if(ADMIN_ONLY[t]&&!(U&&U.is_admin)){
     $("pt").textContent=(TI[t]||t);
     $("ct").innerHTML='<div class="cc"><h3>Admins only</h3><p style="color:#64748b;font-size:13px;padding:4px 0">The <strong>'+X(TI[t]||t)+'</strong> screen is part of the platform operator console, so it is not available to a workspace account. Your screens are on the left.</p></div>';
@@ -388,7 +394,7 @@ if(window.FSReturnPath && window.FSReturnPath()){
         $("rb").innerHTML=((u.plan_name&&String(u.plan_name).trim())?'<span class="badge bb">'+X(String(u.plan_name).trim())+'</span>':'')
           +(u.is_admin?' <span class="badge bg">Admin</span>':'');
         renderAvatar();
-        if(!u.is_admin){$("adm-sec").style.display="none";$("adm-links").style.display="none";}
+        if(!u.is_admin){$("adm-sec").style.display="none";$("adm-links").style.display="none";}var _own=u.is_admin||((u.role||"").toLowerCase()==="owner")||((u.role||"").toLowerCase()==="admin");if(!_own){document.querySelectorAll('[data-tab="affiliates"],[data-tab="myaff"],[data-tab="aff"]').forEach(function(a){a.style.display="none";});}
         /* The status note (from the public lookup) and this tier line (from /auth/me) come from two
            async sources that can land in either order; checkout-return.js keeps a slot per line so
            neither can erase the other. */
@@ -413,7 +419,7 @@ else if(T){
       $("rb").innerHTML=((u.plan_name&&String(u.plan_name).trim())?'<span class="badge bb">'+X(String(u.plan_name).trim())+'</span>':'')
         +(u.is_admin?' <span class="badge bg">Admin</span>':'');
       renderAvatar();
-      if(!u.is_admin){$("adm-sec").style.display="none";$("adm-links").style.display="none";}
+      if(!u.is_admin){$("adm-sec").style.display="none";$("adm-links").style.display="none";}var _own=u.is_admin||((u.role||"").toLowerCase()==="owner")||((u.role||"").toLowerCase()==="admin");if(!_own){document.querySelectorAll('[data-tab="affiliates"],[data-tab="myaff"],[data-tab="aff"]').forEach(function(a){a.style.display="none";});}
       /* The answer to a support request is EMAILED to the person who asked (cron 2026-11-06), and
          that mail links here as /app#support — one click must open the screen the message is
          about, not the dashboard three tabs away with no sign of the answer. Any other hash keeps
