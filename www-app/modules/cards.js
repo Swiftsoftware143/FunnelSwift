@@ -898,7 +898,35 @@ function MFC(data){
   var kcBtnList=El("div",{id:"mc-btn-list",style:"font-size:12px;color:#64748b;margin-bottom:6px"});
   kcBtnBox.appendChild(kcBtnList);
   var kcBtnLabel=El("input",{id:"mc-btn-label",placeholder:"Label",style:"width:46%;padding:6px 8px;font-size:12px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box;margin-right:4px"});
-  var kcBtnUrl=El("input",{id:"mc-btn-url",placeholder:"https://...",style:"width:46%;padding:6px 8px;font-size:12px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box"});
+  var kcBtnUrl=El("input",{id:"mc-btn-url",list:"fs-dest-list",placeholder:"Pick one of your pages, or paste any link",style:"width:46%;padding:6px 8px;font-size:12px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box"});
+  // THE DESTINATION PICKER (David 2026-12-11): one control that both lists the pages this account
+  // already owns and accepts a pasted third-party link. A <datalist> does both - a <select> would need
+  // an "Other..." branch and would still forbid typing. Options come from the two list endpoints the
+  // console already calls; a failure here must never block typing a URL.
+  var kcDests=document.createElement("datalist");kcDests.id="fs-dest-list";
+  kcBtnBox.appendChild(kcDests);
+  function kcLoadDests(){
+    var opts=[];
+    function push(list,kind,urlKey){
+      (Array.isArray(list)?list:[]).forEach(function(r){
+        var u=r&&(r.url||r.public_url||"");
+        if(!u&&r&&r.slug)u="https://app.funnelswift.net/"+(kind==="Mini page"?"f/":"k/")+r.slug;
+        if(u)opts.push({kind:kind,u:u,label:(r.title||r.name||r.headline||kind)});
+      });
+    }
+    api("/api/v1/kinetic/cards").then(function(cards){
+      push(cards,"Card");return api("/api/v1/funnels");
+    }).then(function(fs){
+      push(fs,"Mini page");
+      kcDests.innerHTML="";
+      opts.forEach(function(o){
+        var opt=document.createElement("option");
+        opt.value=o.u;opt.label=o.kind+" \u00b7 "+o.label;
+        kcDests.appendChild(opt);
+      });
+    }).catch(function(){/* typing a link must still work */});
+  }
+  kcLoadDests();
   var kcBtnMsg=El("span",{style:"font-size:10px;margin-left:8px;color:#64748b"});
   function kcLoadButtons(){
     var cid=mb._cid;
