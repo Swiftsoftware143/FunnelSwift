@@ -182,3 +182,56 @@ impl FromRef<AppState> for AppState {
         input.clone()
     }
 }
+
+#[cfg(test)]
+mod money_door_tests {
+    use super::is_finance_path;
+
+    /// David's rule (ARCHITECTURE 4.14): a machine credential never touches money. These are the
+    /// routes that move it, and the ones that must stay open so the rule cannot swallow the product.
+    #[test]
+    fn money_routes_are_closed_to_keys() {
+        for p in [
+            "/api/v1/affiliates",
+            "/api/v1/affiliate-referrals",
+            "/api/v1/affiliate/payouts",
+            "/api/v1/admin/affiliate-commissions",
+            "/api/v1/commissions",
+            "/api/v1/admin/payouts",
+            "/api/v1/billing/plan",
+            "/api/v1/checkout/create",
+            "/api/v1/subscriptions",
+            "/api/v1/invoices",
+            "/api/v1/admin/payments",
+            "/api/v1/payment-processors",
+        ] {
+            assert!(
+                is_finance_path(p),
+                "{p} moves money and must be refused to a key"
+            );
+        }
+    }
+
+    #[test]
+    fn the_product_stays_open_to_keys() {
+        for p in [
+            "/api/v1/plans",
+            "/api/v1/admin/plans",
+            "/api/v1/kinetic/cards",
+            "/api/v1/leads",
+            "/api/v1/affiliate-products", // a catalogue, not money — but see the note below
+        ] {
+            let closed = is_finance_path(p);
+            if p == "/api/v1/affiliate-products" {
+                // Deliberately still closed: the prefix rule is coarse on purpose. A catalogue read
+                // that shares a prefix with commissions is cheaper to keep closed than to audit.
+                assert!(closed);
+            } else {
+                assert!(
+                    !closed,
+                    "{p} is product surface and must stay open to a key"
+                );
+            }
+        }
+    }
+}
