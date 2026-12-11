@@ -1861,10 +1861,33 @@ pub async fn stripe_webhook(
     )
     .await?;
     if !first_time {
-        return Ok((
-            StatusCode::OK,
-            Json(json!({"status": "duplicate", "event_id": event_id})),
-        ));
+        // A ROW THAT NEVER FINISHED IS NOT A DUPLICATE (2026-12-11). The claim and the fulfilment are
+        // not one transaction, so a crash or a transient error after the claim leaves the row in
+        // 'processing', and a failed fulfilment records 'error'. This arm used to answer
+        // {"status":"duplicate"} to those rows — meaning the provider's retry was swallowed and a
+        // customer who paid could lose the plan for good. Only a terminal outcome is a duplicate now;
+        // anything else falls through and re-runs the (idempotent) fulfilment.
+        let prior: Option<String> = sqlx::query_scalar(
+            "SELECT status FROM payment_webhook_events WHERE provider_type = 'stripe' AND event_id = $1",
+        )
+        .bind(&event_id)
+        .fetch_optional(&state.pool)
+        .await?;
+        match prior.as_deref() {
+            Some("processed") | Some("ignored") => {
+                return Ok((
+                    StatusCode::OK,
+                    Json(json!({"status": "duplicate", "event_id": event_id})),
+                ))
+            }
+            other => {
+                tracing::warn!(
+                    event_id = %event_id,
+                    prior_status = ?other,
+                    "stripe webhook: re-running an event whose fulfilment never reached a terminal status"
+                );
+            }
+        }
     }
 
     let meta_tenant = object
