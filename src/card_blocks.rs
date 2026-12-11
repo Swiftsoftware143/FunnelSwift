@@ -327,7 +327,7 @@ fn lead_form_html(block: &Value, action: &str, index: usize) -> String {
          aria-hidden=\"true\" style=\"position:absolute;left:-9999px;top:auto;width:1px;height:1px;\
          overflow:hidden;\">"
     };
-    format!(
+    let form_html = format!(
         "<form class=\"kblock kform\" id=\"kc-lead-form-{index}\" {FORM_ATTR}=\"{}\" \
          action=\"{}\" method=\"post\" novalidate>\
          {trap}<h3 class=\"kform-title\">{title}</h3>{fields_html}\
@@ -335,6 +335,50 @@ fn lead_form_html(block: &Value, action: &str, index: usize) -> String {
          <p class=\"kform-msg\" data-kc-msg role=\"status\" aria-live=\"polite\"></p></form>",
         html_escape(action),
         html_escape(action),
+    );
+
+    // POP-UP FORM (David, 2026-12-11). On a digital business card an inline form distorts the card's
+    // fixed shape and reads as cheap, and on a phone it pushes the content down. The same block now
+    // renders as a button that opens the platform's native <dialog> - ESC and click-outside close come
+    // free, focus is contained, and no library is added. `display: "popup"` picks it; anything else
+    // keeps the inline form, so every stored block keeps rendering exactly as it did.
+    let popup = s(block, "display")
+        .map(|d| d.eq_ignore_ascii_case("popup"))
+        .unwrap_or(false)
+        || block
+            .get("popup")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+    if !popup {
+        return form_html;
+    }
+    let dlg_id = format!("kc-lead-dialog-{index}");
+    format!(
+        "<style>\
+         .kdlg{{border:0;padding:0;border-radius:18px 18px 0 0;width:100%;max-width:520px;margin:auto auto 0;\
+         box-shadow:0 -10px 40px #0f172a3d;background:#fff;color:#0f172a}}\
+         .kdlg::backdrop{{background:#0f172a66}}\
+         .kdlg-bar{{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 4px}}\
+         .kdlg-t{{font-size:15px;font-weight:800}}\
+         .kdlg-x{{border:0;background:transparent;font-size:26px;line-height:1;padding:0 8px;cursor:pointer;opacity:.55}}\
+         .kdlg .kform{{padding:2px 16px calc(16px + env(safe-area-inset-bottom))}}\
+         .kdlg .kform-title{{display:none}}\
+         @media (min-width:640px){{.kdlg{{border-radius:18px;margin:auto}}}}\
+         @media (prefers-reduced-motion:no-preference){{.kdlg[open]{{animation:kdlgin .18s ease-out}}}}\
+         @keyframes kdlgin{{from{{transform:translateY(14px);opacity:.6}}to{{transform:none;opacity:1}}}}\
+         </style>\
+         <button type=\"button\" class=\"kblock kbtn kpop\" data-kc-open=\"{dlg}\" \
+         onclick=\"var d=document.getElementById('{dlg}');if(d&&d.showModal){{d.showModal();}}else if(d){{d.setAttribute('open','');}}\">\
+         {label}</button>\
+         <dialog class=\"kdlg\" id=\"{dlg}\" aria-label=\"{title}\">\
+         <div class=\"kdlg-bar\"><span class=\"kdlg-t\">{title}</span>\
+         <button type=\"button\" class=\"kdlg-x\" aria-label=\"Close\" \
+         onclick=\"this.closest('dialog').close()\">&times;</button></div>\
+         {form_html}</dialog>",
+        dlg = dlg_id,
+        label = html_escape(&button),
+        title = title,
+        form_html = form_html,
     )
 }
 
