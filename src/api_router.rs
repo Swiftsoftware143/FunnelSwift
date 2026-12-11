@@ -188,8 +188,6 @@ pub fn create_router(
         .route("/b/:slug", get(kinetic_handler::render_card))
         .route("/c/:slug", get(kinetic_handler::render_card))
         .route("/m/:slug", get(kinetic_handler::render_card))
-        .route("/f/:slug", get(kinetic_handler::render_card))
-        .route("/h/:slug", get(kinetic_handler::render_card))
         .route("/thank/:slug", get(kinetic_handler::render_card))
         // The address verifier's token, served on any host that claims a workspace (kanban
         // t_25c4a0d0). Public by construction: an opaque random value, and reaching the hostname is
@@ -215,24 +213,18 @@ pub fn create_router(
         .route("/b/:slug/vcard", get(kinetic_handler::download_vcard))
         .route("/m/:slug/vcard", get(kinetic_handler::download_vcard))
         .route("/c/:slug/vcard", get(kinetic_handler::download_vcard))
-        .route("/f/:slug/vcard", get(kinetic_handler::download_vcard))
-        .route("/h/:slug/vcard", get(kinetic_handler::download_vcard))
         .route("/k/:slug/lead", post(kinetic_handler::submit_lead))
         .route("/b/:slug/lead", post(kinetic_handler::submit_lead))
         .route("/m/:slug/lead", post(kinetic_handler::submit_lead))
         // /c, /f and /h render the same cards as /k, /b and /m but had no lead route at all —
         // three of the six public card types could not capture a lead.
         .route("/c/:slug/lead", post(kinetic_handler::submit_lead))
-        .route("/f/:slug/lead", post(kinetic_handler::submit_lead))
-        .route("/h/:slug/lead", post(kinetic_handler::submit_lead))
         // Card password gate (`has_card_gating`) — verifies the card password and sets
         // the unlock cookie; the gate page reloads on 2xx.
         .route("/k/:slug/unlock", post(kinetic_handler::unlock_card))
         .route("/b/:slug/unlock", post(kinetic_handler::unlock_card))
         .route("/c/:slug/unlock", post(kinetic_handler::unlock_card))
         .route("/m/:slug/unlock", post(kinetic_handler::unlock_card))
-        .route("/f/:slug/unlock", post(kinetic_handler::unlock_card))
-        .route("/h/:slug/unlock", post(kinetic_handler::unlock_card))
         .route("/thank/:slug/unlock", post(kinetic_handler::unlock_card))
         // NOTE: GET /track/click was removed (kanban t_65849ce9). It was a no-op stub
         // (persisted nothing, answered a constant `{}`) with zero callers in src/ or in any
