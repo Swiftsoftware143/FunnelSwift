@@ -11,11 +11,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use rust_decimal::Decimal;
-
-use crate::auth::middleware::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
+use rust_decimal::Decimal;
 
 /// `is_active` is deliberately `Option<Value>` and not `Option<bool>`: the flag is the ONE field
 /// this card is about, and a value that is neither `true` nor `false` must be REFUSED with the app's
@@ -512,7 +510,7 @@ struct AffiliateProductRow {
 }
 
 pub async fn list_affiliate_products(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Query(params): Query<ProductListQuery>,
 ) -> AppResult<Json<Value>> {
@@ -585,7 +583,7 @@ pub async fn list_affiliate_products(
 }
 
 pub async fn list_all_affiliate_products_admin(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Query(params): Query<ProductListQuery>,
 ) -> AppResult<Json<Value>> {
@@ -597,7 +595,7 @@ pub async fn list_all_affiliate_products_admin(
 
 /// List system tags available for assignment to affiliate products (admin dropdown).
 pub async fn list_system_tags(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
 ) -> AppResult<Json<Value>> {
     if !auth.is_admin {
@@ -615,7 +613,7 @@ pub async fn list_system_tags(
 }
 
 pub async fn create_affiliate_product(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Json(req): Json<CreateProductRequest>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -670,7 +668,7 @@ pub async fn create_affiliate_product(
 }
 
 pub async fn update_affiliate_product(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Json(req): Json<UpdateProductRequest>,
@@ -785,7 +783,7 @@ pub async fn update_affiliate_product(
 }
 
 pub async fn delete_affiliate_product(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<Value>> {
@@ -884,7 +882,7 @@ fn skipped_plan(id: Uuid, name: &str, price: Option<f64>) -> Value {
 /// have stamped the fleet's shared rows with THEIR tenant. That argument is gone; the helper owns
 /// the owner, and there is exactly one value it can write.
 pub async fn admin_sync_affiliate_products(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
 ) -> AppResult<Json<Value>> {
     if !auth.is_admin {
@@ -992,7 +990,7 @@ pub async fn admin_sync_affiliate_products(
 }
 
 pub async fn admin_update_affiliate_product(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Json(req): Json<UpdateProductRequest>,

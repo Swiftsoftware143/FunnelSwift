@@ -235,3 +235,52 @@ mod money_door_tests {
         }
     }
 }
+
+/// THE AFFILIATE PANEL BELONGS TO THE ACCOUNT OWNER (David, 2026-12-11).
+///
+/// A team member cannot see or change the affiliate programme, and there is deliberately no control
+/// anywhere that could grant it — the rule is enforced here, at the door, so a crafted request fails the
+/// same way the missing tab does. An affiliate is its own account with its own email (ARCHITECTURE 4.15),
+/// which is exactly why somebody's teammate must not be able to read commission data or payout details.
+pub struct OwnerAuth(pub AuthUser);
+
+impl std::ops::Deref for OwnerAuth {
+    type Target = AuthUser;
+    fn deref(&self) -> &AuthUser {
+        &self.0
+    }
+}
+
+#[async_trait::async_trait]
+impl<S> FromRequestParts<S> for OwnerAuth
+where
+    S: Send + Sync,
+    AppState: FromRef<S>,
+{
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let auth = AuthUser::from_request_parts(parts, state).await?;
+        let owner = auth.is_admin
+            || auth.role.eq_ignore_ascii_case("owner")
+            || auth.role.eq_ignore_ascii_case("admin");
+        if owner {
+            Ok(OwnerAuth(auth))
+        } else {
+            tracing::warn!(
+                user = %auth.user_id,
+                role = %auth.role,
+                path = %parts.uri.path(),
+                "refused the affiliate panel for a non-owner role"
+            );
+            Err((
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "The affiliate programme belongs to the account owner. A team member cannot see or change it — an affiliate is its own account with its own email.",
+                    "status": 403
+                })),
+            )
+                .into_response())
+        }
+    }
+}

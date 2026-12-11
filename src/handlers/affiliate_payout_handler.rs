@@ -1,4 +1,3 @@
-use crate::auth::middleware::AuthUser;
 use crate::commission_cap::{cap_info, refusal_sentence, resolve_cap};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -43,7 +42,7 @@ pub struct UpdateTierRequest {
 }
 
 pub async fn list_payouts(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
 ) -> AppResult<Json<serde_json::Value>> {
     // A NON-admin caller used to get a flat 403 here, while the console renders this route as the
@@ -129,7 +128,7 @@ pub async fn list_payouts(
 }
 
 pub async fn create_payout(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Json(req): Json<serde_json::Value>,
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
@@ -222,7 +221,7 @@ pub async fn create_payout(
 }
 
 pub async fn mark_payout_paid(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
@@ -276,7 +275,7 @@ pub async fn mark_payout_paid(
 /// affiliate, painted under the amount input on the payout form so an operator sees the cap (or its
 /// absence) BEFORE recording a payout. An uncapped payout is visible, never assumed.
 pub async fn get_cap(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Path(affiliate_user_id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {

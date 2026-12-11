@@ -191,7 +191,7 @@ fn distinct_ids(ids: &[Uuid]) -> Vec<Uuid> {
 }
 
 pub async fn list_groups(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
 ) -> AppResult<Json<serde_json::Value>> {
     let (tenant_id, system_id) = group_scope(&auth)?;
@@ -263,7 +263,7 @@ pub async fn list_groups(
 /// `bulk_set_product_rate` got in t_5c2a9bde. Ids outside that scope are counted in
 /// `products_skipped` in the 201, never silently dropped.
 pub async fn create_group(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Json(req): Json<CreateGroupRequest>,
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
@@ -353,7 +353,7 @@ pub async fn create_group(
 /// does — existence is not leaked, and its rate cannot be changed from here. Before this change the
 /// predicate was `id = $1` alone, so any admin could re-rate any workspace's group fleet-wide.
 pub async fn update_group(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Json(req): Json<UpdateGroupRequest>,
@@ -404,7 +404,7 @@ pub async fn update_group(
 /// another workspace's group is not deletable from here and its id answers the same 404 an unknown id
 /// does. Before this change any admin could delete any workspace's group fleet-wide.
 pub async fn delete_group(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
@@ -443,7 +443,7 @@ pub async fn delete_group(
 /// dropped. Before this change `WHERE id = ANY($2)` reached any workspace's product, so an admin could
 /// put ANOTHER workspace's product in a group and the group's rate then decided what it paid.
 pub async fn assign_products(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Json(req): Json<AssignProductsRequest>,
@@ -537,7 +537,7 @@ pub async fn assign_products(
 ///      apps' free products live) — and the ids it could not reach are reported back as
 ///      `products_skipped` instead of being silently dropped.
 pub async fn bulk_set_product_rate(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Json(req): Json<BulkRateRequest>,
 ) -> AppResult<Json<serde_json::Value>> {
@@ -649,7 +649,7 @@ pub async fn bulk_set_product_rate(
 /// Which rule wins, and what it beat. Powers the admin panel's "effective rate" display so a number
 /// on screen can always be explained.
 pub async fn resolve_rate(
-    _auth: AuthUser,
+    _auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Query(q): Query<ResolveQuery>,
 ) -> AppResult<Json<serde_json::Value>> {
@@ -664,7 +664,7 @@ pub async fn resolve_rate(
 
 /// Preview the money for an amount at the resolved rate.
 pub async fn preview_commission(
-    _auth: AuthUser,
+    _auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Query(q): Query<PreviewQuery>,
 ) -> AppResult<Json<serde_json::Value>> {

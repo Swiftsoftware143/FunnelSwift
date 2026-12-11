@@ -1,3 +1,7 @@
+use crate::error::{AppError, AppResult};
+use crate::features;
+use crate::models::affiliate::*;
+use crate::state::AppState;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -5,12 +9,6 @@ use axum::{
 };
 use serde_json::json;
 use uuid::Uuid;
-
-use crate::auth::middleware::AuthUser;
-use crate::error::{AppError, AppResult};
-use crate::features;
-use crate::models::affiliate::*;
-use crate::state::AppState;
 
 /// Stored form of an affiliate's address, or a sentence naming the field.
 ///
@@ -127,7 +125,7 @@ const SQL_COMMISSIONS_BY_AFFILIATE: &str = concat!(
 );
 
 pub async fn list_affiliates(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
 ) -> AppResult<Json<Vec<Affiliate>>> {
     let tenant_id: Uuid = auth
@@ -144,7 +142,7 @@ pub async fn list_affiliates(
 }
 
 pub async fn create_affiliate(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Json(req): Json<CreateAffiliateRequest>,
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
@@ -244,7 +242,7 @@ pub async fn create_affiliate(
 }
 
 pub async fn get_affiliate(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Affiliate>> {
@@ -264,7 +262,7 @@ pub async fn get_affiliate(
 }
 
 pub async fn update_affiliate(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(req): Json<UpdateAffiliateRequest>,
@@ -335,7 +333,7 @@ pub async fn update_affiliate(
 }
 
 pub async fn get_affiliate_commissions(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Vec<AffiliateCommission>>> {
@@ -360,7 +358,7 @@ pub async fn get_affiliate_commissions(
     Ok(Json(commissions))
 }
 pub async fn delete_affiliate(
-    auth: AuthUser,
+    auth: crate::auth::middleware::OwnerAuth,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
