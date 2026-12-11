@@ -268,27 +268,6 @@
         ]
       }
     },
-    "/api/v1/admin/checkout-requests": {
-      "get": {
-        "summary": "GET /api/v1/admin/checkout-requests",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
     "/api/v1/admin/email-config": {
       "get": {
         "summary": "GET /api/v1/admin/email-config",
@@ -517,67 +496,6 @@
         "summary": "POST /api/v1/admin/impersonate",
         "tags": [
           "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/invoices": {
-      "get": {
-        "summary": "GET /api/v1/admin/invoices",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "post": {
-        "summary": "POST /api/v1/admin/invoices",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/invoices/{id}": {
-      "put": {
-        "summary": "PUT /api/v1/admin/invoices/{id}",
-        "tags": [
-          "Billing & plans"
         ],
         "responses": {
           "200": {
@@ -1941,27 +1859,6 @@
         ]
       }
     },
-    "/api/v1/bulk/affiliates": {
-      "post": {
-        "summary": "POST /api/v1/bulk/affiliates",
-        "tags": [
-          "Affiliates"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
     "/api/v1/bulk/leads": {
       "post": {
         "summary": "POST /api/v1/bulk/leads",
@@ -2642,48 +2539,6 @@
         "summary": "GET /api/v1/integrations/workflowswift/events",
         "tags": [
           "Analytics"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/internal/affiliate/apply-rate-bands": {
-      "post": {
-        "summary": "POST /api/v1/internal/affiliate/apply-rate-bands",
-        "tags": [
-          "Affiliates"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/internal/affiliate/upgrade-event": {
-      "post": {
-        "summary": "POST /api/v1/internal/affiliate/upgrade-event",
-        "tags": [
-          "Affiliates"
         ],
         "responses": {
           "200": {
@@ -3580,46 +3435,6 @@
         "summary": "POST /api/v1/payment-providers/{provider_type}/test",
         "tags": [
           "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/payout-settings": {
-      "get": {
-        "summary": "GET /api/v1/payout-settings",
-        "tags": [
-          "Affiliates"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "put": {
-        "summary": "PUT /api/v1/payout-settings",
-        "tags": [
-          "Affiliates"
         ],
         "responses": {
           "200": {
