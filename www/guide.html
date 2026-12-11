@@ -277,7 +277,7 @@
         <li><strong>Bulk Import</strong><p>From the mobile app, import phone contacts in bulk. Search, select, and upload multiple contacts at once.</p></li>
         <li><strong>Web-to-Lead Forms</strong><p>Embed a JS snippet on your website. Any form submission auto-creates a lead in your workspace. (See Web-to-Lead section.)</p></li>
         <li><strong>Kinetic Card Forms</strong><p>Add a lead capture form block to any Kinetic landing card. Visitors submit their info directly through the card.</p></li>
-        <li><strong>API Ingestion</strong><p>Use the REST API to create leads programmatically. Requires a web-to-lead form's PUBLIC KEY &mdash; that key is what identifies your workspace on the public <code>/api/v1/web-to-lead</code> endpoint.</p></li>
+        <li><strong>Connecting your own website</strong><p>Each web-to-lead form has a <strong>public key</strong>. Paste that key, and the form snippet on your site, into wherever your website builder asks for them &mdash; that key is what tells us the submission belongs to your workspace on the public form address.</p></li>
       </ol>
 
       <h3>Being told when a lead arrives</h3>
@@ -373,7 +373,7 @@
         <li><strong>Choose a Template</strong><p>Click "+ New card". Choose from 54 templates across 5 archetypes — Bio Link, Business Card, Mini Page, Mini Page · Offer, or Hero. Or build from scratch with a blank canvas. Picking a template carries its full block layout into your new card — what the preview shows is what you get, block for block.</p></li>
         <li><strong>Configure Content</strong><p>Fill in the fields on the Info / Look &amp; Feel / Social / Media tabs, then open the <strong>Blocks</strong> tab to add, edit, re-order and preview the card's content blocks — hero, lead form, buttons, social icons and the rest. Social links are on the Social tab and render as icons on your card.</p></li>
         <li><strong>Choose a Theme</strong><p>Pick from 8 visual themes — Cyber Dark, Ghost White, Ocean, Forest, Sunset, Ruby, Midnight, or Arctic. Each theme sets the card's color palette, fonts, and visual identity.</p></li>
-        <li><strong>Style the Card</strong><p>On the <strong>Look &amp; Feel</strong> tab, a <strong>Colour Scheme</strong> derives the whole palette from one base colour: <strong>Monochromatic</strong> steps a single hue in lightness, and <strong>Analogous</strong> blends neighbouring hues. Add a <strong>two-stop gradient</strong> (linear or radial) to blend the colours across the background, and one <strong>pattern</strong> (dots, grid, diagonal, crosshatch or grain) that stays faint so it never fights your text. The editor checks the contrast of your text and button against their backgrounds and refuses a card that is too hard to read, telling you which pair to fix. <strong>Apply scheme</strong> saves it to the card immediately; the same operation is on the API (<code>POST /api/v1/kinetic/cards/:id/palette</code> with <code>base</code> and <code>mode</code>) and on the MCP door as <code>apply_card_palette</code>, so a key or an AI assistant derives exactly the same readable palette.</p></li>
+        <li><strong>Style the Card</strong><p>On the <strong>Look &amp; Feel</strong> tab, a <strong>Colour Scheme</strong> derives the whole palette from one base colour: <strong>Monochromatic</strong> steps a single hue in lightness, and <strong>Analogous</strong> blends neighbouring hues. Add a <strong>two-stop gradient</strong> (linear or radial) to blend the colours across the background, and one <strong>pattern</strong> (dots, grid, diagonal, crosshatch or grain) that stays faint so it never fights your text. The editor checks the contrast of your text and button against their backgrounds and refuses a card that is too hard to read, telling you which pair to fix. <strong>Apply scheme</strong> saves it to the card immediately and on the MCP door as <code>apply_card_palette</code>, so a key or an AI assistant derives exactly the same readable palette.</p></li>
         <li><strong>Set Your Slug</strong><p>Give your card a unique slug (e.g. "my-link"). It will be available at <code>https://kntcrd.com/my-link</code> — or <code>https://YOURNAME.kntcrd.com/my-link</code> once you pick a subdomain.</p></li>
         <li><strong>Save &amp; Share</strong><p>Save the card. Share the URL, print a QR code, or embed it anywhere. The card is live immediately.</p></li>
       </ol>
@@ -566,10 +566,8 @@
         <strong>Plan limits:</strong> how many QR codes a workspace can generate is set per plan — the free and entry-level Kinetic tiers are capped, and Suite and Agency / Scale are unlimited.
       </div>
 
-      <h3>QR Code API</h3>
-      <p>For programmatic generation, use the QR code API endpoint:</p>
-      <pre><code>GET /api/v1/kinetic/qr/{slug}?format=svg&size=300
-GET /api/v1/kinetic/qr/{slug}?format=png&size=500</code></pre>
+      <h3>Getting the QR code as a file</h3>
+      <p>Open the card's <strong>QR</strong> panel and choose <strong>Download SVG</strong> (for printing &mdash; it scales to any size without blurring) or <strong>Download PNG</strong> (for a website, a slide or a social post). The code always points at the address you are using, so a scan lands on the right page.</p>
 
       <!-- ==================== BRANDING & AFFILIATE BADGE ==================== -->
       <h2 id="branding-badge">🏷️ Branding &amp; Affiliate Badge</h2>
@@ -627,7 +625,7 @@ GET /api/v1/kinetic/qr/{slug}?format=png&size=500</code></pre>
         the frame still shows the previous header.</p>
       <p>Click <strong>Save branding</strong>. From then on the welcome / login-credentials mail, purchase
         confirmations and password resets for this account open with your logo and name. The logo is stored
-        against your account and served from a public URL (<code>GET /api/v1/branding/logo/{tenant_id}</code>),
+        against your account and served from a public address,
         which is what lets the recipient's mail app load it. Until you set a name or a logo your mail is not blank: it opens with the FunnelSwift
         wordmark and name instead, so a brand-new customer's first message still says whose
         it is.
@@ -846,8 +844,7 @@ window.FunnelSwiftConfig = {
 
       <h3>Events</h3>
       <p>A webhook fires for the events it lists. Two events exist today, and they are the two the
-      server publishes at <code>/api/v1/webhook-events</code> &mdash; anything else is accepted by
-      the form and never fires:</p>
+      that this workspace actually sends &mdash; if you pick anything else the form accepts it and nothing ever fires:</p>
       <ul>
         <li><code>lead.created</code> &mdash; a lead was captured, whichever way it arrived: a
         web-to-lead form, a Kinetic card, <em>Create Lead</em> in the console, or an affiliate's
