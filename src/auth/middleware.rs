@@ -13,6 +13,34 @@ use crate::state::AppState;
 const JWT_ISSUER: &str = "funnelswift";
 const JWT_AUDIENCE: &str = "funnelswift-api";
 
+/// NO MACHINE CREDENTIAL TOUCHES MONEY (David, 2026-12-11, a standard for every app in the fleet).
+///
+/// An API key is a long-lived string that lives in someone's script, CI job or Zap. Affiliate
+/// commissions and the billing/payment routes move real money, so they are closed to keys entirely —
+/// admin keys included — and stay reachable only through a signed-in person in the console. Creating
+/// or editing a PLAN is not money moving and stays open.
+///
+/// Provider callbacks (Stripe/NMI/EPI webhooks) are not here: they authenticate with a signature, not
+/// with an API key, and never reach this middleware.
+const FINANCE_PREFIXES: &[&str] = &[
+    "/api/v1/affiliate",
+    "/api/v1/admin/affiliate",
+    "/api/v1/commissions",
+    "/api/v1/admin/commissions",
+    "/api/v1/admin/payouts",
+    "/api/v1/payouts",
+    "/api/v1/billing",
+    "/api/v1/checkout",
+    "/api/v1/subscriptions",
+    "/api/v1/invoices",
+    "/api/v1/admin/payments",
+    "/api/v1/payment-processors",
+];
+
+fn is_finance_path(path: &str) -> bool {
+    FINANCE_PREFIXES.iter().any(|p| path.starts_with(p))
+}
+
 pub struct AuthUser {
     pub user_id: String,
     pub tenant_id: String,
@@ -84,6 +112,21 @@ where
                 // the same handlers a session token does.
                 match crate::handlers::api_keys::resolve_api_key(&app_state.pool, token).await {
                     Some(claims) => {
+                        // A key may not touch money, admin key or not (see FINANCE_PREFIXES).
+                        if is_finance_path(parts.uri.path()) {
+                            tracing::warn!(
+                                path = %parts.uri.path(),
+                                "refused a finance route for an API key — money routes need a signed-in person"
+                            );
+                            return Err((
+                                StatusCode::FORBIDDEN,
+                                Json(json!({
+                                    "error": "This route moves money, so it cannot be called with an API key. Sign in to the console and use the screen instead.",
+                                    "status": 403
+                                })),
+                            )
+                                .into_response());
+                        }
                         return Ok(AuthUser {
                             user_id: claims.sub.clone(),
                             tenant_id: claims.tenant_id.clone(),
