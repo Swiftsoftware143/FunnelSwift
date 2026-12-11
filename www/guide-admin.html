@@ -288,7 +288,7 @@
           <tr><td><code>has_webhooks</code></td><td>Toggle</td><td>Webhooks — POST /api/v1/webhooks</td></tr>
           <tr><td><code>has_import_export</code></td><td>Toggle</td><td>Lead import and export — POST /api/v1/leads/import, GET /api/v1/leads/export</td></tr>
           <tr><td><code>has_dual_routing</code></td><td>Toggle</td><td>Dual routing — a plan-page marker only, with no gate of its own: multi-destination delivery is what the <strong>Webhooks</strong> engine does (POST /api/v1/webhooks, gated by <code>has_webhooks</code>). The resource this key used to switch on was retired on 2026-10-02 (kanban t_0aaf0bc5).</td></tr>
-          <tr><td><code>has_mini_funnels</code></td><td>Toggle</td><td>Mini funnels — POST /api/v1/kinetic/cards (mini_funnel type)</td></tr>
+          <tr><td><code>has_mini_funnels</code></td><td>Toggle</td><td>Mini Page · Offers — POST /api/v1/kinetic/cards (mini_funnel type)</td></tr>
           <tr><td><code>has_card_gating</code></td><td>Toggle</td><td>Card gating (password / consent / age) — PUT /api/v1/kinetic/cards/:id/password|gating</td></tr>
           <tr><td><code>has_analytics</code></td><td>Toggle</td><td>Card analytics — GET /api/v1/card-analytics/:card_id</td></tr>
           <tr><td><code>premium_themes</code></td><td>Toggle</td><td>Premium themes & templates — POST /api/v1/kinetic/cards, GET /api/v1/kinetic/themes</td></tr>
@@ -426,11 +426,11 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
           <tr><th>Category</th><th>Count</th><th>IDs</th><th>Who Gets Them</th></tr>
           <tr><td><strong>Free-plan starters</strong></td><td>4</td><td>starter_biz_card, starter_bio_link, starter_mini_page, starter_mini_funnel</td><td>Premium — Kinetic Pro and up</td></tr>
           <tr><td><strong>Blank Canvases</strong></td><td>4</td><td>blank_biz_card, blank_bio_link, blank_mini_page, blank_mini_funnel</td><td>Premium — Kinetic Pro and up</td></tr>
-          <tr><td><strong>Bio Links (the free set)</strong></td><td>6</td><td>bio_author, bio_coach, bio_creator, bio_musician, bio_podcaster, bio_shop</td><td>Free plans</td></tr>
+          <tr><td><strong>Bio links (the free set)</strong></td><td>6</td><td>bio_author, bio_coach, bio_creator, bio_musician, bio_podcaster, bio_shop</td><td>Free plans</td></tr>
           <tr><td><strong>Business Cards</strong></td><td>19</td><td>biz_executive, biz_realestate, biz_gym_fitness, biz_cleaning_*, ...</td><td>Premium</td></tr>
           <tr><td><strong>Mini Pages</strong></td><td>11</td><td>page_saas, page_marketing_agency, page_vc_firm, ...</td><td>Premium</td></tr>
-          <tr><td><strong>Mini Funnels</strong></td><td>5</td><td>funnel_course, funnel_product, funnel_lead_magnet, ...</td><td>Premium</td></tr>
-          <tr><td><strong>Hero Pages</strong></td><td>5</td><td>hero_brand, hero_podcast, hero_launch, ...</td><td>Premium</td></tr>
+          <tr><td><strong>Mini Pages</strong></td><td>5</td><td>funnel_course, funnel_product, funnel_lead_magnet, ...</td><td>Premium</td></tr>
+          <tr><td><strong>Mini Pages</strong></td><td>5</td><td>hero_brand, hero_podcast, hero_launch, ...</td><td>Premium</td></tr>
         </table>
       </div>
 
@@ -444,7 +444,7 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
           <li><strong>Free plan:</strong> Branding badge is always shown — cannot be hidden</li>
           <li><strong>Kinetic Pro, Suite and Agency / Scale:</strong> Tenant can toggle branding badge OFF in their settings</li>
           <li><strong>Affiliate link:</strong> If tenant has an <code>affiliate_code</code>, the badge URL includes <code>?ref={code}</code> — tracking clicks through their affiliate account</li>
-          <li><strong>Card type aware:</strong> Badge text changes automatically: "Digital Business Card", "Bio Link", "Mini Page", "Mini Funnel"</li>
+          <li><strong>Card type aware:</strong> Badge text changes automatically: "Digital Business Card", "Bio Link", "Mini Page", "Mini Page · Offer"</li>
         </ul>
       </div>
 
@@ -1114,8 +1114,8 @@ POST /api/v1/bulk/products     — Delete multiple products</pre>
           <tr><td>/b/:slug</td><td>Bio Link</td></tr>
           <tr><td>/c/:slug</td><td>Business Card</td></tr>
           <tr><td>/m/:slug</td><td>Mini Page</td></tr>
-          <tr><td>/f/:slug</td><td>Mini Funnel</td></tr>
-          <tr><td>/h/:slug</td><td>Hero Page</td></tr>
+          <tr><td>/f/:slug</td><td>Mini Page · Offer</td></tr>
+          <tr><td>/h/:slug</td><td>Mini Page · Hero</td></tr>
           <tr><td>/thank/:slug</td><td>Thank You / Post-CTA page</td></tr>
         </table>
       </div>
@@ -1152,7 +1152,7 @@ POST /api/v1/bulk/products     — Delete multiple products</pre>
 
       <div class="card">
         <h3>Q: How does the branding badge know what card type to show?</h3>
-        <p>The <code>render_card</code> handler reads <code>template_type</code> from the database and maps it to a human label: "Digital Business Card", "Bio Link", "Mini Page", or "Mini Funnel". It also checks the tenant's plan for white_label status and whether they've toggled hiding.</p>
+        <p>The <code>render_card</code> handler reads <code>template_type</code> from the database and maps it to a human label: "Digital Business Card", "Bio Link", "Mini Page", or "Mini Page · Offer". It also checks the tenant's plan for white_label status and whether they've toggled hiding.</p>
       </div>
 
       <div class="card">
@@ -1187,7 +1187,7 @@ function closeMobile() {
 
 
 
-<section class="navx-rel" aria-labelledby="navx-rel-h"><h2 id="navx-rel-h">Keep exploring FunnelSwift</h2><ul><li><a href="/guide.html">Guide</a></li><li><a href="/guide-affiliate.html">Affiliate guide</a></li><li><a href="/kinetic.html">Kinetic bio-links</a></li><li><a href="/download-app">Mobile app</a></li></ul></section>
+<section class="navx-rel" aria-labelledby="navx-rel-h"><h2 id="navx-rel-h">Keep exploring FunnelSwift</h2><ul><li><a href="/guide.html">Guide</a></li><li><a href="/guide-affiliate.html">Affiliate guide</a></li><li><a href="/kinetic.html">Kinetic bio links</a></li><li><a href="/download-app">Mobile app</a></li></ul></section>
 <script>function wsApplyTheme(n){var t=(n==='dark')?'dark':'light';document.documentElement.setAttribute('data-theme',t);try{localStorage.setItem('ws_theme',t);}catch(e){}try{document.cookie='ws_theme='+t+';domain=funnelswift.net;path=/;max-age=31536000;SameSite=Lax';}catch(e){}var l=document.getElementById('wsThemeLabel');if(l)l.textContent=(t==='dark')?'Day mode':'Night mode';var i=document.getElementById('wsThemeIcon');if(i)i.textContent=(t==='dark')?'\u2600\ufe0f':'\ud83c\udf19';}function wsToggleTheme(){wsApplyTheme(document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark');}function wsEnsureToggle(){if(document.getElementById('wsThemeToggle'))return;var b=document.createElement('button');b.type='button';b.id='wsThemeToggle';b.className='ws-theme-toggle';b.title='Switch day / night mode';b.setAttribute('aria-label','Switch day / night mode');b.onclick=wsToggleTheme;var i=document.createElement('span');i.id='wsThemeIcon';i.setAttribute('aria-hidden','true');i.textContent='\ud83c\udf19';var l=document.createElement('span');l.id='wsThemeLabel';l.textContent='Night mode';b.appendChild(i);b.appendChild(l);document.documentElement.appendChild(b);wsApplyTheme(document.documentElement.getAttribute('data-theme')||'light');}wsEnsureToggle();document.addEventListener('DOMContentLoaded',function(){try{wsEnsureToggle();}catch(e){}});</script>
 </body>
 </html>
