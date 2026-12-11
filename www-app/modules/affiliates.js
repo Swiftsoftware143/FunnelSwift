@@ -145,7 +145,7 @@ function LMA(){
         +(d.affiliate&&d.affiliate.rate_reason?'<p style="font-size:12px;color:#64748b;margin-top:6px">How your rate was set: '+X(d.affiliate.rate_reason)+'.</p>':'')
         +(d.next_band?'<p style="font-size:12px;color:#64748b;margin-top:6px">Next step: '+X(d.next_band.label)+' at '+X(d.next_band.rate)+'% once you have '+X(d.next_band.min_paying_customers)+' paying customer(s) with '+X(d.next_band.min_apps_per_customer)+' app(s) each &mdash; you have '+X(d.next_band.paying_customers)+' customer(s) across '+X(d.next_band.apps_per_customer)+' app(s).</p>':'')
         +'</div>';
-      h+='<div class="card" style="margin-top:14px"><h3>Payout account</h3><div id="aff-connect" class="loading">Loading...</div></div>';
+      h+='<div class="card" style="margin-top:14px"><h3>Payout account</h3><p style="font-size:12px;color:#94a3b8">Programme rules: <a href="/affiliate-terms" target="_blank" rel="noopener">Affiliate Terms</a></p><div id="aff-connect" class="loading">Loading...</div></div>';
       h+='<div class="card" style="margin-top:14px"><h3>Earnings</h3><div id="aff-earn" class="loading">Loading...</div></div>';
       h+=affGuideLink();
       c.innerHTML=h;
