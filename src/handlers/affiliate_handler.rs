@@ -162,6 +162,29 @@ pub async fn create_affiliate(
     // about the typo itself instead of being told a malformed string "already exists".
     let email = affiliate_email_for_storage(&req.email)?;
 
+    // A TEAM MEMBER IS NOT AN AFFILIATE (David, 2026-12-11). An affiliate earns commission from the
+    // business, so an address that already belongs to someone working inside this workspace cannot
+    // also be paid by it — that is a person paying themselves, and it makes the commission ledger lie
+    // about what the affiliate programme costs. The rule is deliberately simple: an affiliate is its
+    // OWN account with its OWN email. Nothing to reconcile, nothing to exempt.
+    if !email.is_empty() {
+        let is_teammate: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM users WHERE lower(btrim(email)) = lower(btrim($1)) AND tenant_id = $2)",
+        )
+        .bind(&email)
+        .bind(tenant_id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or(false);
+
+        if is_teammate {
+            return Err(AppError::BadRequest(
+                "That address already belongs to someone on your team. An affiliate has to be its own account with its own email — a team member cannot earn commission from the business they work for."
+                    .to_string(),
+            ));
+        }
+    }
+
     // Check for duplicate email within tenant
     if !email.is_empty() {
         let existing: bool = sqlx::query_scalar(
