@@ -342,6 +342,26 @@ pub fn display_f64(d: Decimal) -> f64 {
     d.to_f64().unwrap_or(0.0)
 }
 
+/// THE IDENTITY OF THE PURCHASE A COMMISSION IS EARNED ON (2026-12-11).
+///
+/// Both commission doors must agree on one string for one purchase, or a unique key cannot stop a
+/// double credit: the cross-app conversion webhook knows `event_id` and `provider_session_id`, the
+/// upgrade-event door may only know `event_id`. Preferring the event id and falling back to the
+/// checkout session id gives both doors the same answer for the same purchase.
+pub fn purchase_key(payload: &serde_json::Value) -> Option<String> {
+    payload
+        .get("event_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            payload
+                .get("provider_session_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+        })
+        .map(|s| s.trim().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

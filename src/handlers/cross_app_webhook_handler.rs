@@ -224,9 +224,15 @@ pub async fn handle_conversion_webhook(
     });
 
     let id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO affiliate_commissions (id, affiliate_id, lead_id, product_id, amount, status, metadata, tenant_id)
-         VALUES ($1, $2, $3, $4, $5, 'pending', $6, (SELECT tenant_id FROM leads WHERE id = $3))",
+    // THE DATABASE DECIDES, NOT A PRE-CHECK (2026-12-11). Two retries arriving together used to pass
+    // the SELECT above and both insert. The unique index on `idempotency_key` makes the second
+    // insert a no-op; a None here means this purchase is already credited and no money moved.
+    let purchase_key = crate::commission::purchase_key(&payload);
+    let inserted: Option<Uuid> = sqlx::query_scalar(
+        "INSERT INTO affiliate_commissions (id, affiliate_id, lead_id, product_id, amount, status, metadata, tenant_id, idempotency_key)
+         VALUES ($1, $2, $3, $4, $5, 'pending', $6, (SELECT tenant_id FROM leads WHERE id = $3), $7)
+         ON CONFLICT (idempotency_key) DO NOTHING
+         RETURNING id",
     )
     .bind(id)
     .bind(&affiliate_id)
@@ -234,8 +240,21 @@ pub async fn handle_conversion_webhook(
     .bind(product_id)
     .bind(commission)
     .bind(&metadata)
-    .execute(&state.pool)
+    .bind(purchase_key.as_deref())
+    .fetch_optional(&state.pool)
     .await?;
+    if inserted.is_none() {
+        tracing::info!(
+            "cross-app conversion already credited: key={:?} affiliate={} — no second commission",
+            purchase_key,
+            affiliate_id
+        );
+        return Ok(Json(json!({
+            "status": "already-recorded",
+            "purchase_key": purchase_key,
+            "affiliate_id": affiliate_id,
+        })));
+    }
 
     tracing::info!(
         "cross-app conversion recorded: source_app={} event={} affiliate={} amount={} commission={}",

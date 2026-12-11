@@ -188,9 +188,15 @@ pub async fn handle_affiliate_upgrade_event(
     // paying. It was written as 'pending' here and NOTHING in the codebase ever changed it, so an
     // affiliate's money stayed "pending" for ever however many customers upgraded. `earned_at` dates
     // it, and a later downgrade reverses it with its own date.
-    sqlx::query(
-        "INSERT INTO affiliate_commissions (id, affiliate_id, lead_id, product_id, amount, status, earned_at, metadata, tenant_id)
-         VALUES ($1, $2, $3, $4, $5, 'earned', NOW(), $6, (SELECT tenant_id FROM leads WHERE id = $3))",
+    // THE DATABASE DECIDES, NOT A PRE-CHECK (2026-12-11). The SELECT EXISTS above is the friendly
+    // fast path; the unique index on `idempotency_key` is the guarantee. A None here means this
+    // purchase is already credited and the timeline must not be written a second time either.
+    let purchase_key = crate::commission::purchase_key(&payload);
+    let inserted: Option<Uuid> = sqlx::query_scalar(
+        "INSERT INTO affiliate_commissions (id, affiliate_id, lead_id, product_id, amount, status, earned_at, metadata, tenant_id, idempotency_key)
+         VALUES ($1, $2, $3, $4, $5, 'earned', NOW(), $6, (SELECT tenant_id FROM leads WHERE id = $3), $7)
+         ON CONFLICT (idempotency_key) DO NOTHING
+         RETURNING id",
     )
     .bind(id)
     .bind(&affiliate_id)
@@ -198,8 +204,16 @@ pub async fn handle_affiliate_upgrade_event(
     .bind(product_id)
     .bind(commission)
     .bind(&metadata)
-    .execute(&state.pool)
+    .bind(purchase_key.as_deref())
+    .fetch_optional(&state.pool)
     .await?;
+    if inserted.is_none() {
+        return Ok(Json(json!({
+            "status": "already-credited",
+            "event_id": event_id,
+            "purchase_key": purchase_key,
+        })));
+    }
 
     // And the dated timeline entry, so this shows on both dashboards as "upgraded <date>". The
     // moving tenant belongs to the SIBLING's database, so it is passed as unknown and the lead is
