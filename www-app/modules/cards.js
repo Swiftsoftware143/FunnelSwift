@@ -454,7 +454,7 @@ function LCT(){
    path (`SC2` reads `#mc-type`), the card badges, the template-library chips, the admin list and the
    preview's archetype styling all read — and the Rust side of the same list (`src/card_types.rs`,
    `CARD_TYPES`) NORMALISES every write into it: the hyphenated card kinds other clients send as
-   `type`/`card_type` ("bio-link", "business-card", …) are API aliases, not a second value space.
+   `type`/`card_type` ("bio link", "business-card", …) are API aliases, not a second value space.
    Every other card-type map in this file is DERIVED from this one list, so there is no second copy
    to drift; `card_types.rs` has a unit test that fails the build if the two lists stop matching.
    Representability clause (the t_382c37c0 / t_adf187f9 class): a value stored by ANY path must stay
@@ -467,8 +467,8 @@ var CARD_TYPES=[
   {v:"bio_link",l:"Bio Link",p:"Bio Links",c:"#4f46e5"},
   {v:"business_card",l:"Business Card",p:"Business Cards",c:"#0ea5e9"},
   {v:"mini_page",l:"Mini Page",p:"Mini Pages",c:"#8b5cf6"},
-  {v:"mini_funnel",l:"Mini Funnel",p:"Mini Funnels",c:"#f59e0b"},
-  {v:"hero",l:"Hero",p:"Hero Pages",c:"#10b981"},
+  {v:"mini_funnel",l:"Mini Page · Offer",p:"Mini Pages",c:"#f59e0b"},
+  {v:"hero",l:"Hero",p:"Mini Pages",c:"#10b981"},
   {v:"thank_you",l:"Thank You",p:"Thank You",c:"#ec4899"}
 ];
 var CARD_TYPE_LABEL={}, CARD_TYPE_COLOR={}, CARD_TEMPLATES=[];
@@ -540,7 +540,7 @@ function MFC(data){
   // instead of promising a generator the app does not have.
   var MC_BLOCK_TYPES=[
     ["hero","Hero"],["features","Features"],["lead_form","Lead Form"],["business_card","Business Card"],
-    ["bio_link","Bio / Links"],["mini_funnel","Mini Funnel"],["thank_you","Thank You"],
+    ["bio_link","Bio / Links"],["mini_funnel","Mini Page · Offer"],["thank_you","Thank You"],
     ["buttons","Buttons"],["socials","Social Icons"],["link","Link"],["link_list","Link list"],
     ["title_block","Title"],["glass_bio","Bio card"],["avatar","Avatar"],
     ["image","Image"],["video","Video"],["qr","QR Code"]

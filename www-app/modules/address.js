@@ -1,7 +1,7 @@
 /* ============================================================================
    THE ACCOUNT ADDRESS — one screen, on purpose (kanban t_25c4a0d0, David 2026-12-09)
 
-   Every kinetic card, bio-link and affiliate bridge link is PUBLIC, so an account needs its own
+   Every kinetic card, bio link and affiliate bridge link is PUBLIC, so an account needs its own
    address BEFORE its first card can be published. This module is that step and the place it is
    changed later:
 

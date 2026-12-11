@@ -511,8 +511,8 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
           <tr><td><strong>Bio Links (the free set)</strong></td><td>6</td><td>bio_author, bio_coach, bio_creator, bio_musician, bio_podcaster, bio_shop</td><td>Free plans</td></tr>
           <tr><td><strong>Business Cards</strong></td><td>19</td><td>biz_executive, biz_realestate, biz_gym_fitness, biz_cleaning_*, ...</td><td>Premium</td></tr>
           <tr><td><strong>Mini Pages</strong></td><td>11</td><td>page_saas, page_marketing_agency, page_vc_firm, ...</td><td>Premium</td></tr>
-          <tr><td><strong>Mini Funnels</strong></td><td>5</td><td>funnel_course, funnel_product, funnel_lead_magnet, ...</td><td>Premium</td></tr>
-          <tr><td><strong>Hero Pages</strong></td><td>5</td><td>hero_brand, hero_podcast, hero_launch, ...</td><td>Premium</td></tr>
+          <tr><td><strong>Mini Pages</strong></td><td>5</td><td>funnel_course, funnel_product, funnel_lead_magnet, ...</td><td>Premium</td></tr>
+          <tr><td><strong>Mini Pages</strong></td><td>5</td><td>hero_brand, hero_podcast, hero_launch, ...</td><td>Premium</td></tr>
         </table>
       </div>
 
@@ -526,7 +526,7 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
           <li><strong>Free plan:</strong> Branding badge is always shown — cannot be hidden</li>
           <li><strong>Kinetic Pro, Suite and Agency / Scale:</strong> Tenant can toggle branding badge OFF in their settings</li>
           <li><strong>Affiliate link:</strong> If tenant has an <code>affiliate_code</code>, the badge URL includes <code>?ref={code}</code> — tracking clicks through their affiliate account</li>
-          <li><strong>Card type aware:</strong> Badge text changes automatically: "Digital Business Card", "Bio Link", "Mini Page", "Mini Funnel"</li>
+          <li><strong>Card type aware:</strong> Badge text changes automatically: "Digital Business Card", "Bio Link", "Mini Page", "Mini Page · Offer"</li>
         </ul>
       </div>
 
@@ -1618,8 +1618,8 @@ POST /api/v1/bulk/products     — Delete multiple products</pre>
           <tr><td>/b/:slug</td><td>Bio Link</td></tr>
           <tr><td>/c/:slug</td><td>Business Card</td></tr>
           <tr><td>/m/:slug</td><td>Mini Page</td></tr>
-          <tr><td>/f/:slug</td><td>Mini Funnel</td></tr>
-          <tr><td>/h/:slug</td><td>Hero Page</td></tr>
+          <tr><td>/f/:slug</td><td>Mini Page · Offer</td></tr>
+          <tr><td>/h/:slug</td><td>Mini Page · Hero</td></tr>
           <tr><td>/thank/:slug</td><td>Thank You / Post-CTA page</td></tr>
         </table>
       </div>
@@ -1639,7 +1639,7 @@ POST /api/v1/bulk/products     — Delete multiple products</pre>
 
       <div class="card">
         <h3>Q: How does the branding badge know what card type to show?</h3>
-        <p>The <code>render_card</code> handler reads <code>template_type</code> from the database and maps it to a human label: "Digital Business Card", "Bio Link", "Mini Page", or "Mini Funnel". It also checks the tenant's plan for white_label status and whether they've toggled hiding.</p>
+        <p>The <code>render_card</code> handler reads <code>template_type</code> from the database and maps it to a human label: "Digital Business Card", "Bio Link", "Mini Page", or "Mini Page · Offer". It also checks the tenant's plan for white_label status and whether they've toggled hiding.</p>
       </div>
 
       <div class="card">

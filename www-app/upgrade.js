@@ -515,7 +515,7 @@ function renderUpgrade(plans){
     if(p.has_remove_branding) html += '<div style="color:#16a34a">&#10003; Remove Branding</div>';
     if(p.has_webhooks) html += '<div style="color:#16a34a">&#10003; Webhooks</div>';
     if(p.has_dual_routing) html += '<div style="color:#16a34a">&#10003; Dual Routing</div>';
-    if(p.has_mini_funnels) html += '<div style="color:#16a34a">&#10003; Mini Funnels</div>';
+    if(p.has_mini_funnels) html += '<div style="color:#16a34a">&#10003; Mini Pages</div>';
     if(p.has_card_gating) html += '<div style="color:#16a34a">&#10003; Card Gating</div>';
     html += '</div>';
     

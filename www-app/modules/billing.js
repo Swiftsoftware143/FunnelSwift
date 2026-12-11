@@ -75,7 +75,7 @@ function LPLL(){
         {k:"kinetic_custom_domain",l:"Custom Domain"},
         {k:"kinetic_video",l:"Video Embed"},
         {k:"kinetic_minipage",l:"Mini Pages"},
-        {k:"kinetic_minifunnel",l:"Mini Funnels"},
+        {k:"kinetic_minifunnel",l:"Mini Pages"},
         {k:"kinetic_source_tracking",l:"Source Tracking"},
         {k:"kinetic_analytics",l:"Analytics"},
         {k:"kinetic_theme_templates",l:"Theme Templates"},
