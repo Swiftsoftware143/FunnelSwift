@@ -299,9 +299,17 @@ pub(crate) async fn host_claim(state: &AppState, raw_host: &str) -> Option<(uuid
         .flatten(),
         Some(_) => None,
         None => sqlx::query_as(
-            "SELECT tenant_id, lower(value #>> '{}') FROM tenant_settings \
-             WHERE key = 'custom_domain' \
-               AND (lower(value #>> '{}') = $1 OR lower(value #>> '{}') = $2) LIMIT 1",
+            // A DOMAIN IS A CLAIM ONLY ONCE IT IS PROVEN (2026-12-11). This arm used to match any
+            // stored custom_domain, verified or not, so a half-finished setup (DNS pointed here, no
+            // proof yet) served the workspace's cards on a domain nobody had confirmed. Verification
+            // gates the redirect in `verified_custom_domain` but not the content itself — that is the
+            // hole this closes: pending/unverified hosts now resolve to no tenant and 404.
+            "SELECT ts.tenant_id, lower(ts.value #>> '{}') FROM tenant_settings ts \
+             WHERE ts.key = 'custom_domain' \
+               AND (lower(ts.value #>> '{}') = $1 OR lower(ts.value #>> '{}') = $2) \
+               AND EXISTS (SELECT 1 FROM tenant_settings s WHERE s.tenant_id = ts.tenant_id \
+                             AND s.key = 'custom_domain_status' \
+                             AND lower(s.value #>> '{}') = 'verified') LIMIT 1",
         )
         .bind(&host)
         .bind(format!("www.{host}"))
@@ -2554,10 +2562,16 @@ pub async fn render_card(
         // read the column, so every agent believed a takedown had happened that had not. The
         // filter below makes an archived card fall through the same arms as a missing one: the
         // retired-address table is consulted (that query filters is_active too) and otherwise the
-        // answer is 404 — the status IS the takedown. The host→workspace scope and the
-        // cross-workspace fallback (t_89f6de9c) are untouched: this only removes rows the owner
-        // has already retired. `src/mcp_guard.rs` fails the build if either half is dropped.
-        "SELECT k.id, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
+        // answer is 404 — the status IS the takedown. `src/mcp_guard.rs` fails the build if either
+        // half is dropped.
+        //
+        // NO CROSS-WORKSPACE FALLBACK ON A CLAIMED HOST (2026-12-11). The account-wide fallback above
+        // meant that on tenant A's own domain, `/slug-b` rendered tenant B's card when A had no such
+        // slug — a cross-tenant read with a guessed slug. The scope is now a filter, not a sort key:
+        // a claimed host answers only its own workspace's cards, and anything else is 404. The
+        // fallback still applies where there is no scope at all (the product domain), which is the
+        // only place it was ever meant to keep a printed link working.
+        "SELECT k.id, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active AND ($2::uuid IS NULL OR k.tenant_id = $2) ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
     )
     .bind(&slug)
     .bind(scope)

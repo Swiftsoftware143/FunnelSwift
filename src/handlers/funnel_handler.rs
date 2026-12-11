@@ -660,15 +660,12 @@ pub async fn render_funnel(
     // is a missing resource -> 404, a failed lookup is a server error -> 500, a real row -> 200.
     // 410 is deliberately not used: a funnel slug can be created again, so "gone for good" would
     // be a lie.
-    // THE PAGE BELONGS TO THE WORKSPACE THAT OWNS THE ADDRESS (kanban t_c50db970). Measured
-    // 2026-11-28: `GET /funnel/zz-probe-funnel-capture` with `Host: c.zaarhub.com` answered the
-    // Swift Admin's Workspace page, because this lookup matched `WHERE slug = $1` on the whole
-    // install while a funnel belongs to ONE workspace (`funnels.tenant_id`). The workspace that
-    // CLAIMED the request host decides first (the same `request_scope` the kinetic card uses, so
-    // the rule has one owner); only when it holds no such slug does the account-wide row answer —
-    // every link printed before this change keeps working — and that fallback is logged below.
-    // `NULLS LAST` matters: with the request on an unclaimed host there is no scope, the sort is
-    // then all-NULL and the row falls back to the oldest, i.e. exactly the previous behaviour.
+    // CLAIMED HOST => THAT WORKSPACE'S FUNNEL ONLY (2026-12-11). This lookup used to fall back to the
+    // account-wide row when the claiming workspace held no such slug, so on tenant A's own domain a
+    // guessed slug could render tenant B's page and, on submit, write the visitor's details onto B's
+    // funnel. `$2` is now a filter, not just a sort key: a scoped host answers 404 for a slug it does
+    // not own. The account-wide fallback survives only where there is no scope at all (product
+    // domain), which is the one place it was meant to keep a printed link alive.
     let scope = super::kinetic_handler::request_scope(&state, &host, &headers).await;
     let looked_up = sqlx::query_as::<_, (
         String,
@@ -682,7 +679,7 @@ pub async fn render_funnel(
         Uuid,
     )>(
         "SELECT name, headline, subheadline, cta_label, thank_you, is_active, ask_phone, tenant_id, id \
-         FROM funnels WHERE slug = $1 \
+         FROM funnels WHERE slug = $1 AND ($2::uuid IS NULL OR tenant_id = $2) \
          ORDER BY (tenant_id = $2) DESC NULLS LAST, created_at ASC, id LIMIT 1",
     )
     .bind(&slug)
@@ -1112,6 +1109,7 @@ pub async fn submit_funnel_lead(
     let scope = super::kinetic_handler::request_scope(&state, &host, &headers).await;
     let funnel: Option<(Uuid, Uuid, bool, String)> = sqlx::query_as(
         "SELECT id, tenant_id, is_active, COALESCE(name,'') FROM funnels WHERE slug = $1 \
+         AND ($2::uuid IS NULL OR tenant_id = $2) \
          ORDER BY (tenant_id = $2) DESC NULLS LAST, created_at ASC, id LIMIT 1",
     )
     .bind(&slug)
