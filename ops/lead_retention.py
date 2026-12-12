@@ -91,11 +91,18 @@ def resolve_db_url(explicit: str | None, env_file: str) -> str:
 
 
 def psql(db_url: str, sql: str) -> str:
-    """Run one statement. Returns stdout; raises CalledProcessError with stderr attached."""
+    """Run one statement in SERVICE scope. Returns stdout; raises CalledProcessError with stderr.
+
+    `SET app.service = 'on'` is the RLS bypass the app's own service pool sets (src/db.rs): the
+    retention worker is cross-tenant by design, and without it the FORCE RLS policy on `leads` hides
+    every row from the `app_funnelswift` role this worker connects as — the census would report zero
+    stale leads and delete nothing, silently. The GUC is session-scoped and dies with the `psql -c`
+    connection, so no caller is affected."""
     binary = shutil.which("psql")
     if not binary:
         die("psql is not installed on this host")
-    argv = [binary, db_url, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-A", "-t", "-c", sql]
+    argv = [binary, db_url, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-A", "-t", "-c",
+            "SET app.service = 'on'; " + sql]
     return subprocess.run(
         argv, capture_output=True, text=True, timeout=180, check=True
     ).stdout
