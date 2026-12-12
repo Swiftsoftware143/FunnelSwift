@@ -129,10 +129,10 @@ pub async fn handle_conversion_webhook(
         }
     }
 
-    let mut affiliate: Option<(String, Option<f64>)> = None;
+    let mut affiliate: Option<(String, Option<f64>, Option<i32>)> = None;
     if let Some(user_id) = created_by {
         affiliate = sqlx::query_as(
-            "SELECT id, commission_rate::float8 FROM affiliates
+            "SELECT id, commission_rate::float8, attribution_window_months FROM affiliates
              WHERE user_id = $1 AND is_active = true LIMIT 1",
         )
         .bind(user_id)
@@ -145,7 +145,7 @@ pub async fn handle_conversion_webhook(
         // the NOT NULL / FK on affiliate_commissions.
         if let Some(aid) = payload["affiliate_id"].as_str().filter(|s| !s.is_empty()) {
             affiliate = sqlx::query_as(
-                "SELECT id, commission_rate::float8 FROM affiliates
+                "SELECT id, commission_rate::float8, attribution_window_months FROM affiliates
                  WHERE id = $1 AND is_active = true LIMIT 1",
             )
             .bind(aid)
@@ -156,7 +156,7 @@ pub async fn handle_conversion_webhook(
     // The stored rate is deliberately ignored from here on: it is one input among several, and
     // `crate::commission::resolve` is the only thing allowed to decide. Kept in the SELECT so the
     // affiliate lookup itself is unchanged.
-    let Some((affiliate_id, _stored_rate)) = affiliate else {
+    let Some((affiliate_id, _stored_rate, affiliate_window)) = affiliate else {
         // Nothing was written, so this cannot be a 2xx: a false receipt is what this card is
         // about. The senders are fire-and-forget, so the log line is their only trace.
         tracing::warn!(
@@ -210,21 +210,26 @@ pub async fn handle_conversion_webhook(
     // amount, not a percentage of a sale the partner values differently. `offer_commission` reads the
     // shape once and returns the terms with it, so the row's metadata can still explain itself.
     let offer = crate::commission::offer_commission(&state.pool, product_id, amount, rate).await;
-    // The per-OFFER attribution window (migration 176). NULL = lifetime, so nothing that paid before
-    // this card stops paying; an unreadable lead is not an expiry.
+    // The attribution window is applied SERVER-SIDE, when the commission is computed (kanban
+    // t_e76597e1). Two independent terms both must still be open: the affiliate's OWN snapshot
+    // (the value in force when they were approved — NULL = lifetime) and the per-offer window
+    // (migration 176 — a partner's contract may be 6 months while the software is lifetime).
     if crate::commission::attribution_expired(&state.pool, lead_id, offer.attribution_window_months)
         .await
+        || crate::commission::attribution_expired(&state.pool, lead_id, affiliate_window).await
     {
         tracing::info!(
-            "cross-app conversion outside the offer's attribution window: source_app={} product_id={:?} window_months={:?}",
+            "cross-app conversion outside the attribution window: source_app={} product_id={:?} window_months={:?} affiliate_window_months={:?}",
             source_app,
             product_id,
-            offer.attribution_window_months
+            offer.attribution_window_months,
+            affiliate_window
         );
         return Ok(Json(json!({
             "status": "attribution-expired",
             "product_id": product_id.map(|v| v.to_string()),
             "window_months": offer.attribution_window_months,
+            "affiliate_window_months": affiliate_window,
         })));
     }
     let commission = offer.amount;

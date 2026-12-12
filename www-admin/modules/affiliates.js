@@ -90,6 +90,12 @@ async function renderAffiliates() {
   let books = null;
   try { books = await api('/admin/affiliate-ledger'); } catch (e) { books = null; }
 
+  // ATTRIBUTION WINDOW (kanban t_e76597e1): the programme-wide default, edited here. Each
+  // affiliate carries the value in force when they were approved, so this only changes the next.
+  let attSet = null;
+  try { attSet = await api('/admin/affiliate-attribution-settings'); } catch (e) { attSet = null; }
+  const currentWindow = (attSet && attSet.window_months != null) ? attSet.window_months : '';
+
   const appRow = a => `<tr>
     <td><strong>${x(a.name || a.full_name || '-')}</strong><div style="font-size:12px;color:#64748b">${x(a.email || '-')}</div></td>
     <td>${x(a.tenant_name || '-')}</td>
@@ -103,7 +109,7 @@ async function renderAffiliates() {
 
   const rosterRow = a => `<tr>
     <td><code style="font-size:11px">${x(a.id)}</code></td>
-    <td><strong>${x(a.name || a.full_name || '-')}</strong></td>
+    <td><strong>${x(a.name || a.full_name || '-')}</strong><div style="font-size:11px;color:#64748b">${a.attribution_window_months != null ? 'Window: ' + a.attribution_window_months + ' mo' : 'Window: lifetime'}</div></td>
     <td>${x(a.email || '-')}</td>
     <td>${x(a.tenant_name || '-')}</td>
     <td>${x(a.traffic_source || '—')}</td>
@@ -137,6 +143,19 @@ async function renderAffiliates() {
     </div>
   </div>`;
 
+  const attributionCard = `<div class="card" style="margin-bottom:16px">
+    <div class="card-header" style="padding:12px 16px"><h3 style="font-size:15px;font-weight:700">Attribution window</h3></div>
+    <div style="padding:12px 16px">
+      <p style="font-size:13px;color:#64748b;margin:0 0 10px">How long after a referral's first touch an affiliate still earns commission. Each affiliate keeps the value in force when they were <b>approved</b> — changing this never rewrites an affiliate already on the books.</p>
+      <label style="font-size:12px;color:#64748b">Window (months)</label>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input id="aff-att-window" class="input" style="flex:1" type="number" min="0" step="1" value="${currentWindow}" placeholder="Blank = lifetime">
+        <button class="btn btn-primary btn-sm" onclick="window._saveAttributionSettings()">Save window</button>
+      </div>
+      <div style="font-size:12px;color:#64748b;margin-top:8px">Blank or 0 = lifetime. A whole number of months closes the window that many months after first touch.</div>
+    </div>
+  </div>`;
+
   return `<div>
     <div class="card-header" style="padding:0;margin-bottom:20px">
       <h1 style="font-size:22px;font-weight:700">Affiliates</h1>
@@ -146,6 +165,7 @@ async function renderAffiliates() {
       </div>
     </div>
     ${settingsCard}
+    ${attributionCard}
     <div class="card" style="margin-bottom:16px;border-color:#f59e0b">
       <div class="card-header" style="padding:12px 16px"><h3 style="font-size:15px;font-weight:700">Applications awaiting review <span class="badge badge-yellow">${pending.length}</span></h3></div>
       ${pending.length
@@ -198,6 +218,24 @@ window._saveAffiliateSyncSettings = async function() {
   try {
     const r = await api('/admin/affiliate-sync-settings', { method: 'PUT', body: JSON.stringify({ coreswift_list_id: sel.value }) });
     showToast(r && r.coreswift_list_id ? 'CoreSwift list saved.' : 'List cleared — approvals will skip the sync until one is set.', 'success');
+  } catch(e) { showToast(e.message, 'error'); }
+  renderView();
+};
+
+window._saveAttributionSettings = async function() {
+  const inp = document.getElementById('aff-att-window');
+  if (!inp) return;
+  const v = (inp.value || '').trim();
+  let window_months = null;
+  if (v !== '') {
+    const n = parseInt(v, 10);
+    if (isNaN(n)) { showToast('Enter a whole number of months, or leave blank for lifetime.', 'error'); return; }
+    if (n > 0) window_months = n;
+    // n <= 0 means lifetime, sent as null
+  }
+  try {
+    await api('/admin/affiliate-attribution-settings', { method: 'PUT', body: JSON.stringify({ window_months: window_months }) });
+    showToast(window_months ? ('Attribution window set to ' + window_months + ' month(s).') : 'Attribution window set to lifetime.', 'success');
   } catch(e) { showToast(e.message, 'error'); }
   renderView();
 };

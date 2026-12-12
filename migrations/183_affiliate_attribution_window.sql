@@ -1,0 +1,13 @@
+-- AFFILIATE ATTRIBUTION WINDOW IS A SETTING (David, 2026-12-11, kanban t_e76597e1).
+--
+-- A founders-launch "lifetime" attribution may later become 24 or 12 months. The operator edits it
+-- in the admin affiliate panel, and each affiliate carries the value in force when they were
+-- APPROVED, so a later change never rewrites an affiliate's history (the same rule as referral
+-- vesting). The window is applied server-side when a commission is computed, never when a panel is
+-- drawn.
+--
+-- `affiliates.attribution_window_months`: the affiliate's own snapshot, written at approval.
+-- NULL = lifetime (the founders-launch value, and what every existing affiliate keeps, so nothing
+-- that pays today stops paying). The operator's current default lives in `system_settings` under
+-- key 'affiliate_attribution' — a row is NOT required: absent = lifetime.
+ALTER TABLE affiliates ADD COLUMN IF NOT EXISTS attribution_window_months integer;

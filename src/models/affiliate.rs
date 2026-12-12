@@ -46,6 +46,10 @@ pub struct Affiliate {
     pub reviewed_by: Option<Uuid>,
     /// When the application was approved.
     pub approved_at: Option<DateTime<Utc>>,
+    /// The attribution window in force when this affiliate was APPROVED (kanban t_e76597e1).
+    /// NULL = lifetime. Snapshot at approval so a later change to the programme never rewrites
+    /// this affiliate's history. Applied server-side when a commission is computed.
+    pub attribution_window_months: Option<i32>,
     /// How the applicant found FunnelSwift (their account's source of entry).
     pub traffic_source: Option<String>,
     /// Stamps the ONE operator alert per application, so a re-save never re-mails the operator.

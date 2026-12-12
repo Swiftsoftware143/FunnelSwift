@@ -286,13 +286,13 @@ pub async fn handle_affiliate_upgrade_event(
     let Some(user_id) = created_by else {
         return Ok(Json(json!({"status": "no-affiliate", "email": email})));
     };
-    let affiliate: Option<(String, Option<Decimal>)> = sqlx::query_as(
-        "SELECT id, commission_rate FROM affiliates WHERE user_id = $1 AND is_active = true LIMIT 1",
+    let affiliate: Option<(String, Option<Decimal>, Option<i32>)> = sqlx::query_as(
+        "SELECT id, commission_rate, attribution_window_months FROM affiliates WHERE user_id = $1 AND is_active = true LIMIT 1",
     )
     .bind(user_id)
     .fetch_optional(&state.pool)
     .await?;
-    let Some((affiliate_id, rate)) = affiliate else {
+    let Some((affiliate_id, rate, affiliate_window)) = affiliate else {
         return Ok(Json(json!({"status": "no-affiliate", "email": email})));
     };
 
@@ -316,20 +316,25 @@ pub async fn handle_affiliate_upgrade_event(
         rate.unwrap_or(Decimal::ZERO),
     )
     .await;
-    // The per-offer attribution window (migration 176). NULL = lifetime, which is every row that
-    // existed before this card, so nothing that pays today stops paying.
+    // The attribution window is applied SERVER-SIDE, when the commission is computed (kanban
+    // t_e76597e1). Two independent terms both must still be open: the affiliate's OWN snapshot
+    // (the value in force when they were approved — NULL = lifetime) and the per-offer window
+    // (migration 176 — a partner's contract may be 6 months while the software is lifetime).
     if crate::commission::attribution_expired(
         &state.pool,
         Some(lead_id),
         offer.attribution_window_months,
     )
     .await
+        || crate::commission::attribution_expired(&state.pool, Some(lead_id), affiliate_window)
+            .await
     {
         return Ok(Json(json!({
             "status": "attribution-expired",
             "event_id": event_id,
             "product_id": product_id.map(|v| v.to_string()),
             "window_months": offer.attribution_window_months,
+            "affiliate_window_months": affiliate_window,
         })));
     }
     let commission = offer.amount;

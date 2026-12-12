@@ -84,6 +84,7 @@ pub async fn list_affiliate_applications(
     let rows = sqlx::query(
         "SELECT a.id, a.tenant_id, a.name, a.email, a.industry, a.is_active, \
                 a.approval_status, a.application_notes, a.reviewed_by, a.approved_at, \
+                a.attribution_window_months, \
                 a.traffic_source, a.application_alert_sent_at, \
                 a.coreswift_sync_status, a.coreswift_sync_error, a.coreswift_synced_at, \
                 a.coreswift_list_id, a.created_at, a.updated_at, \
@@ -112,6 +113,7 @@ pub async fn list_affiliate_applications(
                 "reviewed_by": r.try_get::<Option<Uuid>, _>("reviewed_by").ok().flatten().map(|v| v.to_string()),
                 "reviewer_email": r.try_get::<Option<String>, _>("reviewer_email").ok().flatten(),
                 "approved_at": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("approved_at").ok().flatten(),
+                "attribution_window_months": r.try_get::<Option<i32>, _>("attribution_window_months").ok().flatten(),
                 "traffic_source": r.try_get::<Option<String>, _>("traffic_source").ok().flatten(),
                 "application_alert_sent_at": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("application_alert_sent_at").ok().flatten(),
                 "coreswift_sync_status": r.try_get::<Option<String>, _>("coreswift_sync_status").ok().flatten(),
@@ -150,11 +152,13 @@ pub async fn approve_affiliate(
            is_active = true, \
            reviewed_by = $2, \
            approved_at = now(), \
+           attribution_window_months = $3, \
            updated_at = now() \
          WHERE id = $1",
     )
     .bind(&id)
     .bind(reviewer)
+    .bind(crate::commission::load_attribution_window_months(&state.pool).await)
     .execute(&state.pool)
     .await?;
 
@@ -328,4 +332,65 @@ pub async fn put_affiliate_sync_settings(
         "coreswift_list_id": settings.coreswift_list_id,
         "coreswift_tenant_id": settings.coreswift_tenant_id.to_string(),
     })))
+}
+
+/// GET /api/v1/admin/affiliate-attribution-settings — the operator's current attribution-window
+/// default. `window_months` NULL = lifetime.
+pub async fn get_affiliate_attribution_settings(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Value>> {
+    require_admin(&auth)?;
+    Ok(Json(json!({
+        "window_months": crate::commission::load_attribution_window_months(&state.pool).await,
+    })))
+}
+
+/// PUT /api/v1/admin/affiliate-attribution-settings — set the attribution window. `window_months`
+/// absent/null/0 = lifetime; a positive integer is the window in months. Existing affiliates keep
+/// the value they were approved under; this only changes what the NEXT approval snapshots.
+pub async fn put_affiliate_attribution_settings(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> AppResult<Json<Value>> {
+    require_admin(&auth)?;
+    let window = match body.get("window_months") {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(n)) => match n.as_i64() {
+            Some(v) if v > 0 => Some(v as i32),
+            Some(_) => None, // 0 or negative means lifetime
+            None => {
+                return Err(AppError::BadRequest(
+                    "window_months must be a whole number of months, or empty for lifetime".into(),
+                ))
+            }
+        },
+        Some(Value::String(s)) => {
+            let s = s.trim();
+            if s.is_empty() {
+                None
+            } else {
+                match s.parse::<i32>() {
+                    Ok(v) if v > 0 => Some(v),
+                    Ok(_) => None, // 0 or negative means lifetime
+                    Err(_) => {
+                        return Err(AppError::BadRequest(
+                            "window_months must be a whole number of months, or empty for lifetime"
+                                .into(),
+                        ))
+                    }
+                }
+            }
+        }
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "window_months must be a whole number of months, or empty for lifetime".into(),
+            ))
+        }
+    };
+
+    crate::commission::save_attribution_window_months(&state.pool, window).await?;
+
+    Ok(Json(json!({ "window_months": window })))
 }

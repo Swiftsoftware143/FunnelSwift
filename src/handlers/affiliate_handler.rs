@@ -93,7 +93,7 @@ macro_rules! affiliate_cols {
     commission_rate, tax_docs, is_active, is_visible, tags, \
     created_at, updated_at, override_commission_rate, \
     override_note, rate_reason, rate_band_id, rate_updated_at, user_id, \
-    approval_status, application_notes, reviewed_by, approved_at, \
+    approval_status, application_notes, reviewed_by, approved_at, attribution_window_months, \
     traffic_source, application_alert_sent_at, \
     coreswift_sync_status, coreswift_sync_error, coreswift_synced_at, coreswift_list_id"
     };
@@ -207,8 +207,12 @@ pub async fn create_affiliate(
 
     let aff_id = generate_affiliate_id();
 
+    // ATTRIBUTION WINDOW (kanban t_e76597e1): a manually added affiliate is active immediately, so
+    // it carries the value in force NOW — the same snapshot an approval writes. NULL = lifetime.
+    let window = crate::commission::load_attribution_window_months(&state.pool).await;
+
     sqlx::query(
-        "INSERT INTO affiliates (id, tenant_id, name, email, industry, commission_rate, override_commission_rate, override_note, tax_docs, tags, is_visible) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        "INSERT INTO affiliates (id, tenant_id, name, email, industry, commission_rate, override_commission_rate, override_note, tax_docs, tags, is_visible, attribution_window_months) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
     )
     .bind(&aff_id)
     .bind(tenant_id)
@@ -235,6 +239,7 @@ pub async fn create_affiliate(
             .map(crate::security::lead_fields::strip_nul_json),
     )
     .bind(req.is_visible)
+    .bind(window)
     .execute(&state.pool)
     .await?;
 

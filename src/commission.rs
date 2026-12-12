@@ -450,6 +450,47 @@ pub async fn attribution_expired(
     expired.unwrap_or(false)
 }
 
+/// The `system_settings` key holding the operator's current attribution-window default
+/// (platform-level: the affiliate programme has one operator roster, not one per workspace).
+pub const AFFILIATE_ATTRIBUTION_SETTINGS_KEY: &str = "affiliate_attribution";
+
+/// Read the operator's current attribution window. `None` = lifetime (the founders-launch value,
+/// and the answer when the setting has never been saved). The value is read at APPROVAL time to
+/// snapshot onto the affiliate, and re-read on every commission so a later change applies to
+/// future credits without ever rewriting an affiliate's own snapshot.
+pub async fn load_attribution_window_months(db: &PgPool) -> Option<i32> {
+    let raw: Option<serde_json::Value> =
+        sqlx::query_scalar("SELECT value FROM system_settings WHERE key = $1")
+            .bind(AFFILIATE_ATTRIBUTION_SETTINGS_KEY)
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+    raw.and_then(|v| {
+        v.get("window_months")
+            .and_then(serde_json::Value::as_i64)
+            .map(|n| n as i32)
+    })
+}
+
+/// Persist the operator's attribution-window default. `None` (or 0) = lifetime.
+pub async fn save_attribution_window_months(
+    db: &PgPool,
+    window_months: Option<i32>,
+) -> Result<(), sqlx::Error> {
+    let value = serde_json::json!({ "window_months": window_months });
+    sqlx::query(
+        "INSERT INTO system_settings (id, key, value) VALUES ($1, $2, $3)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
+    )
+    .bind(Uuid::new_v4())
+    .bind(AFFILIATE_ATTRIBUTION_SETTINGS_KEY)
+    .bind(&value)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// The JSON shape of a rate/amount for the console. `Decimal` is exact on the money path; this is
 /// only for payloads that must keep emitting a JSON *number* — rust_decimal's default serde emits a
 /// string — so the console keeps reading the same shape the old `f64` code produced.

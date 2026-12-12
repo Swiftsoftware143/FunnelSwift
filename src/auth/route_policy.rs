@@ -61,7 +61,7 @@
 //! Profile screen. It is a plain `require_auth` route scoped to the SESSION's tenant (no id in the
 //! path), so the public and internal buckets did NOT move: only the numbers.
 //!
-//! 287 `.route(..)` mounts / 287 unique paths, classified three ways (re-measured 2026-12-12):
+//! 294 `.route(..)` mounts / 294 unique paths, classified three ways (re-measured 2026-12-12):
 //!
 //! (The 2026-11-06 recount also folds in TWO public `/api` mounts that the same day's contact-page
 //! work landed without bumping this census — `POST /api/v1/public/support-request` (a visitor with
@@ -779,7 +779,12 @@ mod tests {
             // per-person / retention routes are mounted with `.merge()` in gdpr::router(), so they
             // move no census count. 293 mounts, 293 unique, 268 on the API surface, 32 public,
             // 3 internal, 233 private, 25 served.
-            (293, 293, 268, 32, 3, 233, 25),
+            // 2026-12-12 (kanban t_e76597e1, affiliate attribution window): +1 mounted API route,
+            // PRIVATE — `GET|PUT /api/v1/admin/affiliate-attribution-settings` (the operator edits
+            // the programme-wide attribution window; both verbs are admin-gated like the sibling
+            // sync-settings door): 294 mounts, 294 unique, 269 on the API surface, 32 public,
+            // 3 internal, 234 private, 25 served.
+            (294, 294, 269, 32, 3, 234, 25),
             "the census in the module docs no longer matches the router"
         );
     }
