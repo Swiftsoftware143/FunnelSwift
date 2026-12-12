@@ -182,8 +182,9 @@ async fn main() -> Result<()> {
     // Run migrations
     database.migrate().await?;
 
-    // THE TENANT-SEPARATION BOOT GATE (kanban t_d7a3b27f): every tenant table must be
-    // ENABLE + FORCE row-level secured with a policy. One log line either way; see `db.rs`.
+    // THE TENANT-SEPARATION BOOT GATE (kanban t_d7a3b27f): refuse to serve unless the runtime role
+    // is LOGIN/NOSUPERUSER/NOBYPASSRLS and every tenant table is ENABLE + FORCE row-level secured
+    // with a policy. `verify_rls_posture` exits the process on any violation; see `db.rs`.
     database.verify_rls_posture().await;
 
     // Posture line: a missing master key means BYOK writes fail closed by design. Say so in

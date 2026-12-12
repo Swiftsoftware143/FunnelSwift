@@ -237,6 +237,9 @@ pub struct Database {
     /// The MIGRATION pool: the OWNING role (`MIGRATION_DATABASE_URL`). `sqlx::migrate!` and the
     /// boot DDL guards run here; the app role deliberately cannot run DDL.
     owner_pool: Pool<Postgres>,
+    /// The role name the REQUEST/SERVICE pools dial (the `DATABASE_URL` user). The boot gate reads
+    /// its `pg_roles` attributes and refuses to serve if it is a superuser or carries BYPASSRLS.
+    runtime_role: String,
     schema: SchemaStatus,
 }
 
@@ -298,6 +301,7 @@ impl Database {
             pool,
             service_pool,
             owner_pool,
+            runtime_role: role_of(&database_url),
             schema: SchemaStatus::new(),
         })
     }
@@ -343,6 +347,7 @@ impl Database {
             pool,
             service_pool,
             owner_pool,
+            runtime_role: role_of(&database_url),
             schema: SchemaStatus::new(),
         }
     }
@@ -437,13 +442,38 @@ impl Database {
 
     /// THE BOOT GATE for tenant separation (kanban t_d7a3b27f).
     ///
-    /// A tenant table without ENABLE+FORCE RLS is a table a forgotten `WHERE tenant_id` can cross.
-    /// This runs on the OWNER pool (`pg_class` flags are visible to any role, but the owner is the
-    /// one that can see every table) after the migration and logs ONE line either way — the same
-    /// predicate the cross-tenant acceptance asserts. It does not crash the app: a missing policy
-    /// is a security regression the operator must see, not a reason to take customer traffic down
-    /// mid-deploy; the fleet watchdog and `scripts/arch/cross-tenant-rls-test.sh` fail on it.
+    /// A tenant table without ENABLE+FORCE RLS is a table a forgotten `WHERE tenant_id` can cross,
+    /// and a runtime role that is a superuser or carries BYPASSRLS makes every RLS policy inert
+    /// (ARCHITECTURE §6 trap #3). Both are REFUSED at boot: this gate `exit(1)`s the process
+    /// rather than serving traffic on a posture that is not tenant-isolated. It runs on the OWNER
+    /// pool (`pg_class`/`pg_roles` are visible to any role, but the owner is the one that can see
+    /// every table) after the migration — the same predicate the cross-tenant acceptance asserts
+    /// (`scripts/arch/rls-posture.sql`).
     pub async fn verify_rls_posture(&self) -> RlsPosture {
+        // 0. the RUNTIME role must be LOGIN, NOSUPERUSER, NOBYPASSRLS — otherwise RLS is silently
+        // inert and a bare `SELECT` returns every tenant's rows. Fail closed (an unknown role reads
+        // as superuser) so a typo'd URL or a missing role can never read as protected.
+        let (rolsuper, rolbypassrls, rolcanlogin) = match sqlx::query_as::<_, (bool, bool, bool)>(
+            "SELECT rolsuper, rolbypassrls, rolcanlogin FROM pg_roles WHERE rolname = $1",
+        )
+        .bind(&self.runtime_role)
+        .fetch_optional(&self.owner_pool)
+        .await
+        {
+            Ok(Some(row)) => row,
+            _ => (true, true, false),
+        };
+        if rolsuper || rolbypassrls || !rolcanlogin {
+            tracing::error!(
+                role = %self.runtime_role,
+                rolsuper,
+                rolbypassrls,
+                rolcanlogin,
+                "RLS-GATE FAILED: the runtime role must be LOGIN, NOSUPERUSER, NOBYPASSRLS — a superuser or BYPASSRLS role makes every RLS policy inert"
+            );
+            std::process::exit(1);
+        }
+
         let row: std::result::Result<Option<(Option<String>, Option<String>, i64, i64, Option<String>)>, sqlx::Error> =
             sqlx::query_as(
                 "WITH tenant_tables AS (
@@ -499,7 +529,6 @@ impl Database {
                     unprotected: unprotected.clone().unwrap_or_default(),
                     policyless: policyless.clone().unwrap_or_default(),
                     unscoped: unscoped.clone().unwrap_or_default(),
-                    unknown: false,
                 };
                 if posture.is_clean() {
                     tracing::info!(
@@ -517,15 +546,16 @@ impl Database {
                          or carrying a tenant reference but NO tenant_id \
                          — row-level tenant separation is NOT enforced on them (run migrations/170_rls_tenant_isolation.sql)"
                     );
+                    std::process::exit(1);
                 }
                 posture
             }
             Ok(None) | Err(_) => {
                 tracing::error!(
-                    "RLS-GATE could not be read (pg_class/pg_policies query failed) — posture UNKNOWN, \
-                     never report this as protected"
+                    "RLS-GATE could not be read (pg_class/pg_policies query failed) — posture UNKNOWN; \
+                     refusing to start rather than serve on an unverified posture"
                 );
-                RlsPosture::unknown()
+                std::process::exit(1);
             }
         }
     }
@@ -543,20 +573,11 @@ pub struct RlsPosture {
     pub policyless: String,
     /// Comma-joined tables carrying a tenant-shaped reference but NO `tenant_id` (empty = none).
     pub unscoped: String,
-    pub unknown: bool,
 }
 
 impl RlsPosture {
-    pub fn unknown() -> Self {
-        Self {
-            unknown: true,
-            ..Default::default()
-        }
-    }
-
     pub fn is_clean(&self) -> bool {
-        !self.unknown
-            && self.tables > 0
+        self.tables > 0
             && self.unprotected.is_empty()
             && self.policyless.is_empty()
             && self.unscoped.is_empty()
