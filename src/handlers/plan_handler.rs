@@ -386,13 +386,41 @@ pub async fn public_plans(State(state): State<AppState>) -> AppResult<Json<serde
     let plans: Vec<serde_json::Value> = rows
         .iter()
         .map(|r| {
+            let price = r.get::<f64, _>("price");
+            let annual_price = r.get::<f64, _>("annual_price");
+            // TWO RAILS (ARCHITECTURE 4.17): today's price is the CARD price; the list price is
+            // derived (÷ 0.95 to the cent) and PayPal pays it. Computed here, once, from integer
+            // cents — never a second editable number.
+            let card_cents = (price * 100.0).round() as i64;
+            let annual_cents = (annual_price * 100.0).round() as i64;
+            let month = crate::payment_processors::rails::prices_for(
+                crate::payment_processors::rails::Rail::Card,
+                card_cents,
+            );
+            let year = crate::payment_processors::rails::prices_for(
+                crate::payment_processors::rails::Rail::Card,
+                annual_cents,
+            );
             json!({
                 "name": r.get::<String, _>("name"),
                 "slug": r.get::<String, _>("slug"),
-                "price": r.get::<f64, _>("price"),
-                "annual_price": r.get::<f64, _>("annual_price"),
+                "price": price,
+                "annual_price": annual_price,
                 "billing_cycle": r.get::<String, _>("billing_cycle"),
                 "side": r.get::<String, _>("side"),
+                "pricing": {
+                    "monthly": {
+                        "card_cents": month.charged_cents,
+                        "list_cents": month.list_cents,
+                        "discount_cents": month.discount_cents,
+                    },
+                    "yearly": {
+                        "card_cents": year.charged_cents,
+                        "list_cents": year.list_cents,
+                        "discount_cents": year.discount_cents,
+                    },
+                    "copy": crate::payment_processors::rails::CARD_DISCOUNT_COPY,
+                },
                 // The same caps the plan row enforces. `null`/`-1` means "no limit recorded".
                 "limits": {
                     "leads": r.get::<Option<i32>, _>("max_leads"),

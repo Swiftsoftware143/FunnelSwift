@@ -33,6 +33,11 @@ use uuid::Uuid;
 /// The three processors this app can hold, in the order the console shows them.
 pub const PROVIDERS: [&str; 3] = ["stripe", "nmi", "epi"];
 
+/// The second rail at the till: PayPal. NOT a card processor — it is the full-list way to pay and is
+/// never the `active` card processor (`active_for`/`set_active` stay card-only). Its credential is a
+/// slot like every other (`client_id:client_secret` in `api_key`, the webhook id in `secrets`).
+pub const PAYPAL: &str = "paypal";
+
 /// The buyer-facing console, and the base of the webhook addresses shown to the operator.
 pub const DEFAULT_APP_URL: &str = "https://app.funnelswift.net";
 
@@ -52,7 +57,7 @@ pub struct ProviderSpec {
     pub requires_secrets: &'static [&'static str],
 }
 
-pub const CATALOGUE: [ProviderSpec; 3] = [
+pub const CATALOGUE: [ProviderSpec; 4] = [
     ProviderSpec {
         key: "stripe",
         name: "Stripe",
@@ -82,14 +87,31 @@ pub const CATALOGUE: [ProviderSpec; 3] = [
         requires_metadata: &["terminal_id"],
         requires_secrets: &["webhook_signing_secret"],
     },
+    ProviderSpec {
+        key: "paypal",
+        name: "PayPal",
+        description: "The second way to pay at the till. PayPal pays the full list price — the 5% card \
+                      discount does not apply. Paste the REST app's client id and secret as \
+                      client_id:client_secret, and the webhook id PayPal shows under Developer → Webhooks.",
+        requires_base_url: true,
+        requires_metadata: &[],
+        requires_secrets: &["webhook_id"],
+    },
 ];
 
 pub fn spec(provider: &str) -> Option<&'static ProviderSpec> {
     CATALOGUE.iter().find(|s| s.key == provider)
 }
 
+/// A CARD processor this app can hold (stripe/nmi/epi). PayPal is not here: it is never the `active`
+/// card choice, only the second rail.
 pub fn is_known(provider: &str) -> bool {
-    spec(provider).is_some()
+    PROVIDERS.contains(&provider)
+}
+
+/// A slot the app can store a credential for: a card processor OR the PayPal rail.
+pub fn is_known_slot(provider: &str) -> bool {
+    is_known(provider) || provider == PAYPAL
 }
 
 pub fn provider_name(provider: &str) -> &'static str {
@@ -102,14 +124,39 @@ pub fn provider_name(provider: &str) -> &'static str {
 /// admin role — the same predicate `checkout_handler::resolve_plan_provider` uses for its fallback
 /// arm. A workspace with no selection of its own inherits that selection, and a workspace with no key
 /// of its own may use the platform's key FOR THE SAME PROCESSOR — never a different one.
+///
+/// Read in the SERVICE scope: under RLS a tenant-scoped request can see only its own `users` rows, so
+/// the platform's own row would be invisible to a real buyer (measured on the sibling app: a
+/// configured credential still read "not set up"). The service scope is the one cross-tenant read
+/// this predicate is allowed, and it names ONE row.
 pub async fn platform_tenant(db: &sqlx::PgPool) -> Option<Uuid> {
-    sqlx::query_scalar::<_, Uuid>(
-        "SELECT tenant_id FROM users WHERE role = 'admin' ORDER BY created_at LIMIT 1",
-    )
-    .fetch_optional(db)
+    crate::db::service_scope(async {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT tenant_id FROM users WHERE role = 'admin' ORDER BY created_at LIMIT 1",
+        )
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+    })
     .await
-    .ok()
-    .flatten()
+}
+
+/// The platform's own chosen card processor, if any. Service-scoped like [`platform_tenant`].
+pub async fn platform_active(db: &sqlx::PgPool) -> Option<String> {
+    let platform = platform_tenant(db).await?;
+    chosen_for(db, platform).await
+}
+
+/// Load the platform's stored slot for one processor, service-scoped. `None` when never stored or
+/// the credential is unusable.
+pub async fn load_platform(db: &sqlx::PgPool, provider: &str) -> Option<Slot> {
+    let platform = platform_tenant(db).await?;
+    crate::db::service_scope(load(db, platform, provider))
+        .await
+        .ok()
+        .flatten()
+        .filter(Slot::configured)
 }
 
 /// A slot as this process holds it: plaintext secrets in memory, never serialised directly.
@@ -234,30 +281,31 @@ pub async fn load(
     }))
 }
 
+/// The processor a workspace's own setting names, if it names a known card processor.
+pub async fn chosen_for(db: &sqlx::PgPool, tenant_id: Uuid) -> Option<String> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT active_provider FROM payment_processor_settings WHERE tenant_id = $1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten()
+    .map(|p| p.trim().to_ascii_lowercase())
+    .filter(|p| is_known(p))
+}
+
 /// The processor this workspace chose, falling back to the platform's own choice. `None` = nobody
 /// chose.
 pub async fn active_for(db: &sqlx::PgPool, tenant_id: Uuid) -> Option<(String, &'static str)> {
-    async fn chosen(db: &sqlx::PgPool, tenant_id: Uuid) -> Option<String> {
-        sqlx::query_scalar::<_, String>(
-            "SELECT active_provider FROM payment_processor_settings WHERE tenant_id = $1",
-        )
-        .bind(tenant_id)
-        .fetch_optional(db)
-        .await
-        .ok()
-        .flatten()
-        .map(|p| p.trim().to_ascii_lowercase())
-        .filter(|p| is_known(p))
-    }
-
-    if let Some(p) = chosen(db, tenant_id).await {
+    if let Some(p) = chosen_for(db, tenant_id).await {
         return Some((p, "workspace"));
     }
     let platform = platform_tenant(db).await?;
     if platform == tenant_id {
         return None;
     }
-    chosen(db, platform).await.map(|p| (p, "platform"))
+    chosen_for(db, platform).await.map(|p| (p, "platform"))
 }
 
 /// The one answer a checkout needs: WHICH processor, and the credential that will be used.
@@ -312,6 +360,52 @@ pub async fn resolve_for_checkout(
         "{NOT_SET_UP}: {} is the chosen processor but its keys are missing. Nothing was charged.",
         provider_name(&provider)
     )))
+}
+
+/// Resolve a NAMED provider's credential for a workspace — the PayPal rail calls this directly, while
+/// the card rail calls [`resolve_for_checkout`] (the active processor). Workspace key first, then the
+/// platform's key for the SAME provider. Refuses in words; the refusal never names a gateway the
+/// buyer has not already chosen between.
+pub async fn resolve_slot(
+    db: &sqlx::PgPool,
+    tenant_id: Uuid,
+    provider: &str,
+) -> Result<Resolved, AppError> {
+    if !is_known_slot(provider) {
+        return Err(AppError::ServiceUnavailable(
+            "That is not a payment method this app can charge. Nothing was charged.".to_string(),
+        ));
+    }
+
+    if let Some(slot) = load(db, tenant_id, provider)
+        .await?
+        .filter(Slot::configured)
+    {
+        return Ok(Resolved {
+            provider: provider.to_string(),
+            slot,
+            credential_source: "workspace",
+        });
+    }
+
+    if let Some(slot) = load_platform(db, provider).await {
+        return Ok(Resolved {
+            provider: provider.to_string(),
+            slot,
+            credential_source: "platform",
+        });
+    }
+
+    Err(AppError::ServiceUnavailable(if provider == PAYPAL {
+        "PayPal is not open on this workspace yet — an operator must connect it before a buyer can \
+         pay this way. Nothing was charged."
+            .to_string()
+    } else {
+        format!(
+            "{NOT_SET_UP}: {} is not connected. Nothing was charged.",
+            provider_name(provider)
+        )
+    }))
 }
 
 /// Only an account administrator may read or change payment credentials: the role set this app
@@ -514,7 +608,7 @@ pub async fn save_slot(
     let provider = provider.trim().to_ascii_lowercase();
     let spec = spec(&provider).ok_or_else(|| {
         AppError::Validation(
-            "That is not a payment processor this app supports — choose stripe, nmi or epi."
+            "That is not a payment method this app supports — choose stripe, nmi, epi or paypal."
                 .to_string(),
         )
     })?;
@@ -764,5 +858,16 @@ mod tests {
             stripe.requires_secrets,
             &["publishable_key", "webhook_signing_secret"]
         );
+    }
+
+    #[test]
+    fn paypal_is_a_rail_never_a_card_processor() {
+        assert!(is_known_slot("paypal"));
+        assert!(!is_known("paypal"), "PayPal is not a card processor");
+        assert_eq!(provider_name("paypal"), "PayPal");
+        let paypal = spec("paypal").expect("paypal");
+        assert_eq!(paypal.requires_secrets, &["webhook_id"]);
+        // The active-processor choice still refuses PayPal.
+        assert_eq!(PROVIDERS, ["stripe", "nmi", "epi"]);
     }
 }

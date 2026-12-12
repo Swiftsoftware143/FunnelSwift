@@ -17,6 +17,8 @@
 //!
 //! Deliberately out of scope: prices, charging, subscriptions.
 
+pub mod adapters;
+pub mod rails;
 pub mod slots;
 pub mod test_connection;
 pub mod webhooks;

@@ -16,6 +16,7 @@ var PREQS = [];        // this workspace's plan requests, newest first
 var PREQ_OFFER = null; // {slug,name} — set when checkout refused, offered as a request button
 var PREQ_MSG = null;   // {ok,text}
 var HOWTOPAY = '';     // the operator's own words: where to send the money (2026-11-16)
+var RAILS = null;      // {card:{available,copy}, paypal:{available}} — from /checkout/status (4.17)
 /* THE CUSTOMER'S OWN BILLS (2026-11-23). With no payment provider on this install a plan request is
    the buying path, and an invoice the operator raises is the record of what this workspace owes and
    has paid — `GET /api/v1/invoices` returns ONLY this workspace's rows (the tenant comes from the
@@ -45,6 +46,9 @@ async function loadHowToPay(){
     var r = await fetch(window.location.origin+'/api/v1/checkout/status', {headers:{Authorization:'Bearer '+(T||'')}});
     if(!r.ok) return;
     var d = await r.json();
+    // TWO RAILS (ARCHITECTURE 4.17): which buttons the till can actually honour, and the pinned
+    // card-discount copy. Read once per load; a failure leaves the single Upgrade button as it was.
+    if(d && d.rails){ RAILS = d.rails; }
     var w = String((d && d.payment_instructions) || '').trim();
     if(!w) return;
     HOWTOPAY = w;
@@ -563,9 +567,12 @@ function renderUpgrade(plans){
       // request without a purchase attempt that cannot succeed. A null PAYCFG (probe failed) keeps
       // the Upgrade button, so a slow status call never hides a working purchase.
       var tillShut = !anyBuyable && (typeof PAYCFG !== 'undefined' && PAYCFG && PAYCFG.configured === false);
-      html += tillShut
-        ? '<button data-request-plan="'+esc(p.slug)+'" onclick="requestPlan(\''+esc(p.slug)+'\')" style="width:100%;padding:10px;background:#fff;color:#4338ca;border:1px solid #6366f1;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer">Request this plan</button>'
-        : '<button data-upgrade-plan="'+esc(p.slug)+'" onclick="upgradeTo(\''+esc(p.slug)+'\')" style="width:100%;padding:10px;background:#6366f1;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer">Upgrade</button>';
+      if(tillShut){
+        html += '<button data-request-plan="'+esc(p.slug)+'" onclick="requestPlan(\''+esc(p.slug)+'\')" style="width:100%;padding:10px;background:#fff;color:#4338ca;border:1px solid #6366f1;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer">Request this plan</button>';
+      } else {
+        // TWO RAILS (ARCHITECTURE 4.17): card at list − 5%, PayPal at list. Both numbers, two buttons.
+        html += railButtons(p);
+      }
     }
     html += '</div></div>';
   });
@@ -619,7 +626,41 @@ function switchFreePlan(slug){
   } catch(e) { alert('Error: ' + e.message); }
 }
 
-function upgradeTo(slug){
+/* TWO RAILS (ARCHITECTURE 4.17). `p` is a catalogue row; the card price is the plan's own price and
+   the list price is derived (÷ 0.95 to the cent) — the same arithmetic the server charges. This
+   client-side copy is for DISPLAY only: the charge always comes from the server, never from here. */
+function termCents(p){
+  var mo = Number(p.price === null || p.price === undefined ? 0 : p.price);
+  var yr = Number(p.annual_price === null || p.annual_price === undefined ? 0 : p.annual_price);
+  var useYear = (TERM === 'year' && yr > 0);
+  var raw = useYear ? yr : mo;
+  return Math.round(raw * 100);
+}
+
+/* The two buttons the till offers, both numbers shown before payment. The card button pins the
+   discount copy the server sent (never retyped here); PayPal is offered only when the server says
+   that rail can take money. A gateway is never named (David, 2026-12-11). */
+function railButtons(p){
+  var cardCents = termCents(p);
+  var listCents = Math.round(cardCents * 20 / 19); // ÷ 0.95 to the cent
+  var card = '$' + (cardCents/100).toFixed(2).replace(/\.00$/,'');
+  var list = '$' + (listCents/100).toFixed(2);
+  var copy = (RAILS && RAILS.card && RAILS.card.copy) || '5% off when you pay by card';
+  var paypalOpen = !!(RAILS && RAILS.paypal && RAILS.paypal.available);
+  var h = '<div data-rail-buttons="'+esc(p.slug)+'" style="display:flex;flex-direction:column;gap:6px">';
+  h += '<button data-pay-card="'+esc(p.slug)+'" onclick="upgradeTo(\''+esc(p.slug)+'\',\'card\')" '
+    + 'style="width:100%;padding:10px;background:#6366f1;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer">'
+    + 'Credit card · '+card+' <span style="opacity:.85">('+esc(copy)+')</span></button>';
+  if(paypalOpen){
+    h += '<button data-pay-paypal="'+esc(p.slug)+'" onclick="upgradeTo(\''+esc(p.slug)+'\',\'paypal\')" '
+      + 'style="width:100%;padding:10px;background:#fff;color:#1e293b;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer">'
+      + 'PayPal · '+list+'</button>';
+  }
+  h += '</div>';
+  return h;
+}
+
+function upgradeTo(slug, rail){
   // The confirmation names the PLAN and the AMOUNT, never the internal slug. Measured live
   // 2026-10-21 in Chromium on app.funnelswift.net: pressing Upgrade raised
   // "Upgrade to kinetic-pro plan?" — an internal identifier on the one screen where the price is
@@ -631,7 +672,10 @@ function upgradeTo(slug){
   var rawYr = planObj ? Number(planObj.annual_price === null || planObj.annual_price === undefined ? 0 : planObj.annual_price) : 0;
   var useYear = (TERM === 'year' && rawYr > 0);
   var raw = useYear ? rawYr : rawMo;
-  var amount = raw > 0 ? ' \u2014 $' + (raw % 1 === 0 ? String(raw) : raw.toFixed(2)) + (useYear ? '/year' : '/month') : '';
+  // The rail the buyer pressed, and the amount THAT rail charges (card = the plan price, PayPal = list).
+  rail = (rail === 'paypal') ? 'paypal' : 'card';
+  var railRaw = (rail === 'paypal' && raw > 0) ? (Math.round(raw * 100 * 20 / 19) / 100) : raw;
+  var amount = railRaw > 0 ? ' — $' + (railRaw % 1 === 0 ? String(railRaw) : railRaw.toFixed(2)) + (useYear ? '/year' : '/month') + (rail === 'paypal' ? ' (PayPal)' : '') : '';
   // What pressing OK actually does depends on whether THIS install can take money. The page above
   // already says which arm it is ("Upgrades are not switched on…" when checkout/status reports
   // configured=false), so the confirm must say the same thing: promising a payment provider that
@@ -647,7 +691,7 @@ function upgradeTo(slug){
     fetch(window.location.origin+'/api/v1/checkout/create', {
       method:'POST',
       headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},
-      body:JSON.stringify({plan_slug:slug, billing_cycle:(useYear?'year':'month')})
+      body:JSON.stringify({plan_slug:slug, billing_cycle:(useYear?'year':'month'), rail:rail})
     }).then(function(r){
       // The reply is NOT always JSON. A failed purchase can come back as a 5xx whose body the CDN
       // in front of this host has REPLACED (measured: the origin answered 502 application/json with

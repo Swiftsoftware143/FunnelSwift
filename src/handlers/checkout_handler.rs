@@ -1,6 +1,7 @@
 use crate::auth::middleware::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::handlers::plan_handler::set_active_plan;
+use crate::payment_processors::rails::{self, Rail};
 use crate::state::AppState;
 use axum::{
     body::Bytes,
@@ -9,6 +10,8 @@ use axum::{
     Json,
 };
 use hmac::{Hmac, Mac};
+use rust_decimal::prelude::ToPrimitive;
+use rust_decimal::Decimal;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
@@ -442,12 +445,32 @@ pub async fn checkout_status(
         "request"
     };
 
+    // ── WHICH RAILS ARE OPEN (ARCHITECTURE 4.17) ────────────────────────────────────────────────
+    // The till offers exactly the buttons whose rail can take money. A rail that cannot charge is not
+    // offered (a card button that cannot take money is a defect). The card rail = the active card
+    // processor; PayPal = the second rail at list price. The pinned copy never names a gateway.
+    let paypal_open =
+        crate::payment_processors::slots::resolve_slot(&state.pool, tenant_id, "paypal")
+            .await
+            .is_ok();
+
     Ok(Json(json!({
         "configured": configured,
         "provider": provider,
         "reason": match reason { Some(r) => json!(r), None => Value::Null },
         "upgrade_path": upgrade_path,
         "sellable_plans": sellable_plans,
+        // TWO RAILS: card at list − 5%, PayPal at list. The card discount copy is pinned in
+        // `payment_processors::rails`; the page prints it, never its own wording.
+        "rails": {
+            "card": {
+                "available": configured,
+                "copy": crate::payment_processors::rails::CARD_DISCOUNT_COPY,
+            },
+            "paypal": {
+                "available": paypal_open,
+            },
+        },
         // WHERE TO SEND THE MONEY (2026-11-16). `payment_instructions` is the operator's own words,
         // written once on the Payment Providers screen, and until now only the plan-request answer
         // and its receipt email carried them - so a buyer read "upgrades are not switched on" and
@@ -465,6 +488,44 @@ pub async fn checkout_status(
             _ => "Upgrades are not open on this installation yet, and nothing will be charged. Pressing next records your request for the plan so the team can switch your workspace onto it.",
         },
     })))
+}
+
+/// `numeric(14,4)` money → integer cents, rounded once at the minor unit. The plan price never passes
+/// through a binary float on its way to a charge.
+fn decimal_cents(decimal: Decimal) -> i64 {
+    (decimal * Decimal::from(100))
+        .round_dp(0)
+        .to_i64()
+        .unwrap_or(0)
+}
+
+/// Integer cents → `numeric(14,4)` money for a `checkout_sessions` column.
+fn cents_decimal(cents: i64) -> Decimal {
+    Decimal::from(cents) / Decimal::from(100)
+}
+
+/// The two URLs a processor redirects the buyer's browser to, per provider. A card's success hop
+/// carries OUR reference; PayPal and NMI need a server hop to capture/complete the sale (never a
+/// browser-only hop), so their success URL is the internal receiver and the gateway is never named
+/// in the address bar.
+fn return_urls(app_url: &str, reference: Uuid, provider: &str) -> (String, String) {
+    let base = app_url.trim_end_matches('/');
+    if provider == "paypal" {
+        return (
+            format!("{base}/api/payment-webhooks/paypal-return?s={reference}"),
+            format!("{base}/dashboard?checkout=cancelled&rail=paypal"),
+        );
+    }
+    if provider == "nmi" {
+        return (
+            format!("{base}/api/payment-webhooks/checkout-return?s={reference}&p=nmi"),
+            format!("{base}/dashboard?checkout=cancelled"),
+        );
+    }
+    (
+        format!("{base}/dashboard?checkout=success&session_id={reference}&rail=card"),
+        format!("{base}/dashboard?checkout=cancelled&rail=card"),
+    )
 }
 
 /// POST /api/v1/checkout/create
@@ -623,24 +684,38 @@ pub async fn create_checkout_session(
         }
     }
 
-    // NOTHING TO CHARGE WITH (kanban t_a1329c01). When no payment processor has been chosen and no
-    // legacy Stripe row exists either, the buyer gets ONE sentence, before any provider call, any
-    // session row and any mail — the card pins both the words and "creates no row". This arm runs
-    // only when NOTHING is configured; a chosen-but-broken slot keeps the ladder below, which names
-    // which processor is missing its keys.
-    if crate::payment_processors::slots::active_for(&state.pool, tenant_id)
-        .await
-        .is_none()
-        && resolve_plan_provider(&state, tenant_id).await?.is_none()
-    {
-        return Err(AppError::ServiceUnavailable(format!(
-            "{}: no payment processor has been chosen for this workspace. Nothing was charged and \
-             nothing was created.",
-            crate::payment_processors::slots::NOT_SET_UP
-        )));
-    }
+    // ── TWO RAILS AT THE TILL (ARCHITECTURE 4.17) ────────────────────────────────────────────────
+    // The rail is chosen at the till and never remembered; it is required, and PayPal is never the
+    // default (the discount is how the business recovers card cost). A $0 plan switch (above) returns
+    // before this, so `rail` gates only paid purchases.
+    let rail = match payload["rail"].as_str().map(Rail::parse) {
+        Some(Some(rail)) => rail,
+        Some(None) => {
+            return Err(AppError::Validation(
+                "rail must be 'card' or 'paypal' — choose one at the till.".into(),
+            ))
+        }
+        None => {
+            return Err(AppError::Validation(
+                "rail is required — choose 'card' or 'paypal' at the till.".into(),
+            ))
+        }
+    };
 
-    let configured = resolve_plan_provider(&state, tenant_id).await?;
+    // Resolve the rail's credential. `Some` = this rail can take money; `None` = demand capture below
+    // (the ask is filed, and the plan's own hosted page — if it carries one — is handed to the buyer).
+    let configured = match rail {
+        Rail::Card => {
+            crate::payment_processors::slots::resolve_for_checkout(&state.pool, tenant_id)
+                .await
+                .ok()
+        }
+        Rail::Paypal => {
+            crate::payment_processors::slots::resolve_slot(&state.pool, tenant_id, "paypal")
+                .await
+                .ok()
+        }
+    };
 
     match configured {
         None => {
@@ -1005,33 +1080,16 @@ pub async fn create_checkout_session(
                 })),
             ))
         }
-        Some((provider_tenant, provider_type)) => {
-            // David, 2026-10-01: *"i will use stripe for now"*. This used to answer 501
-            // "checkout_not_implemented" — i.e. a customer who had been sold an upgrade could not buy
-            // it, so nothing downstream (the affiliate credit, the dated movement) could ever fire.
-            if provider_type != "stripe" {
-                return Ok((
-                    StatusCode::NOT_IMPLEMENTED,
-                    Json(json!({
-                        "error": "checkout_not_implemented",
-                        "message": format!("A {provider_type} provider is configured, but only Stripe checkout is implemented. No session was created and no charge can occur."),
-                        "configured": true,
-                        "provider_type": provider_type
-                    })),
-                ));
-            }
+        Some(resolved) => {
+            let provider = resolved.provider.clone();
             let mut plan_slug = payload["plan_slug"]
                 .as_str()
                 // Same alias as the no-provider arm above: `plan` is the obvious name for the
-                // field and `plan_slug` is the documented one. A provider IS configured here, so
-                // this is the arm that can actually take money — a caller using the natural name
-                // must not be turned away with "plan_slug is required".
+                // field and `plan_slug` is the documented one.
                 .or_else(|| payload["plan"].as_str())
                 .unwrap_or("")
                 .trim()
                 .to_string();
-            // Same fleet shape as the no-provider arm above: a caller that names its plan by id
-            // must not be refused with "plan_slug is required" about a plan it named.
             if plan_slug.is_empty() {
                 if let Some(pid) = payload["purchasable_id"]
                     .as_str()
@@ -1052,8 +1110,9 @@ pub async fn create_checkout_session(
                     "plan_slug (or plan) is required — the request named no plan to buy.".into(),
                 ));
             }
-            let plan: Option<(Uuid, String, f64, f64)> = sqlx::query_as(
-                "SELECT id, name, COALESCE(price, 0)::float8, COALESCE(annual_price, 0)::float8 \
+            // Money is read as an exact NUMERIC (never `::float8`) and converted to cents ONCE.
+            let plan: Option<(Uuid, String, Decimal, Decimal)> = sqlx::query_as(
+                "SELECT id, name, COALESCE(price, 0), COALESCE(annual_price, 0) \
                  FROM plans WHERE slug = $1",
             )
             .bind(&plan_slug)
@@ -1062,123 +1121,122 @@ pub async fn create_checkout_session(
             let Some((plan_id, plan_name, price, annual_price)) = plan else {
                 return Err(AppError::NotFound("Unknown plan".into()));
             };
-            if price <= 0.0 {
+            if price <= Decimal::ZERO {
                 return Err(AppError::Validation(
                     "That plan costs nothing — there is nothing to check out.".into(),
                 ));
             }
-            // A yearly ask on a tier with no yearly price is refused by name: falling back to the
-            // monthly amount would charge the buyer something they did not agree to.
             let amount = if yearly { annual_price } else { price };
-            if amount <= 0.0 {
+            if amount <= Decimal::ZERO {
                 return Err(AppError::Validation(
                     "This plan has no yearly price, so it can only be bought monthly.".into(),
                 ));
             }
             let interval = if yearly { "year" } else { "month" };
-            // The key comes from the RESOLVED owner's row (see `resolve_plan_provider`): a workspace
-            // that brought its own merchant account pays through it, everyone else through the
-            // platform operator's. Logged when the two differ, so "which account was charged" is
-            // answerable from the log line rather than by re-deriving the resolution.
-            if provider_tenant != tenant_id {
+
+            let card_cents = decimal_cents(amount);
+            let prices = rails::prices_for(rail, card_cents);
+            let list_amount = cents_decimal(prices.list_cents);
+            let discount = cents_decimal(prices.discount_cents);
+            let charged = cents_decimal(prices.charged_cents);
+
+            if resolved.credential_source == "platform" {
                 tracing::info!(
-                    buyer = %tenant_id, provider_owner = %provider_tenant,
-                    "checkout/create: charging through the platform account (buyer has no provider of its own)"
+                    buyer = %tenant_id, provider = %provider,
+                    "checkout/create: charging through the platform account (buyer has no key of its own)"
                 );
             }
-            let key: Option<String> = sqlx::query_scalar(
-                "SELECT api_key FROM payment_providers WHERE tenant_id = $1 AND provider_type = 'stripe' AND is_active = true LIMIT 1",
-            )
-            .bind(provider_tenant)
-            .fetch_optional(&state.pool)
-            .await?
-            .flatten();
-            let key =
-                crate::security::provider_key_crypto::decrypt_optional(&state.pool, key.as_deref())
-                    .await
-                    .unwrap_or(None)
-                    .filter(|k| !k.trim().is_empty());
-            let Some(secret_key) = key else {
-                tracing::error!("checkout/create REFUSED: stripe provider row has no usable api_key for tenant {tenant_id}");
-                return Ok((
-                    // Same class as the arm above: a stored key that cannot be read is a
-                    // CONFIGURATION fault, not an outage (2026-11-07).
-                    StatusCode::FAILED_DEPENDENCY,
-                    Json(json!({
-                        "error": "payment_provider_not_configured",
-                        "message": "A Stripe provider exists but its secret key is missing or unreadable, so no session was created and no charge can occur. An admin must re-enter the key in the admin panel.",
-                        "configured": false
-                    })),
-                ));
+
+            let reference = Uuid::new_v4();
+            let app_url = std::env::var("STRIPE_CHECKOUT_ORIGIN")
+                .unwrap_or_else(|_| crate::payment_processors::slots::DEFAULT_APP_URL.to_string());
+            let (success_url, cancel_url) = return_urls(&app_url, reference, &provider);
+            let request = crate::payment_processors::adapters::ChargeRequest {
+                amount_cents: prices.charged_cents,
+                currency: "usd".into(),
+                description: plan_name.clone(),
+                reference,
+                reference_kind: "plan",
+                // FunnelSwift tracks no workspace → affiliate attribution today; the adapter carries
+                // it the moment such a column lands. Nothing affiliate-shaped is invented.
+                affiliate_id: None,
+                tenant_id: Some(tenant_id),
+                plan_id: Some(plan_id),
+                user_id: Uuid::parse_str(&auth.user_id).ok(),
+                success_url,
+                cancel_url,
             };
-            match create_stripe_session(
-                tenant_id,
-                &auth.user_id,
-                plan_id,
-                &plan_name,
-                amount,
-                interval,
-                &secret_key,
-            )
-            .await
+
+            match crate::payment_processors::adapters::create_charge(&resolved.slot, &request).await
             {
-                Ok((url, provider_session_id)) => {
+                Ok(charge) => {
                     sqlx::query(
-                        "INSERT INTO checkout_sessions (id, tenant_id, user_id, provider_type, provider_session_id, purchasable_type, purchasable_id, amount, status, metadata)
-                         VALUES ($1, $2, $3, 'stripe', $4, 'plan', $5, $6, 'pending', $7)",
+                        "INSERT INTO checkout_sessions (id, tenant_id, user_id, provider_type, provider_session_id, purchasable_type, purchasable_id, amount, currency, status, metadata, rail, list_amount, discount) \
+                         VALUES ($1, $2, $3, $4, $5, 'plan', $6, $7, 'USD', 'pending', $8, $9, $10, $11)",
                     )
-                    .bind(Uuid::new_v4())
+                    .bind(reference)
                     .bind(tenant_id)
                     .bind(Uuid::parse_str(&auth.user_id).ok())
-                    .bind(&provider_session_id)
+                    .bind(&charge.provider)
+                    .bind(&charge.session_id)
                     .bind(plan_id)
-                    .bind(amount)
+                    .bind(charged)
                     .bind(json!({
                         "plan_slug": plan_slug,
                         "tenant_id": tenant_id.to_string(),
-                        "billing_cycle": interval
+                        "billing_cycle": interval,
                     }))
+                    .bind(&charge.provider)
+                    .bind(list_amount)
+                    .bind(discount)
                     .execute(&state.pool)
                     .await?;
-                    tracing::info!(tenant = %tenant_id, plan = %plan_slug, session = %provider_session_id, "stripe checkout session created");
+                    tracing::info!(
+                        tenant = %tenant_id, plan = %plan_slug, rail = rail.as_str(),
+                        provider = %charge.provider, session = %charge.session_id,
+                        "checkout session created"
+                    );
                     Ok((
                         StatusCode::CREATED,
                         Json(json!({
-                            "url": url,
-                            "session_id": provider_session_id,
+                            "url": charge.url,
+                            "session_id": charge.session_id,
+                            "reference": reference,
                             "plan": plan_slug,
                             "billing_cycle": interval,
-                            "amount": amount
+                            "rail": rail.as_str(),
+                            "amount_cents": prices.charged_cents,
+                            "list_cents": prices.list_cents,
+                            "discount_cents": prices.discount_cents,
                         })),
                     ))
                 }
-                Err(e) => {
-                    tracing::error!(tenant = %tenant_id, plan = %plan_slug, error = %e, "stripe checkout session FAILED — no charge can occur");
-                    // A REFUSED SESSION MUST NOT LOSE THE SALE (2026-11-19). Measured live on this
-                    // app: with a provider row whose key Stripe rejects, a buyer who pressed Upgrade
-                    // got `424 {"message":"Stripe refused the session: Invalid API Key provided:
-                    // sk_test_…"}` — the provider's own operator-facing text, shown to the person
-                    // trying to give us money — while `plan_requests` gained NOTHING and the operator
-                    // was never told, so the sale simply evaporated. The no-provider arm above has
-                    // filed the ask, mailed the buyer a receipt and alerted the operator since
-                    // 2026-10-23; this arm is the same failure from the buyer's side and now behaves
-                    // the same way. The provider's raw sentence stays in the LOG (it is what an
-                    // operator needs) and never in the response body.
+                Err(charge_err) => {
+                    tracing::error!(
+                        tenant = %tenant_id, plan = %plan_slug, rail = rail.as_str(),
+                        error = %charge_err, "checkout charge FAILED — no money moved"
+                    );
+                    // A REFUSED SESSION MUST NOT LOSE THE SALE. The ask is filed, the buyer gets a
+                    // receipt, the operator is alerted; the provider's raw sentence stays in the log.
                     let recorded = sqlx::query(
                         "INSERT INTO checkout_sessions \
                            (tenant_id, user_id, provider_type, purchasable_type, purchasable_id, amount, \
-                            currency, status, metadata) \
-                         VALUES ($1, $2, 'stripe', 'plan', $3, $4, 'USD', 'provider_error', $5)",
+                            currency, status, metadata, rail, list_amount, discount) \
+                         VALUES ($1, $2, $3, 'plan', $4, $5, 'USD', 'provider_error', $6, $7, $8, $9)",
                     )
                     .bind(tenant_id)
                     .bind(Uuid::parse_str(&auth.user_id).ok())
+                    .bind(&provider)
                     .bind(plan_id)
-                    .bind(amount)
+                    .bind(charged)
                     .bind(json!({
                         "plan_slug": plan_slug,
                         "billing_cycle": interval,
-                        "reason": "payment_provider_refused"
+                        "reason": "payment_provider_refused",
                     }))
+                    .bind(&provider)
+                    .bind(list_amount)
+                    .bind(discount)
                     .execute(&state.pool)
                     .await;
                     if let Err(e) = recorded {
@@ -1194,10 +1252,10 @@ pub async fn create_checkout_session(
                             requested_by: &auth.email,
                             plan_slug: &plan_slug,
                             plan_name: &plan_name,
-                            plan_price: amount,
+                            plan_price: charged.to_f64().unwrap_or_default(),
                             billing_cycle: if yearly { "yearly" } else { "monthly" },
                             payment_link: None,
-                            filed_because: "the payment provider refused the checkout session",
+                            filed_because: "the payment provider refused the checkout",
                         },
                     )
                     .await;
@@ -1209,7 +1267,6 @@ pub async fn create_checkout_session(
                         .and_then(|v| v.as_bool())
                         == Some(false);
                     if fresh {
-                        // The row this receipt acknowledges; stamped before the mail leaves.
                         let request_id = plan_request
                             .as_ref()
                             .and_then(|v| v.get("id"))
@@ -1256,38 +1313,19 @@ pub async fn create_checkout_session(
                             }
                         }
                     }
-                    // 424 FAILED DEPENDENCY, never 502 (kanban work 2026-10-15). Cloudflare —
-                    // which fronts app.funnelswift.net — REPLACES the body of an origin 502 (and
-                    // 504) with its own page: measured live, this arm answered the origin
-                    // `502 application/json {"message":"Stripe refused the session: Invalid API
-                    // Key provided: sk_test_…3219"}` while the EDGE answered the same POST
-                    // `502 text/plain` with the body `error code: 502`. The Upgrade pane's fetch
-                    // parses the reply as JSON, so it threw and the customer saw NOTHING at all
-                    // when a payment attempt failed. 424 is the exact meaning here (the action
-                    // depended on another action and that action failed) and, being a 4xx, the CDN
-                    // passes the body through verbatim. Same decision MissedCall Respondr's SMS
-                    // path and this app's CoreSwift integration already carry.
                     Ok((
                         StatusCode::FAILED_DEPENDENCY,
                         Json(json!({
                             "error": "checkout_session_failed",
-                            // BUYER-FIRST: nothing was charged and whether the ask was taken —
-                            // the provider's own error text is in the server log, where the
-                            // operator reads it.
                             "message": if request_recorded {
-                                "No charge was made \u{2014} the payment provider could not start a \
-                                 checkout, so you cannot be billed. Your request has been passed to \
-                                 the team that runs this installation, who can activate this plan for \
-                                 your workspace."
+                                "No charge was made — the payment provider could not start a checkout, so you cannot be billed. Your request has been passed to the team that runs this installation, who can activate this plan for your workspace."
                             } else {
-                                "No charge was made \u{2014} the payment provider could not start a \
-                                 checkout, so you cannot be billed. Press Upgrade again in a moment; \
-                                 if it keeps failing, contact support and name the plan above."
+                                "No charge was made — the payment provider could not start a checkout, so you cannot be billed. Press Upgrade again in a moment; if it keeps failing, contact support and name the plan above."
                             },
                             "configured": true,
                             "request_recorded": request_recorded,
                             "plan_request": plan_request,
-                            "receipt_emailed": receipt_emailed
+                            "receipt_emailed": receipt_emailed,
                         })),
                     ))
                 }
@@ -1322,6 +1360,7 @@ pub async fn get_checkout_session_public(
            -- provider-session-id arm carries those lookups on its own.
            SELECT cs.id, cs.purchasable_type, cs.amount::text AS amount,
                   cs.currency, cs.status, cs.created_at,
+                  cs.rail, cs.list_amount::text AS list_amount, cs.discount::text AS discount,
                   p.name AS plan_name
            FROM checkout_sessions cs
            LEFT JOIN plans p
@@ -1358,6 +1397,14 @@ pub async fn get_checkout_session_public(
             "purchasable_type": row.try_get::<String,_>("purchasable_type").unwrap_or_default(),
             "amount": row.try_get::<String,_>("amount").unwrap_or_else(|_| "0".to_string()),
             "currency": row.try_get::<String,_>("currency").unwrap_or_else(|_| "USD".to_string()),
+            // The rail the buyer chose, never the gateway: a card sale stored as nmi/epi/stripe reads
+            // back as "card"; the provider is a back-office fact (David, 2026-12-11).
+            "rail": row
+                .try_get::<Option<String>,_>("rail")
+                .unwrap_or(None)
+                .map(|r| if r == "paypal" { "paypal".to_string() } else { "card".to_string() }),
+            "list_amount": row.try_get::<Option<String>,_>("list_amount").unwrap_or(None),
+            "discount": row.try_get::<Option<String>,_>("discount").unwrap_or(None),
             "login_url": "/login.html",
             "created_at": row
                 .try_get::<chrono::DateTime<chrono::Utc>,_>("created_at")
@@ -1433,102 +1480,6 @@ pub async fn list_checkout_sessions(
         .collect();
 
     Ok(Json(json!({ "sessions": sessions })))
-}
-
-// ═════════════════════ Stripe: creating a checkout session ═════════════════════
-//
-// Kept to one outbound call so the whole thing is provable without a live Stripe account: the base
-// URL honours `STRIPE_API_BASE` (default = production, so unset behaviour is byte-identical), which
-// lets the proof harness point it at a local stub and assert the real request the app builds.
-async fn create_stripe_session(
-    tenant_id: Uuid,
-    user_id: &str,
-    plan_id: Uuid,
-    plan_name: &str,
-    price: f64,
-    interval: &str,
-    secret_key: &str,
-) -> Result<(String, String), String> {
-    let api_base = std::env::var("STRIPE_API_BASE")
-        .unwrap_or_else(|_| "https://api.stripe.com".to_string())
-        .trim_end_matches('/')
-        .to_string();
-    let origin = std::env::var("STRIPE_CHECKOUT_ORIGIN")
-        .unwrap_or_else(|_| "https://app.funnelswift.net".to_string())
-        .trim_end_matches('/')
-        .to_string();
-
-    // A RECURRING plan, so the session is a subscription rather than a one-off charge. `interval`
-    // is the term the buyer chose: "month" (the only term this app could sell before 2026-10-24) or
-    // "year", which is the annual price the public pricing page advertises.
-    let form: Vec<(String, String)> = vec![
-        ("mode".into(), "subscription".into()),
-        ("line_items[0][quantity]".into(), "1".into()),
-        ("line_items[0][price_data][currency]".into(), "usd".into()),
-        (
-            "line_items[0][price_data][unit_amount]".into(),
-            format!("{}", (price * 100.0).round() as i64),
-        ),
-        (
-            "line_items[0][price_data][recurring][interval]".into(),
-            interval.to_string(),
-        ),
-        (
-            "line_items[0][price_data][product_data][name]".into(),
-            plan_name.to_string(),
-        ),
-        (
-            "success_url".into(),
-            format!("{origin}/checkout/success?session_id={{CHECKOUT_SESSION_ID}}"),
-        ),
-        ("cancel_url".into(), format!("{origin}/checkout/cancelled")),
-        ("client_reference_id".into(), tenant_id.to_string()),
-        // These two are what the webhook needs to change the right plan for the right customer. They
-        // are set HERE and re-read from the (signature-verified) event, never trusted from a caller.
-        ("metadata[tenant_id]".into(), tenant_id.to_string()),
-        ("metadata[plan_id]".into(), plan_id.to_string()),
-        ("metadata[user_id]".into(), user_id.to_string()),
-    ];
-
-    let resp = reqwest::Client::new()
-        .post(format!("{api_base}/v1/checkout/sessions"))
-        .bearer_auth(secret_key)
-        .form(&form)
-        .timeout(std::time::Duration::from_secs(25))
-        .send()
-        .await
-        .map_err(|e| format!("could not reach Stripe: {e}"))?;
-    let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
-    if !status.is_success() {
-        // Never echo the key. Stripe's own message is safe and is what an operator needs.
-        let msg = serde_json::from_str::<Value>(&text)
-            .ok()
-            .and_then(|v| {
-                v.get("error")
-                    .and_then(|e| e.get("message"))
-                    .and_then(|m| m.as_str())
-                    .map(str::to_string)
-            })
-            .unwrap_or_else(|| format!("Stripe returned {status}"));
-        return Err(format!("Stripe refused the session: {msg}"));
-    }
-    let parsed: Value =
-        serde_json::from_str(&text).map_err(|e| format!("unreadable Stripe response: {e}"))?;
-    let session_id = parsed
-        .get("id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let url = parsed
-        .get("url")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    if session_id.is_empty() || url.is_empty() {
-        return Err("Stripe accepted the request but returned no session id/url".into());
-    }
-    Ok((url, session_id))
 }
 
 // ═════════════════════ Stripe: verifying a delivery ═════════════════════
