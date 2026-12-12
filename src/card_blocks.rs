@@ -2860,7 +2860,7 @@ mod tests {
         let out = render(
             &json!([{
                 "type":"image",
-                "image_url":"/api/v1/public/block-image/2f1c4f9e-0000-4000-8000-000000000000",
+                "image_url":"/api/v1/public/block-image/abc123",
                 "alt_text":"Our shop front",
                 "width":1200,"height":800,
                 "srcset":"/api/v1/public/block-image/x?w=480 480w, /api/v1/public/block-image/x 1200w"
