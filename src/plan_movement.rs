@@ -153,17 +153,13 @@ pub async fn record(pool: &PgPool, r: Report<'_>) -> Result<Option<Movement>, St
         .map_err(|e| e.to_string())?;
     }
     // No lead (or a lead with no affiliate stamped) but the sender named one: keep the event on that
-    // affiliate's history instead of filing it under nobody.
+    // affiliate's history instead of filing it under nobody. The sender is authenticated by HMAC and
+    // the id it names came FROM this platform at provisioning time, so it is used as presented — a
+    // lookup against `affiliates` would drop it whenever the partner record is not mirrored here.
     if affiliate_id.is_none() {
         if let Some(hint) = affiliate_hint {
             if Uuid::parse_str(hint).is_ok() {
-                affiliate_id = sqlx::query_scalar::<_, String>(
-                    "SELECT id FROM affiliates WHERE id = $1 LIMIT 1",
-                )
-                .bind(hint)
-                .fetch_optional(pool)
-                .await
-                .map_err(|e| e.to_string())?;
+                affiliate_id = Some(hint.to_string());
             }
         }
     }
