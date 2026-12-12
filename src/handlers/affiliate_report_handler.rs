@@ -47,37 +47,69 @@ use uuid::Uuid;
 /// The gross sale amount behind a commission. Two writers, two metadata keys: the upgrade-event
 /// door stamps `plan_price`, the cross-app (partner) door stamps `sale_amount`. Both are JSON
 /// numbers; the COALESCE/NULLIF pair reads whichever exists and falls back to 0 for a bare row.
-const GROSS: &str =
-    "COALESCE(NULLIF(c.metadata->>'sale_amount',''), NULLIF(c.metadata->>'plan_price',''))::numeric";
+/// Written out inline in `group_tail!()` so every statement stays one literal to the compiler.
+///
+/// The SQL fragments below are `macro_rules!` (each expands to ONE string literal) so the four
+/// statements can share them through compile-time `concat!` — the sanctioned shape for the SQL
+/// concatenation gate, never `format!` (a query must not be BUILT at run time).
+macro_rules! commission_filters {
+    () => {
+        "\n  WHERE ($1::date IS NULL OR c.created_at::date >= $1)\n    AND ($2::date IS NULL OR c.created_at::date <= $2)\n    AND ($3::uuid IS NULL OR c.product_id = $3)\n    AND ($4::text IS NULL OR p.owner_name = $4)\n    AND ($5::text IS NULL OR c.affiliate_id = $5)\n    AND ($6::text IS NULL OR EXISTS (\n          SELECT 1 FROM checkout_sessions cs\n           WHERE (cs.provider_session_id = c.metadata->>'provider_session_id'\n                  OR cs.provider_session_id = c.idempotency_key)\n             AND cs.provider_session_id <> ''\n             AND cs.rail = $6))"
+    };
+}
 
-/// The shared filter tail for every commission aggregation. Binds, in order:
-///   $1 from, $2 to (DATE), $3 product_id, $4 business (owner_name), $5 affiliate_id, $6 rail.
-/// `$6` (rail) is a checkout concept; a commission is attributed to a rail through the checkout
-/// session that shares its provider_session_id. Commissions without that link never match a rail.
-const COMMISSION_FILTERS: &str = "
-  WHERE ($1::date IS NULL OR c.created_at::date >= $1)
-    AND ($2::date IS NULL OR c.created_at::date <= $2)
-    AND ($3::uuid IS NULL OR c.product_id = $3)
-    AND ($4::text IS NULL OR p.owner_name = $4)
-    AND ($5::text IS NULL OR c.affiliate_id = $5)
-    AND ($6::text IS NULL OR EXISTS (
-          SELECT 1 FROM checkout_sessions cs
-           WHERE (cs.provider_session_id = c.metadata->>'provider_session_id'
-                  OR cs.provider_session_id = c.idempotency_key)
-             AND cs.provider_session_id <> ''
-             AND cs.rail = $6))";
+macro_rules! from_clause {
+    () => {
+        "\nFROM affiliate_commissions c\nLEFT JOIN affiliates a ON a.id = c.affiliate_id\nLEFT JOIN leads l ON l.id = c.lead_id\nLEFT JOIN affiliate_products p ON p.id = c.product_id\n"
+    };
+}
 
 /// The money/ledger tail shared by all three grouped views. Columns are named to match `GroupRow`.
 /// `commission` is EARNED (status earned/paid, not reversed); `pending` is the in-hold bucket;
 /// `reversed` is the clawback. The ledger sum is all three added together.
-const GROUP_TAIL: &str = "
-  COALESCE(SUM(CASE WHEN c.reversed_at IS NULL THEN {gross} ELSE 0 END), 0) AS gross,
-  COALESCE(SUM(CASE WHEN c.reversed_at IS NULL AND c.status IN ('earned','paid') THEN c.amount ELSE 0 END), 0) AS commission,
-  COALESCE(SUM(CASE WHEN c.reversed_at IS NULL AND c.status = 'pending' THEN c.amount ELSE 0 END), 0) AS pending,
-  COALESCE(SUM(CASE WHEN c.reversed_at IS NOT NULL THEN c.amount ELSE 0 END), 0) AS reversed,
-  COUNT(*) FILTER (WHERE c.reversed_at IS NULL) AS purchases,
-  COUNT(DISTINCT c.lead_id) FILTER (WHERE c.reversed_at IS NULL AND c.lead_id IS NOT NULL) AS leads,
-  COUNT(DISTINCT lower(l.email)) FILTER (WHERE c.reversed_at IS NULL AND l.email IS NOT NULL) AS accounts";
+macro_rules! group_tail {
+    () => {
+        "\n  COALESCE(SUM(CASE WHEN c.reversed_at IS NULL THEN COALESCE(NULLIF(c.metadata->>'sale_amount',''), NULLIF(c.metadata->>'plan_price',''))::numeric ELSE 0 END), 0) AS gross,\n  COALESCE(SUM(CASE WHEN c.reversed_at IS NULL AND c.status IN ('earned','paid') THEN c.amount ELSE 0 END), 0) AS commission,\n  COALESCE(SUM(CASE WHEN c.reversed_at IS NULL AND c.status = 'pending' THEN c.amount ELSE 0 END), 0) AS pending,\n  COALESCE(SUM(CASE WHEN c.reversed_at IS NOT NULL THEN c.amount ELSE 0 END), 0) AS reversed,\n  COUNT(*) FILTER (WHERE c.reversed_at IS NULL) AS purchases,\n  COUNT(DISTINCT c.lead_id) FILTER (WHERE c.reversed_at IS NULL AND c.lead_id IS NOT NULL) AS leads,\n  COUNT(DISTINCT lower(l.email)) FILTER (WHERE c.reversed_at IS NULL AND l.email IS NOT NULL) AS accounts"
+    };
+}
+
+/// One full statement per view, assembled at compile time. The three grouped views differ only in
+/// their SELECT group columns and GROUP BY/ORDER BY; the money math stays written once in
+/// `group_tail!()`.
+const AFFILIATE_SQL: &str = concat!(
+    "SELECT c.affiliate_id, MAX(a.name) AS affiliate_name, MAX(a.email) AS affiliate_email,",
+    "\n  NULL::uuid AS product_id, NULL::text AS product_name, NULL::text AS owner_name, NULL::text AS product_origin, NULL::bool AS is_third_party",
+    group_tail!(),
+    from_clause!(),
+    commission_filters!(),
+    "\nGROUP BY c.affiliate_id\nORDER BY commission DESC, c.affiliate_id",
+);
+
+const PRODUCT_SQL: &str = concat!(
+    "SELECT NULL::text AS affiliate_id, NULL::text AS affiliate_name, NULL::text AS affiliate_email,",
+    "\n  c.product_id, MAX(p.name) AS product_name, MAX(p.owner_name) AS owner_name, MAX(p.product_origin) AS product_origin, bool_or(COALESCE(p.is_third_party,false)) AS is_third_party",
+    group_tail!(),
+    from_clause!(),
+    commission_filters!(),
+    "\nGROUP BY c.product_id\nORDER BY commission DESC, c.product_id",
+);
+
+const BUSINESS_SQL: &str = concat!(
+    "SELECT NULL::text AS affiliate_id, NULL::text AS affiliate_name, NULL::text AS affiliate_email,",
+    "\n  NULL::uuid AS product_id, NULL::text AS product_name, p.owner_name, MAX(p.product_origin) AS product_origin, bool_or(COALESCE(p.is_third_party,false)) AS is_third_party",
+    group_tail!(),
+    from_clause!(),
+    commission_filters!(),
+    "\nGROUP BY p.owner_name\nORDER BY commission DESC, p.owner_name",
+);
+
+/// The raw ledger sum over the SAME filtered set, with no reversal split — the number the grouped
+/// `commission + pending + reversed` must equal, or the report's `reconciled` flag goes red.
+const RAW_LEDGER_SQL: &str = concat!(
+    "SELECT COALESCE(SUM(c.amount), 0) FROM affiliate_commissions c",
+    "\nLEFT JOIN affiliate_products p ON p.id = c.product_id",
+    commission_filters!(),
+);
 
 #[derive(Debug, Deserialize, Default)]
 pub struct ReportQuery {
@@ -424,19 +456,13 @@ pub async fn my_report(
 }
 
 /// Run one grouped aggregation and return the rows. The three grouped views share this body; only the
-/// SELECT group columns and GROUP BY/ORDER BY differ, so the money math is written once.
+/// SQL differs (a compile-time `concat!` constant per view), so the money math is written once.
 async fn grouped_rows(
     state: &AppState,
     q: &ReportQuery,
-    select: &str,
-    group_by: &str,
-    order_by: &str,
+    sql: &'static str,
 ) -> Result<Vec<GroupRow>, AppError> {
-    let tail = GROUP_TAIL.replace("{gross}", GROSS);
-    let sql = format!(
-        "SELECT {select}{tail}\nFROM affiliate_commissions c\nLEFT JOIN affiliates a ON a.id = c.affiliate_id\nLEFT JOIN leads l ON l.id = c.lead_id\nLEFT JOIN affiliate_products p ON p.id = c.product_id\n{COMMISSION_FILTERS}\nGROUP BY {group_by}\nORDER BY {order_by}"
-    );
-    let rows: Vec<GroupRow> = sqlx::query_as(&sql)
+    let rows: Vec<GroupRow> = sqlx::query_as(sql)
         .bind(q.from)
         .bind(q.to)
         .bind(q.product_id)
@@ -449,14 +475,7 @@ async fn grouped_rows(
 }
 
 async fn by_affiliate(state: &AppState, q: &ReportQuery) -> Result<(Vec<Value>, Value), AppError> {
-    let rows = grouped_rows(
-        state,
-        q,
-        "c.affiliate_id, MAX(a.name) AS affiliate_name, MAX(a.email) AS affiliate_email,\n  NULL::uuid AS product_id, NULL::text AS product_name, NULL::text AS owner_name, NULL::text AS product_origin, NULL::bool AS is_third_party,\n  ",
-        "c.affiliate_id",
-        "commission DESC, c.affiliate_id",
-    )
-    .await?;
+    let rows = grouped_rows(state, q, AFFILIATE_SQL).await?;
     let paid = paid_by_affiliate(state, q, q.affiliate_id.as_deref()).await?;
     let paid_total: Decimal = paid.values().copied().sum();
     let ledger_raw = raw_ledger(state, q).await?;
@@ -479,14 +498,7 @@ async fn by_affiliate(state: &AppState, q: &ReportQuery) -> Result<(Vec<Value>, 
 }
 
 async fn by_product(state: &AppState, q: &ReportQuery) -> Result<(Vec<Value>, Value), AppError> {
-    let rows = grouped_rows(
-        state,
-        q,
-        "NULL::text AS affiliate_id, NULL::text AS affiliate_name, NULL::text AS affiliate_email,\n  c.product_id, MAX(p.name) AS product_name, MAX(p.owner_name) AS owner_name, MAX(p.product_origin) AS product_origin, bool_or(COALESCE(p.is_third_party,false)) AS is_third_party,\n  ",
-        "c.product_id",
-        "commission DESC, c.product_id",
-    )
-    .await?;
+    let rows = grouped_rows(state, q, PRODUCT_SQL).await?;
     let ledger_raw = raw_ledger(state, q).await?;
     let totals = Totals::from_rows(&rows, Decimal::zero(), Some(ledger_raw)).json();
     let out = rows.iter().map(GroupRow::json).collect();
@@ -494,14 +506,7 @@ async fn by_product(state: &AppState, q: &ReportQuery) -> Result<(Vec<Value>, Va
 }
 
 async fn by_business(state: &AppState, q: &ReportQuery) -> Result<(Vec<Value>, Value), AppError> {
-    let rows = grouped_rows(
-        state,
-        q,
-        "NULL::text AS affiliate_id, NULL::text AS affiliate_name, NULL::text AS affiliate_email,\n  NULL::uuid AS product_id, NULL::text AS product_name, p.owner_name, MAX(p.product_origin) AS product_origin, bool_or(COALESCE(p.is_third_party,false)) AS is_third_party,\n  ",
-        "p.owner_name",
-        "commission DESC, p.owner_name",
-    )
-    .await?;
+    let rows = grouped_rows(state, q, BUSINESS_SQL).await?;
     let ledger_raw = raw_ledger(state, q).await?;
     // "Paid" is per-affiliate; a business's paid is that affiliate's payouts allocated across the
     // businesses they earned from, pro-rata to standing commission. Deterministic and sums to the
@@ -608,12 +613,9 @@ async fn paid_by_affiliate(
 }
 
 /// The raw ledger sum over the SAME filtered set, with no reversal split — the number the grouped
-/// `commission + reversed` must equal, or the report's `reconciled` flag goes red.
+/// `commission + pending + reversed` must equal, or the report's `reconciled` flag goes red.
 async fn raw_ledger(state: &AppState, q: &ReportQuery) -> Result<Decimal, AppError> {
-    let sql = format!(
-        "SELECT COALESCE(SUM(c.amount), 0) FROM affiliate_commissions c\nLEFT JOIN affiliate_products p ON p.id = c.product_id\n{COMMISSION_FILTERS}"
-    );
-    let v: Decimal = sqlx::query_scalar(&sql)
+    let v: Decimal = sqlx::query_scalar(RAW_LEDGER_SQL)
         .bind(q.from)
         .bind(q.to)
         .bind(q.product_id)
