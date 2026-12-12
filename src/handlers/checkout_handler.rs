@@ -376,42 +376,23 @@ pub async fn checkout_status(
     State(state): State<AppState>,
 ) -> AppResult<Json<Value>> {
     let tenant_id = Uuid::parse_str(&auth.tenant_id).unwrap_or_default();
-    let resolved = resolve_plan_provider(&state, tenant_id).await?;
-    let (configured, provider, reason) = match resolved {
-        None => (false, None, Some("payment_provider_not_configured")),
-        Some((provider_tenant, provider_type)) => {
-            if !provider_type.eq_ignore_ascii_case("stripe") {
-                (false, Some(provider_type), Some("checkout_not_implemented"))
-            } else {
-                let key: Option<String> = sqlx::query_scalar(
-                    "SELECT api_key FROM payment_providers WHERE tenant_id = $1 \
-                     AND provider_type = 'stripe' AND is_active = true LIMIT 1",
-                )
-                .bind(provider_tenant)
-                .fetch_optional(&state.pool)
-                .await?
-                .flatten();
-                let usable = crate::security::provider_key_crypto::decrypt_optional(
-                    &state.pool,
-                    key.as_deref(),
-                )
-                .await
-                .ok()
-                .flatten()
-                .filter(|k| !k.trim().is_empty())
-                .is_some();
-                if usable {
-                    (true, Some(provider_type), None)
-                } else {
-                    (
-                        false,
-                        Some(provider_type),
-                        Some("payment_provider_not_configured"),
-                    )
-                }
-            }
-        }
-    };
+    // TWO RAILS (ARCHITECTURE 4.17): the card rail's availability is what the till ACTUALLY charges
+    // through — the active processor in the slots store (`provider_keys`), NOT the legacy
+    // `payment_providers` row the checkout no longer reads. This must agree with
+    // `create_checkout_session`, or the till would say "request the plan" while a working card rail
+    // sits behind it.
+    let (configured, provider, reason) =
+        match crate::payment_processors::slots::resolve_for_checkout(&state.pool, tenant_id).await {
+            Ok(resolved) => (true, Some(resolved.provider.clone()), None),
+            Err(_) => match resolve_plan_provider(&state, tenant_id).await? {
+                Some((_, provider_type)) => (
+                    false,
+                    Some(provider_type),
+                    Some("payment_provider_not_configured"),
+                ),
+                None => (false, None, Some("payment_provider_not_configured")),
+            },
+        };
     // ── What a press ACTUALLY reaches (2026-11-16) ───────────────────────────────────────────────
     // `configured` answers ONE arm of the sale ladder: a provider row whose key is readable. It is
     // not the whole answer. Since 2026-10-24 a plan can carry its own hosted payment page
