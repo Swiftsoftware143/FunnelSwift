@@ -39,14 +39,16 @@ use crate::state::AppState;
 /// 1440/1920); anything beyond it is a caller looping a resizer, not a picture on a card.
 pub const MAX_VARIANTS: i64 = 4;
 
-/// Upload-side query: the intrinsic size of the picture being sent, and — on the per-variant call —
-/// the width this copy is.
+/// Upload-side query: the intrinsic size of the picture being sent (`width`/`height`, the ORIGINAL
+/// call only) or, for a SMALLER copy, the image it belongs to (`of`) and the width it is (`w`).
 #[derive(Debug, Deserialize)]
 pub struct UploadQuery {
     /// Intrinsic width in pixels (the ORIGINAL call only).
     pub width: Option<u32>,
     /// Intrinsic height in pixels (the ORIGINAL call only).
     pub height: Option<u32>,
+    /// The image a smaller copy belongs to (the VARIANT call only).
+    pub of: Option<Uuid>,
     /// Which width this copy is (the VARIANT call only).
     pub w: Option<u32>,
 }
@@ -70,7 +72,13 @@ fn px(v: Option<u32>) -> i32 {
     }
 }
 
-/// `POST /api/v1/kinetic/block-images` — store the ORIGINAL and answer with its id and public URL.
+/// `POST /api/v1/kinetic/block-images` — store a picture.
+///
+/// Two arms on ONE route (so the console has one upload address and the route census sees one):
+/// with no `of` a NEW picture is stored (an id is minted, `width`/`height` recorded, and the
+/// response carries the public URL the card will use); with `of=<id>&w=480` a SMALLER copy of an
+/// existing picture is stored on the same id, so the public `srcset` only lists widths the server
+/// really holds. A foreign id is a 404, exactly like every other scoped write in this app.
 pub async fn upload(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -81,6 +89,55 @@ pub async fn upload(
     let tenant_id = tenant_of(&auth)?;
     // The ONE shared image read: multipart or raw body, 2 MB envelope, magic-byte sniff.
     let (content_type, bytes) = image_store::read_request_image(&state, &headers, request).await?;
+
+    if let Some(id) = q.of {
+        let Some(w) = q.w.filter(|w| (16..=8000).contains(w)) else {
+            return Err(AppError::BadRequest(
+                "Say which width this copy is, for example &w=480".into(),
+            ));
+        };
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM kinetic_block_images WHERE id = $1 AND tenant_id = $2",
+        )
+        .bind(id)
+        .bind(tenant_id)
+        .fetch_one(&state.pool)
+        .await?;
+        if count == 0 {
+            return Err(AppError::NotFound("Image not found".into()));
+        }
+        if count > MAX_VARIANTS {
+            return Err(AppError::UnprocessableEntity(
+                "That image already has every size this page needs.".into(),
+            ));
+        }
+        // Upsert on the composite key: re-uploading the same width REPLACES that copy (a re-picked
+        // picture at the same size must not leave two rows competing for the same srcset slot).
+        let res = sqlx::query(
+            r#"INSERT INTO kinetic_block_images
+                  (id, variant_w, tenant_id, content_type, bytes)
+               SELECT $1, $2, $3, $4, $5
+                WHERE EXISTS (SELECT 1 FROM kinetic_block_images WHERE id = $1 AND tenant_id = $3)
+               ON CONFLICT (id, variant_w) DO UPDATE
+                  SET content_type = EXCLUDED.content_type, bytes = EXCLUDED.bytes"#,
+        )
+        .bind(id)
+        .bind(w as i32)
+        .bind(tenant_id)
+        .bind(content_type)
+        .bind(&bytes)
+        .execute(&state.pool)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(AppError::NotFound("Image not found".into()));
+        }
+        return Ok(Json(json!({
+            "id": id,
+            "w": w,
+            "url": format!("/api/v1/public/block-image/{id}?w={w}"),
+        })));
+    }
+
     let id = Uuid::new_v4();
     sqlx::query(
         r#"INSERT INTO kinetic_block_images
@@ -100,65 +157,6 @@ pub async fn upload(
         "url": format!("/api/v1/public/block-image/{id}"),
         "width": px(q.width),
         "height": px(q.height),
-    })))
-}
-
-/// `POST /api/v1/kinetic/block-images/:id?w=480` — store one SMALLER width for an image the caller
-/// already owns. A foreign id is a 404, exactly like every other scoped write in this app.
-pub async fn upload_variant(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Query(q): Query<UploadQuery>,
-    request: axum::extract::Request,
-) -> AppResult<Json<Value>> {
-    let tenant_id = tenant_of(&auth)?;
-    let Some(w) = q.w.filter(|w| (16..=8000).contains(w)) else {
-        return Err(AppError::BadRequest(
-            "Say which width this copy is, for example ?w=480".into(),
-        ));
-    };
-    let (content_type, bytes) = image_store::read_request_image(&state, &headers, request).await?;
-    let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM kinetic_block_images WHERE id = $1 AND tenant_id = $2",
-    )
-    .bind(id)
-    .bind(tenant_id)
-    .fetch_one(&state.pool)
-    .await?;
-    if count == 0 {
-        return Err(AppError::NotFound("Image not found".into()));
-    }
-    if count > MAX_VARIANTS {
-        return Err(AppError::UnprocessableEntity(
-            "That image already has every size this page needs.".into(),
-        ));
-    }
-    // Upsert on the composite key: re-uploading the same width REPLACES that copy (a re-picked
-    // picture at the same size must not leave two rows competing for the same srcset slot).
-    let res = sqlx::query(
-        r#"INSERT INTO kinetic_block_images
-              (id, variant_w, tenant_id, content_type, bytes)
-           SELECT $1, $2, $3, $4, $5
-            WHERE EXISTS (SELECT 1 FROM kinetic_block_images WHERE id = $1 AND tenant_id = $3)
-           ON CONFLICT (id, variant_w) DO UPDATE
-              SET content_type = EXCLUDED.content_type, bytes = EXCLUDED.bytes"#,
-    )
-    .bind(id)
-    .bind(w as i32)
-    .bind(tenant_id)
-    .bind(content_type)
-    .bind(&bytes)
-    .execute(&state.pool)
-    .await?;
-    if res.rows_affected() == 0 {
-        return Err(AppError::NotFound("Image not found".into()));
-    }
-    Ok(Json(json!({
-        "id": id,
-        "w": w,
-        "url": format!("/api/v1/public/block-image/{id}?w={w}"),
     })))
 }
 

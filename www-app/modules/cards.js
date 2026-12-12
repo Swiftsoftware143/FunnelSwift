@@ -804,15 +804,16 @@ function MFC(data){
   // widths with a canvas so the page can fetch the size that fits the phone it is on — and the
   // intrinsic width/height are stored with the block so the space is reserved before the bytes
   // arrive (no layout shift).
-  function mcPostImage(url, fd){
+  function mcImageHeaders(){
     var h={};
     if(typeof T!=="undefined"&&T) h.Authorization="Bearer "+T;
-    return fetch(url,{method:"POST",headers:h,body:fd}).then(function(r){
-      return r.text().then(function(t){
-        var j={}; try{ j=JSON.parse(t); }catch(e){}
-        if(!r.ok) throw new Error((j&&(j.error||j.message))||("Upload failed ("+r.status+")"));
-        return j;
-      });
+    return h;
+  }
+  function mcImageResult(r){
+    return r.text().then(function(t){
+      var j={}; try{ j=JSON.parse(t); }catch(e){}
+      if(!r.ok) throw new Error((j&&(j.error||j.message))||("Upload failed ("+r.status+")"));
+      return j;
     });
   }
   function mcCanvasAt(img,w,type){
@@ -837,7 +838,7 @@ function MFC(data){
     img.onload=function(){
       var W=img.naturalWidth||0, H=img.naturalHeight||0;
       var fd=new FormData(); fd.append("file",file,file.name);
-      mcPostImage("/api/v1/kinetic/block-images?width="+W+"&height="+H,fd).then(function(r){
+      fetch("/api/v1/kinetic/block-images"+"?width="+W+"&height="+H,{method:"POST",headers:mcImageHeaders(),body:fd}).then(mcImageResult).then(function(r){
         var entries=[], chain=Promise.resolve();
         [480,960,1440].forEach(function(w){
           if(!(w<W-40)) return;
@@ -845,7 +846,7 @@ function MFC(data){
             return mcCanvasAt(img,w,file.type).then(function(blob){
               if(!blob) return;
               var vfd=new FormData(); vfd.append("file",blob,file.name||"picture.jpg");
-              return mcPostImage("/api/v1/kinetic/block-images/"+r.id+"?w="+w,vfd).then(function(vr){
+              return fetch("/api/v1/kinetic/block-images"+"?of="+r.id+"&w="+w,{method:"POST",headers:mcImageHeaders(),body:vfd}).then(mcImageResult).then(function(vr){
                 if(vr&&vr.url) entries.push(vr.url+" "+w+"w");
               });
             });

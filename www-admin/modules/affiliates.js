@@ -15,12 +15,35 @@ function fsRateOk(text) {
 const FS_RATE_SENTENCE = ' must be a number with up to 4 decimal places, for example 12.3456';
 
 // ── AFFILIATES (Super Admin only) ──
+function fsBookCard(b) {
+  if (!b) return '';
+  const rows = (b.rows || []).slice(0, 25).map(r => `<tr>
+        <td>${x(r.affiliate_name || r.affiliate_email || '-')}</td>
+        <td>${x(r.product_name || '-')}</td>
+        <td>${x(r.status || '')}</td>
+        <td style="text-align:right">${x(r.currency || 'USD')} ${Number(r.amount || 0).toFixed(2)}</td>
+        <td>${formatDate(r.recorded_at)}</td>
+      </tr>`).join('');
+  const totals = (b.totals || []).map(t => `${x(t.currency || 'USD')} ${Number(t.total || 0).toFixed(2)} ${x(t.status || '')}`).join(' \u00b7 ');
+  return `<div class="card" style="margin-top:16px">
+    <div class="card-header" style="padding:0 0 8px"><h3 style="font-size:15px;font-weight:700">${x(b.label || '')}</h3><span style="font-size:12px;color:#64748b">${totals || 'No commission booked yet'}</span></div>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Affiliate</th><th>Offer</th><th>Status</th><th style="text-align:right">Amount</th><th>Recorded</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="5" style="text-align:center;color:#94a3b8">Nothing booked in this book yet.</td></tr>'}</tbody>
+    </table></div>
+  </div>`;
+}
+
 async function renderAffiliates() {
   if (!isSuperAdmin()) return `<div class="empty"><div class="icon">🔒</div><div class="title">Access Denied</div><div class="desc">Only super admins can manage affiliates.</div></div>`;
 
   let items = [];
   try { items = await api('/affiliates'); } catch(e) { items = []; }
   if (!Array.isArray(items)) items = items.data || items.affiliates || [];
+  // The operator's TWO BOOKS (kanban t_ef7052c9, wired here by t_b89dfb6b): a partner offer's
+  // money is funded by the partner, so a payout run reconciles per book. Read-only.
+  let books = null;
+  try { books = await api('/admin/affiliate-ledger'); } catch (e) { books = null; }
 
   return `<div>
     <div class="card-header" style="padding:0;margin-bottom:20px">
@@ -42,6 +65,8 @@ async function renderAffiliates() {
         <td style="white-space:nowrap"><button class="btn btn-secondary btn-xs" onclick="window._affCommissions('${a.id}')">Commissions</button> <button class="btn btn-secondary btn-xs" onclick="window._editAffiliate('${a.id}')">Edit</button></td>
       </tr>`).join('')}</tbody>
     </table></div></div>
+    ${fsBookCard(books && books.in_house)}
+    ${fsBookCard(books && books.third_party)}
   </div>`;
 }
 function bindAffiliates() {

@@ -742,13 +742,13 @@ mod tests {
             // both PRIVATE — `GET /api/v1/affiliate/ledger` (the signed-in affiliate's own two
             // books) and `GET /api/v1/admin/affiliate-ledger` (the operator's, admin-gated). Each
             // takes its identity from the session or the admin flag, never from a body argument.
-            // 2026-12-12 (kanban t_b89dfb6b, the kinetic builder): +4 mounted API routes — three
-            // PRIVATE (`GET /api/v1/kinetic/block-palette`, `POST /api/v1/kinetic/block-images`,
-            // `POST /api/v1/kinetic/block-images/:id`: the palette read and the two upload arms,
-            // every one scoped by the caller's own workspace) and one PUBLIC
-            // (`GET /api/v1/public/block-image/:id`, the `<img src>` on a public card page: an
-            // unguessable uuid and a picture its owner published).
-            (287, 287, 262, 30, 3, 229, 25),
+            // 2026-12-12 (kanban t_b89dfb6b, the kinetic builder): +3 mounted API routes — two
+            // PRIVATE (`GET /api/v1/kinetic/block-palette` and `POST /api/v1/kinetic/block-images`:
+            // the palette read and the ONE upload route, whose `&of=` arm stores a smaller width of
+            // an image the caller already owns; both scoped by the caller's own workspace) and one
+            // PUBLIC (`GET /api/v1/public/block-image/:id`, the `<img src>` on a public card page:
+            // an unguessable uuid and a picture its owner published).
+            (286, 286, 261, 30, 3, 228, 25),
             "the census in the module docs no longer matches the router"
         );
     }

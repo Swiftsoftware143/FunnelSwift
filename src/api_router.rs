@@ -1550,10 +1550,6 @@ pub fn create_router(
             post(block_image_handler::upload),
         )
         .route(
-            "/api/v1/kinetic/block-images/:id",
-            post(block_image_handler::upload_variant),
-        )
-        .route(
             "/api/v1/kinetic/templates",
             get(theme_endpoint::list_templates),
         )
