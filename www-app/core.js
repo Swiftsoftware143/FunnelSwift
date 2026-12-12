@@ -394,7 +394,7 @@ if(window.FSReturnPath && window.FSReturnPath()){
         $("rb").innerHTML=((u.plan_name&&String(u.plan_name).trim())?'<span class="badge bb">'+X(String(u.plan_name).trim())+'</span>':'')
           +(u.is_admin?' <span class="badge bg">Admin</span>':'');
         renderAvatar();
-        if(!u.is_admin){$("adm-sec").style.display="none";$("adm-links").style.display="none";}var _own=u.is_admin||((u.role||"").toLowerCase()==="owner")||((u.role||"").toLowerCase()==="admin");if(!_own){document.querySelectorAll('[data-tab="affiliates"],[data-tab="myaff"],[data-tab="aff"]').forEach(function(a){a.style.display="none";});}
+        if(!u.is_admin){$("adm-sec").style.display="none";$("adm-links").style.display="none";}var _r=(u.role||"").toLowerCase(),_own=u.is_admin||_r==="owner"||_r==="account_owner"||_r==="admin"||_r==="company_admin"||_r==="user";if(!_own){document.querySelectorAll('[data-tab="affiliates"],[data-tab="myaff"],[data-tab="aff"]').forEach(function(a){a.style.display="none";});}
         /* The status note (from the public lookup) and this tier line (from /auth/me) come from two
            async sources that can land in either order; checkout-return.js keeps a slot per line so
            neither can erase the other. */
@@ -419,7 +419,7 @@ else if(T){
       $("rb").innerHTML=((u.plan_name&&String(u.plan_name).trim())?'<span class="badge bb">'+X(String(u.plan_name).trim())+'</span>':'')
         +(u.is_admin?' <span class="badge bg">Admin</span>':'');
       renderAvatar();
-      if(!u.is_admin){$("adm-sec").style.display="none";$("adm-links").style.display="none";}var _own=u.is_admin||((u.role||"").toLowerCase()==="owner")||((u.role||"").toLowerCase()==="admin");if(!_own){document.querySelectorAll('[data-tab="affiliates"],[data-tab="myaff"],[data-tab="aff"]').forEach(function(a){a.style.display="none";});}
+      if(!u.is_admin){$("adm-sec").style.display="none";$("adm-links").style.display="none";}var _r=(u.role||"").toLowerCase(),_own=u.is_admin||_r==="owner"||_r==="account_owner"||_r==="admin"||_r==="company_admin"||_r==="user";if(!_own){document.querySelectorAll('[data-tab="affiliates"],[data-tab="myaff"],[data-tab="aff"]').forEach(function(a){a.style.display="none";});}
       /* The answer to a support request is EMAILED to the person who asked (cron 2026-11-06), and
          that mail links here as /app#support — one click must open the screen the message is
          about, not the dashboard three tabs away with no sign of the answer. Any other hash keeps
