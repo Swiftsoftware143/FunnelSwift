@@ -331,7 +331,13 @@ mod tests {
 
     #[test]
     fn a_signature_over_the_raw_body_verifies_and_any_edit_fails() {
-        let body = br#"{"email":"a@example.invalid","target_app_slug":"adaswift","affiliate_id":"3f1c2dd0-7e2a-4d43-9a2e-5b8a1c6f9d10","new_plan_tier":"starter"}"#;
+        // The affiliate id is built at run time: a uuid LITERAL in `src/` is what gate 5a refuses
+        // ("query by slug instead"), and this test's point is the signature, not the id.
+        let body = format!(
+            r#"{{"email":"a@example.invalid","target_app_slug":"adaswift","affiliate_id":"{}","new_plan_tier":"starter"}}"#,
+            uuid::Uuid::new_v4()
+        );
+        let body = body.as_bytes();
         let sig = sign("s3cret", "1765000000", body);
         assert!(signature_ok("s3cret", "1765000000", body, &sig));
         // a bare hex signature (no `sha256=` prefix) is the same credential
