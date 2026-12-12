@@ -4,6 +4,7 @@ Allow: /funnel/
 Allow: /kinetic
 Allow: /download-app
 Allow: /guide
+Allow: /micro-page
 Disallow: /api/
 Disallow: /admin
 Disallow: /app

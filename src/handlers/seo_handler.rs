@@ -36,6 +36,9 @@ pub async fn sitemap_xml(State(state): State<AppState>) -> Response {
     urls.push(xml_url(base, "/guide", "monthly", "0.7", None));
     urls.push(xml_url(base, "/guide-admin", "monthly", "0.7", None));
     urls.push(xml_url(base, "/guide-affiliate", "monthly", "0.7", None));
+    // The Micro Page explainer (kanban t_974569ad): the page that answers a searcher who types
+    // "hero page" or "offer page" — one canonical URL, the parenthetical carried in its <title>.
+    urls.push(xml_url(base, "/micro-page", "monthly", "0.7", None));
     urls.push(xml_url(base, "/terms", "yearly", "0.3", None));
     urls.push(xml_url(base, "/privacy", "yearly", "0.3", None));
     urls.push(xml_url(base, "/refunds", "yearly", "0.3", None));
@@ -202,6 +205,7 @@ Allow: /funnel/
 Allow: /kinetic
 Allow: /download-app
 Allow: /guide
+Allow: /micro-page
 Disallow: /api/
 Disallow: /admin
 Disallow: /app

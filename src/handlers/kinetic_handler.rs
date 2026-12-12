@@ -3273,10 +3273,25 @@ pub async fn render_card(
         &raw_bio
     };
     let og_desc = html_escape(&if described.trim().is_empty() {
-        format!(
-            "{} — a digital business card. Save the contact, send a message, or open the website.",
-            raw_title.trim()
-        )
+        // Type-aware neutral sentence (kanban t_974569ad): a card with no description at all must
+        // still ship a sensible one-liner that names what the page IS, never a generic filler.
+        // A micro page names the phrase once; the other types keep their own shape.
+        let neutral_type = crate::card_types::canonical(page_template_type.as_str())
+            .unwrap_or(page_template_type.as_str());
+        match neutral_type {
+            crate::card_types::MICRO_PAGE => format!(
+                "{} — a micro page. A single focused page (hero or offer style) that sends a visitor to one action.",
+                raw_title.trim()
+            ),
+            "bio_link" => format!(
+                "{} — a bio link. All the links, in one place.",
+                raw_title.trim()
+            ),
+            _ => format!(
+                "{} — a digital business card. Save the contact, send a message, or open the website.",
+                raw_title.trim()
+            ),
+        }
     } else {
         meta_summary(described, 160)
     });

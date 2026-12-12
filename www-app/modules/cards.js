@@ -1050,6 +1050,11 @@ function MFC(data){
   // ff(label, control) takes a READY-MADE control. MF(label,id,…) builds the field itself, so
   // handing it this element made `<input id="[object HTMLSelectElement]">` and dropped the select.
   p0.appendChild(ff("Template Type",ts));
+  // "What is a Micro Page?" links the picker to the public explainer so the type choice is not an
+  // orphan control (kanban t_974569ad). New tab; the explainer lives on the marketing host.
+  p0.appendChild(El("div",{style:"margin-top:-8px;margin-bottom:10px;font-size:11px"},
+    El("a",{href:"https://funnelswift.net/micro-page",target:"_blank",rel:"noopener",style:"color:#4f46e5"},
+      "What is a Micro Page?")));
   p0.appendChild(MF("Bio","mc-bio",c.bio||"","Bio / about section","textarea"));
   p0.appendChild(MF("Tagline","mc-tagline",c.tagline||"","Short headline"));
   p0.appendChild(MF("Meta Description","mc-meta",c.meta_description||"","SEO description","textarea"));

@@ -4,8 +4,8 @@ function LSEO(){
     var seo=(d&&typeof d==="object")?d:{};
     var fields=[
       {k:"site_name",l:"Site Name",ph:"FunnelSwift",dc:"Shown in browser tabs & Open Graph"},
-      {k:"description",l:"Meta Description",ph:"Lead generation & affiliate marketing platform",dc:"155-160 chars. Appears in search results."},
-      {k:"keywords",l:"Meta Keywords",ph:"lead generation, affiliate marketing, CRM",dc:"Comma-separated."},
+      {k:"description",l:"Meta Description",ph:"Micro pages (hero & offer pages), bio links, and digital business cards for lead generation and affiliate marketing.",dc:"155-160 chars. Appears in search results."},
+      {k:"keywords",l:"Meta Keywords",ph:"micro page, hero page, offer page, bio link, digital business card, lead generation, affiliate marketing",dc:"Comma-separated."},
       {k:"og_image",l:"Open Graph Image URL",ph:"https://funnelswift.net/assets/og-banner.png",dc:"Shown when shared on Facebook/LinkedIn/Slack. 1200x630px."},
       {k:"twitter_handle",l:"Twitter/X Handle",ph:"@funnelswift",dc:"Twitter card attribution (include @)."},
       {k:"google_analytics",l:"Google Analytics ID",ph:"G-XXXXXXXXXX",dc:"GA4 or Universal Analytics tracking id; injected on every public card."},

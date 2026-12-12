@@ -5,6 +5,7 @@ Allow: /kinetic
 Allow: /download-app
 Allow: /guide
 Allow: /guide-affiliate.html
+Allow: /micro-page
 Disallow: /api/
 Disallow: /admin
 Disallow: /app
