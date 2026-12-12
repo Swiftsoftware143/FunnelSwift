@@ -123,6 +123,9 @@ def jwt_for(user_id, tenant_id, email, role="user"):
 
 def http(method, url, body: bytes, headers=None):
     req = urllib.request.Request(url, data=body, method=method)
+    # Cloudflare answers 1010 to urllib's default UA (measured on the public host); a normal UA is
+    # what any real client sends.
+    req.add_header("User-Agent", "FunnelSwift-affiliate-proof/1.0")
     for k, v in (headers or {}).items():
         req.add_header(k, v)
     try:
