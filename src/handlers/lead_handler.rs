@@ -62,6 +62,22 @@ pub struct LeadQuery {
     // the count answerable, and it is the same key the count is derived from, so the number and the
     // list behind it cannot drift.
     pub funnel_id: Option<String>,
+    /// LEAD BANK (kanban t_c9efd489): `affiliate=true` shows only leads who are affiliates,
+    /// `false` only non-affiliates, absent = all.
+    pub affiliate: Option<bool>,
+    /// LEAD BANK (kanban t_c9efd489): a tag NAME (the "interest"). Only leads carrying that name in
+    /// `leads.tags` are returned.
+    pub tag: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct LeadBankSummary {
+    /// Every lead across the programme (the lead bank's size).
+    pub total_leads: i64,
+    /// Every ACTIVE affiliate (the affiliate bank's size).
+    pub total_affiliates: i64,
+    /// Leads whose email matches an active affiliate (the overlap David decides from).
+    pub overlap: i64,
 }
 
 #[derive(Serialize)]
@@ -70,6 +86,9 @@ pub struct PaginatedLeads {
     pub total: i64,
     pub page: i64,
     pub per_page: i64,
+    /// The three live bank sizes, answered beside the paged list so the console paints them at the
+    /// top without a second request (kanban t_c9efd489).
+    pub summary: LeadBankSummary,
 }
 
 pub async fn list_leads(
@@ -126,6 +145,14 @@ pub async fn list_leads(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
+    // LEAD BANK (t_c9efd489): the affiliate flag filter and the interest (tag) filter.
+    let affiliate = query.affiliate;
+    let tag = query
+        .tag
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
 
     let total = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM leads
@@ -136,13 +163,17 @@ pub async fn list_leads(
                 OR phone ILIKE $2 ESCAPE '#' OR notes ILIKE $2 ESCAPE '#')
            AND ($3::text IS NULL OR stage = $3)
            AND ($4::text IS NULL OR source = $4)
-           AND ($5::text IS NULL OR custom_fields->>'funnel_id' = $5)",
+           AND ($5::text IS NULL OR custom_fields->>'funnel_id' = $5)
+           AND ($6::boolean IS NULL OR is_affiliate = $6)
+           AND ($7::text IS NULL OR COALESCE(tags, '[]'::jsonb) ? $7::text)",
     )
     .bind(tenant_id)
     .bind(&search)
     .bind(&stage)
     .bind(&source)
     .bind(&funnel_id)
+    .bind(affiliate)
+    .bind(&tag)
     .fetch_one(&state.pool)
     .await?;
 
@@ -156,24 +187,54 @@ pub async fn list_leads(
            AND ($3::text IS NULL OR stage = $3)
            AND ($4::text IS NULL OR source = $4)
            AND ($5::text IS NULL OR custom_fields->>'funnel_id' = $5)
+           AND ($6::boolean IS NULL OR is_affiliate = $6)
+           AND ($7::text IS NULL OR COALESCE(tags, '[]'::jsonb) ? $7::text)
          ORDER BY created_at DESC, id DESC
-         LIMIT $6 OFFSET $7",
+         LIMIT $8 OFFSET $9",
     )
     .bind(tenant_id)
     .bind(&search)
     .bind(&stage)
     .bind(&source)
     .bind(&funnel_id)
+    .bind(affiliate)
+    .bind(&tag)
     .bind(per_page)
     .bind(offset)
     .fetch_all(&state.pool)
     .await?;
+
+    // The three live bank sizes (t_c9efd489). `total_leads` and `overlap` are THIS workspace's (the
+    // lead bank screen lists one workspace); `total_affiliates` is the programme-wide roster the
+    // affiliate bank shows. The three are answered beside the list so the console paints them at the
+    // top without a second request.
+    let summary = LeadBankSummary {
+        total_leads: sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM leads WHERE tenant_id = $1",
+        )
+        .bind(tenant_id)
+        .fetch_one(&state.pool)
+        .await?,
+        total_affiliates: sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM affiliates \
+             WHERE is_active = true AND COALESCE(approval_status, 'active') = 'active'",
+        )
+        .fetch_one(&state.pool)
+        .await?,
+        overlap: sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM leads WHERE tenant_id = $1 AND is_affiliate = true",
+        )
+        .bind(tenant_id)
+        .fetch_one(&state.pool)
+        .await?,
+    };
 
     Ok(Json(PaginatedLeads {
         data: leads,
         total,
         page,
         per_page,
+        summary,
     }))
 }
 
@@ -330,10 +391,25 @@ pub async fn create_lead(
     };
     let outbox = crate::coreswift::lead_event(&state.pool, tenant_id, &outbox_lead).await;
 
+    // LEAD BANK (t_c9efd489): a lead captured with an email that already belongs to an ACTIVE
+    // affiliate is an affiliate the moment it lands — the badge is set at capture, not on a later
+    // re-approve. Read before the capture transaction (a read must not live inside the write tx).
+    let is_affiliate: bool = match email.as_deref() {
+        Some(e) => sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM affiliates \
+              WHERE lower(email) = $1 AND is_active = true AND COALESCE(approval_status, 'active') = 'active')",
+        )
+        .bind(e.trim().to_lowercase())
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or(false),
+        None => false,
+    };
+
     let mut tx = state.pool.begin().await?;
     sqlx::query(
-        r#"INSERT INTO leads (id, tenant_id, first_name, last_name, name, email, phone, company, source, stage, tags, custom_fields, notes, assigned_to, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE(NULLIF(TRIM($10), ''), 'New'), $11, $12, $13, $14, $15)"#,
+        r#"INSERT INTO leads (id, tenant_id, first_name, last_name, name, email, phone, company, source, stage, tags, custom_fields, notes, assigned_to, created_by, is_affiliate)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE(NULLIF(TRIM($10), ''), 'New'), $11, $12, $13, $14, $15, $16)"#,
     )
     .bind(lead_id)
     .bind(tenant_id)
@@ -350,6 +426,7 @@ pub async fn create_lead(
     .bind(req.notes.as_deref().map(crate::security::lead_fields::strip_nul))
     .bind(req.assigned_to)
     .bind(created_by)
+    .bind(is_affiliate)
     .execute(&mut *tx)
     .await?;
     if let crate::coreswift::LeadEvent::Body { body, note } = &outbox {
@@ -403,6 +480,7 @@ pub async fn create_lead(
             &[],
             "lead_create",
             probe_harness.as_deref(),
+            Uuid::parse_str(&auth.user_id).ok(),
         )
         .await?;
     }
@@ -765,6 +843,12 @@ pub async fn update_lead(
     .execute(&state.pool)
     .await?;
 
+    // LEAD BANK (t_c9efd489): the affiliate badge follows the email, so an email change re-derives
+    // is_affiliate from the live affiliate table instead of carrying a stale flag.
+    if let Some(ref e) = email {
+        crate::tag_logic::sync_lead_affiliate_flag(&state.pool, e).await?;
+    }
+
     // kanban t_d4ce013c: the same `tag_ids` hole as `create_lead`, on the served modal's Save
     // (PUT /api/v1/leads/:id). The UPDATE above rebinds the STORED `tags` value — the served modal
     // sends no `tags` key, and the `.or(existing.tags)` guard from t_2f2c184b keeps a populated
@@ -782,6 +866,7 @@ pub async fn update_lead(
             &[],
             "lead_update",
             probe_harness.as_deref(),
+            Uuid::parse_str(&auth.user_id).ok(),
         )
         .await?;
     }
@@ -1188,6 +1273,7 @@ async fn resolve_tag_ids(
 /// a thin wrapper over this, so its behaviour is unchanged for a caller that sends only `tags`.
 ///
 /// Returns the lead's final tag list and how many rule actions fired.
+#[allow(clippy::too_many_arguments)]
 async fn apply_lead_tags(
     state: &AppState,
     tenant_id: Uuid,
@@ -1197,6 +1283,8 @@ async fn apply_lead_tags(
     triggered_by: &str,
     // The caller's `X-Swift-Harness` marker, carried through to the cross-app sync below.
     probe_harness: Option<&str>,
+    // WHO set the tag (the caller's user account), for the attribution triad (t_c9efd489).
+    tagged_by: Option<Uuid>,
 ) -> AppResult<(Vec<String>, usize)> {
     // Get current lead tags.
     // `leads.tags` is NULLABLE and 42 of the 53 live rows carry NULL (measured 2026-09-25,
@@ -1335,6 +1423,7 @@ async fn apply_lead_tags(
         req_tags,
         &removed_tags,
         triggered_by,
+        tagged_by,
     )
     .await?;
 
@@ -1539,6 +1628,7 @@ pub async fn assign_lead_tags(
         &req.remove,
         &triggered_by,
         probe_harness.as_deref(),
+        Uuid::parse_str(&auth.user_id).ok(),
     )
     .await?;
 

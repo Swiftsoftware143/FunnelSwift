@@ -136,12 +136,13 @@ pub async fn approve_affiliate(
     require_admin(&auth)?;
     let reviewer: Option<Uuid> = Uuid::parse_str(&auth.user_id).ok();
 
-    let row =
-        sqlx::query_as::<_, (String, String)>("SELECT name, email FROM affiliates WHERE id = $1")
-            .bind(&id)
-            .fetch_optional(&state.pool)
-            .await?
-            .ok_or_else(|| AppError::NotFound("Affiliate not found".into()))?;
+    let row = sqlx::query_as::<_, (String, String, Uuid)>(
+        "SELECT name, email, tenant_id FROM affiliates WHERE id = $1",
+    )
+    .bind(&id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Affiliate not found".into()))?;
 
     sqlx::query(
         "UPDATE affiliates SET \
@@ -156,6 +157,11 @@ pub async fn approve_affiliate(
     .bind(reviewer)
     .execute(&state.pool)
     .await?;
+
+    // LEAD BANK (t_c9efd489): an approved affiliate is one lead, flagged. Ensure the lead exists (by
+    // email, across tenants — "one person, one record") and set the badge on every matching lead.
+    let _ = crate::tag_logic::ensure_affiliate_lead(&state.pool, row.2, &row.0, &row.1).await;
+    let _ = crate::tag_logic::sync_lead_affiliate_flag(&state.pool, &row.1).await;
 
     let outcome = sync_affiliate(&state.pool, &id, &row.0, &row.1).await;
 
@@ -187,6 +193,13 @@ pub async fn reject_affiliate(
         .filter(|s| !s.is_empty())
         .unwrap_or("(no reason given)");
 
+    // LEAD BANK (t_c9efd489): rejecting de-activates the affiliate, so any lead flagged by this email
+    // must lose the badge (unless another ACTIVE affiliate shares it).
+    let email: Option<String> = sqlx::query_scalar("SELECT email FROM affiliates WHERE id = $1")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?;
+
     let affected = sqlx::query(
         "UPDATE affiliates SET \
            approval_status = 'rejected', \
@@ -205,6 +218,10 @@ pub async fn reject_affiliate(
 
     if affected == 0 {
         return Err(AppError::NotFound("Affiliate not found".into()));
+    }
+
+    if let Some(ref e) = email {
+        let _ = crate::tag_logic::sync_lead_affiliate_flag(&state.pool, e).await;
     }
 
     Ok(Json(json!({

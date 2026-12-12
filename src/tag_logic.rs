@@ -260,6 +260,7 @@ pub async fn apply_sold_to_tenant_leads(
             std::slice::from_ref(&sold_tag_name),
             &to_remove,
             "plan_upgrade",
+            None,
         )
         .await?;
 
@@ -332,20 +333,82 @@ pub async fn log_tag_change(
     added_tags: &[String],
     removed_tags: &[String],
     triggered_by: &str,
+    tagged_by: Option<Uuid>,
 ) -> std::result::Result<(), AppError> {
     sqlx::query(
-        r#"INSERT INTO tag_change_log (tenant_id, lead_id, added_tags, removed_tags, triggered_by)
-           VALUES ($1, $2, $3::jsonb, $4::jsonb, $5)"#,
+        r#"INSERT INTO tag_change_log (tenant_id, lead_id, added_tags, removed_tags, triggered_by, tagged_by)
+           VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, $6)"#,
     )
     .bind(tenant_id)
     .bind(lead_id)
     .bind(serde_json::to_value(added_tags).unwrap_or_default())
     .bind(serde_json::to_value(removed_tags).unwrap_or_default())
     .bind(triggered_by)
+    .bind(tagged_by)
     .execute(pool)
     .await?;
 
     Ok(())
+}
+
+/// LEAD BANK (kanban t_c9efd489): keep `leads.is_affiliate` true to the live affiliate table for one
+/// email. A lead is an affiliate exactly when an ACTIVE affiliate row carries the same (normalised)
+/// address — the "one person, one record" link. Called on approve/reject and on a lead email change.
+pub async fn sync_lead_affiliate_flag(
+    pool: &PgPool,
+    email: &str,
+) -> std::result::Result<bool, AppError> {
+    let norm = email.trim().to_lowercase();
+    let is_affiliate: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM affiliates \
+          WHERE lower(email) = $1 AND is_active = true AND COALESCE(approval_status, 'active') = 'active')",
+    )
+    .bind(&norm)
+    .fetch_one(pool)
+    .await?;
+
+    sqlx::query("UPDATE leads SET is_affiliate = $1, updated_at = NOW() WHERE lower(email) = $2")
+        .bind(is_affiliate)
+        .bind(&norm)
+        .execute(pool)
+        .await?;
+
+    Ok(is_affiliate)
+}
+
+/// LEAD BANK (kanban t_c9efd489): every approved affiliate is a lead — one record, flagged. Returns
+/// the existing lead id when one already carries the email (any tenant; "one person, one record"),
+/// otherwise creates the lead in the affiliate's own tenant with `source = 'affiliate'`.
+pub async fn ensure_affiliate_lead(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    name: &str,
+    email: &str,
+) -> std::result::Result<Uuid, AppError> {
+    let norm = email.trim().to_lowercase();
+    if let Some(id) = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM leads WHERE lower(email) = $1 ORDER BY created_at ASC LIMIT 1",
+    )
+    .bind(&norm)
+    .fetch_optional(pool)
+    .await?
+    {
+        return Ok(id);
+    }
+
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO leads (id, tenant_id, name, email, source, status, stage, is_affiliate) \
+         VALUES ($1, $2, $3, $4, 'affiliate', 'new', 'New', true)",
+    )
+    .bind(id)
+    .bind(tenant_id)
+    .bind(name)
+    .bind(&norm)
+    .execute(pool)
+    .await?;
+
+    Ok(id)
 }
 
 /// Attribute affiliate commissions when a lead is tagged with a system tag that is

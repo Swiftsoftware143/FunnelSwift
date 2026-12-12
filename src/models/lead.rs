@@ -25,6 +25,12 @@ pub struct Lead {
     pub status: Option<String>,
     pub stage: Option<String>,
     pub source: Option<String>,
+    /// LEAD BANK (kanban t_c9efd489): true when this lead's email matches an ACTIVE affiliate — the
+    /// email match is the "one person, one record" link (approving an affiliate flags the lead, it
+    /// never inserts a second person). Maintained by `tag_logic::sync_lead_affiliate_flag` and the
+    /// lead write paths; migration 180 adds the column and backfills it.
+    #[serde(default)]
+    pub is_affiliate: bool,
     pub tags: Option<serde_json::Value>,
     pub notes: Option<String>,
     pub assigned_to: Option<Uuid>,

@@ -915,6 +915,11 @@ async function renderLeads() {
   // The funnel list is already served (`GET /funnels`, the same call the Funnels screen makes), so
   // the names cost one request and no schema change.
   const funnelFilter = (STATE.leadsFunnel || '').trim();
+  // LEAD BANK (t_c9efd489): the affiliate badge filter, the source filter and the interest (tag)
+  // filter — all server-side like the funnel picker.
+  const affFilter = (STATE.leadsAffiliate || '').trim();
+  const srcFilter = (STATE.leadsSource || '').trim();
+  const tagFilter = (STATE.leadsTag || '').trim();
   let funnels = [];
   try {
     const fr = await api('/funnels');
@@ -926,9 +931,14 @@ async function renderLeads() {
   try {
     payload = await api('/leads?per_page=' + per + '&page=' + page +
       (term ? '&search=' + encodeURIComponent(term) : '') +
-      (funnelFilter ? '&funnel_id=' + encodeURIComponent(funnelFilter) : ''));
+      (funnelFilter ? '&funnel_id=' + encodeURIComponent(funnelFilter) : '') +
+      (affFilter ? '&affiliate=' + (affFilter === 'yes' ? 'true' : 'false') : '') +
+      (srcFilter ? '&source=' + encodeURIComponent(srcFilter) : '') +
+      (tagFilter ? '&tag=' + encodeURIComponent(tagFilter) : ''));
   } catch (e) { payload = { data: [], total: 0 }; }
   let leads = Array.isArray(payload) ? payload : (payload.data || payload.leads || []);
+  // LEAD BANK (t_c9efd489): the three live bank sizes, answered by the list endpoint.
+  const summary = (payload && payload.summary) || {};
   // THE CRM OUTCOME IS ON THE ROW (2026-11-28). `coreswift::record_sync` has written
   // `leads.coreswift_sync_status` / `_detail` / `_synced_at` since migration 152 with the note "the
   // customer opens the lead, not the app log", and this console read none of them — so the dashboard
@@ -951,6 +961,11 @@ async function renderLeads() {
   await loadLeadTeam();
 
   return `<div>
+    <div style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap">
+      <div class="stat-card"><div class="stat-value">${x(summary.total_leads ?? total)}</div><div class="stat-label">Leads</div></div>
+      <div class="stat-card"><div class="stat-value">${x(summary.total_affiliates ?? 0)}</div><div class="stat-label">Affiliates</div></div>
+      <div class="stat-card"><div class="stat-value">${x(summary.overlap ?? 0)}</div><div class="stat-label">Affiliate leads (overlap)</div></div>
+    </div>
     <div class="card-header" style="padding:0;margin-bottom:20px">
       <h1 style="font-size:22px;font-weight:700">Leads</h1>
       <div class="btn-group">
@@ -958,24 +973,28 @@ async function renderLeads() {
         <input type="file" id="import-leads-file" accept=".csv,text/csv" style="display:none">
         <button class="btn btn-secondary btn-sm" id="import-leads-btn">📤 Import CSV</button>
         <button class="btn btn-secondary btn-sm" id="export-leads-btn">📥 Export CSV</button>
+        <select class="input" id="lead-aff-filter" aria-label="Filter leads by affiliate status" title="Show only affiliates, or only non-affiliates" style="width:170px"><option value="">All leads</option><option value="yes"${affFilter === 'yes' ? ' selected' : ''}>🤝 Affiliates only</option><option value="no"${affFilter === 'no' ? ' selected' : ''}>Non-affiliates</option></select>
+        <input class="input" id="lead-source-filter" aria-label="Filter leads by source" placeholder="Source…" title="Show only leads from one source" style="width:140px" value="${x(srcFilter)}">
+        <input class="input" id="lead-tag-filter" aria-label="Filter leads by interest" placeholder="Interest (tag)…" title="Show only leads interested in one tag" style="width:150px" value="${x(tagFilter)}">
         ${funnels.length ? `<select class="input" id="lead-funnel-filter" aria-label="Filter leads by funnel" title="Show only the leads one funnel captured" style="width:190px"><option value="">All funnels</option>${funnels.map(function (f) { return `<option value="${x(f.id)}"${funnelFilter === f.id ? ' selected' : ''}>${x(f.name || 'Funnel')}</option>`; }).join('')}</select>` : ''}
         <button class="btn btn-primary btn-sm" id="add-lead-btn">+ Add Lead</button>
       </div>
     </div>
     <div class="card">
       <div class="table-wrap"><table class="table">
-        <thead><tr><th>Name</th><th>Email</th><th>Source</th><th>Stage</th><th>Owner</th><th>Tags</th>${anySync ? '<th title="Whether this lead reached CoreSwift CRM">CRM</th>' : ''}<th>Created</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Name</th><th>Email</th><th>Source</th><th>Affiliate</th><th>Stage</th><th>Owner</th><th>Tags</th>${anySync ? '<th title="Whether this lead reached CoreSwift CRM">CRM</th>' : ''}<th>Created</th><th>Actions</th></tr></thead>
         <tbody id="leads-tbody">${leads.map(l=>`<tr>
           <td><strong>${x(l.name||l.full_name||'-')}</strong></td>
           <td>${x(l.email||'-')}</td>
           <td>${(() => { const fid = l.custom_fields && l.custom_fields.funnel_id; const nm = fid && funnelName[fid]; return nm ? `<span class="badge badge-blue" title="Captured on this funnel's public page">🧲 ${x(nm)}</span>` : `<span class="badge badge-blue">${x(l.source||'direct')}</span>`; })()}</td>
+          <td>${l.is_affiliate ? '<span class="badge badge-purple" title="This lead is an approved affiliate">🤝 Affiliate</span>' : '<span style="color:var(--muted);font-size:11px">—</span>'}</td>
           <td>${leadStageCell(l)}</td>
           <td>${leadOwnerCell(l)}</td>
           <td>${(l.tags||[]).map(t=>`<span class="badge badge-green">${x(t.name||t)}</span>`).join(' ')}</td>
           ${anySync ? `<td>${crmCell(l)}</td>` : ''}
           <td>${formatDate(l.created_at)}</td>
           <td><button class="btn btn-secondary btn-xs" onclick="window._editLead('${l.id}')">Edit</button></td>
-        </tr>`).join('') || `<tr><td colspan="${anySync ? 9 : 8}" style="text-align:center;color:var(--muted)">${term ? 'No lead matches that search.' : 'No leads yet — add one, or import a CSV.'}</td></tr>`}</tbody>
+        </tr>`).join('') || `<tr><td colspan="${anySync ? 10 : 9}" style="text-align:center;color:var(--muted)">${term || affFilter || srcFilter || tagFilter || funnelFilter ? 'No lead matches those filters.' : 'No leads yet — add one, or import a CSV.'}</td></tr>`}</tbody>
       </table></div>
       <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 4px">
         <span style="font-size:13px;color:var(--muted)">Showing ${from}–${to} of ${total}${term ? ' matching "' + x(term) + '"' : ''}${funnelFilter ? ' in “' + x(funnelName[funnelFilter] || 'this funnel') + '” — the picker above clears it' : ''}</span>
@@ -1118,6 +1137,25 @@ function bindLeads() {
     STATE.leadsFunnel = this.value || '';
     STATE.leadsPage = 1;
     renderApp();
+  });
+  // LEAD BANK (t_c9efd489): the three bank filters (affiliate badge, source, interest) — server-side
+  // like the funnel picker, debounced for the two text boxes, and each returns to page 1.
+  document.getElementById('lead-aff-filter')?.addEventListener('change', function () {
+    STATE.leadsAffiliate = this.value || '';
+    STATE.leadsPage = 1;
+    renderApp();
+  });
+  let srcTimer = null;
+  document.getElementById('lead-source-filter')?.addEventListener('input', function () {
+    const v = this.value;
+    clearTimeout(srcTimer);
+    srcTimer = setTimeout(() => { STATE.leadsSource = v; STATE.leadsPage = 1; renderApp(); }, 350);
+  });
+  let tagTimer = null;
+  document.getElementById('lead-tag-filter')?.addEventListener('input', function () {
+    const v = this.value;
+    clearTimeout(tagTimer);
+    tagTimer = setTimeout(() => { STATE.leadsTag = v; STATE.leadsPage = 1; renderApp(); }, 350);
   });
   document.getElementById('leads-prev')?.addEventListener('click', () => {
     STATE.leadsPage = Math.max(1, (STATE.leadsPage || 1) - 1);
