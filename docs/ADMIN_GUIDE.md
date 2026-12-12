@@ -500,6 +500,19 @@ This map is authoritative. Defined in `kinetic_handler.rs` (`resolve_canonical_u
   rename costs one hop (302 is deliberate — a retired address may be claimed again later)
 - The sitemap, the saved contact (vCard) and the QR code all print the same short address
 
+**Demo host (`demo.kntcrd.com`)** — the predictable address David shares to onboard prospects,
+e.g. `https://demo.kntcrd.com/k/demo-popup-form`. Canonical is `demo.kntcrd.com` (no `www`); the
+host serves every card path the same way as the other card hosts (`/k/<slug>` 301 → `/<slug>` 200).
+
+**Rule for a demo card** (kanban t_d5896f32): a demo is created in the **admin workspace**
+("Swift Admin's Workspace") with slug prefixed `demo-`, `is_active = true`, and a title starting
+`Demo —` (e.g. "Demo — Pop-up lead form") so nobody mistakes it for a live customer page. Keep the
+slug stable once a link has been shared — never rename a demo card that is already in a QR code or
+an email. `demo` is a **reserved** subdomain (like `www`/`admin`), so no customer workspace can
+claim `demo.kntcrd.com`; the demo card resolves by slug and lives only in the admin workspace.
+`www.demo.kntcrd.com` is **not** provisioned — a two-level subdomain the zone's wildcard
+certificate does not cover, and the `www`/apex distinction does not apply to a subdomain.
+
 ---
 
 ## SEO Settings (Admin → SEO tab)

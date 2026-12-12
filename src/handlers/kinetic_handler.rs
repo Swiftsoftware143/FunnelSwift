@@ -1961,7 +1961,7 @@ pub(crate) async fn normalize_subdomain(
     // Reserved names: hostnames that already mean something on kntcrd.com (or would break the
     // zone) must never be claimable by a tenant — otherwise a user could take `www`/`admin`
     // and shadow infrastructure hostnames.
-    const RESERVED: [&str; 27] = [
+    const RESERVED: [&str; 28] = [
         "www",
         "admin",
         "api",
@@ -1992,6 +1992,11 @@ pub(crate) async fn normalize_subdomain(
         "inbox",
         "pmail",
         "email",
+        // The demo host (kanban t_d5896f32): `demo.kntcrd.com` is the predictable address David
+        // shares to onboard prospects. A demo card lives in the admin workspace (slug prefix
+        // `demo-`, title prefix "Demo —"). Reserving the label means a customer workspace can
+        // never claim `demo` and shadow that address.
+        "demo",
     ];
     if RESERVED.contains(&val.as_str()) {
         return Err(AppError::Conflict(format!(
