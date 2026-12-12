@@ -382,9 +382,12 @@ fn lead_form_html(block: &Value, action: &str, index: usize, business_card: bool
 
     // POP-UP FORM (David, 2026-12-11). On a digital business card an inline form distorts the card's
     // fixed shape and reads as cheap, and on a phone it pushes the content down. The same block now
-    // renders as a button that opens the platform's native <dialog> - ESC and click-outside close come
-    // free, focus is contained, and no library is added. `display: "popup"` picks it; anything else
-    // keeps the inline form, so every stored block keeps rendering exactly as it did.
+    // renders as a button that opens the platform's native <dialog> - ESC closes it for free, focus is
+    // contained, and no library is added. A BACKDROP click does NOT come free: the native dialog only
+    // closes on a click that lands on the <dialog> element itself, so the element carries a one-line
+    // handler for it (measured: without it, a tap outside the sheet left it open). `display: "popup"`
+    // picks it; anything else keeps the inline form, so every stored block keeps rendering exactly as
+    // it did.
     // THE POP-UP IS THE DEFAULT (David, 2026-12-11), not an opt-in: it opens from a button, so it
     // costs the page no layout and works on a phone where a long inline form pushes the content
     // down. Only an explicit `display:"inline"` (or `popup:false`) asks for the inline form, and on
@@ -406,9 +409,14 @@ fn lead_form_html(block: &Value, action: &str, index: usize, business_card: bool
          .kdlg::backdrop{{background:#0f172a66}}\
          .kdlg-bar{{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 4px}}\
          .kdlg-t{{font-size:15px;font-weight:800}}\
-         .kdlg-x{{border:0;background:transparent;font-size:26px;line-height:1;padding:0 8px;cursor:pointer;opacity:.55}}\
+         .kdlg-x{{border:0;background:transparent;font-size:26px;line-height:1;padding:0;cursor:pointer;\
+         opacity:.55;width:44px;height:44px;display:flex;align-items:center;justify-content:center}}\
          .kdlg .kform{{padding:2px 16px calc(16px + env(safe-area-inset-bottom))}}\
          .kdlg .kform-title{{display:none}}\
+         /* 16px is the floor that stops iOS zooming the page when a field is focused (David, 2026-12-11). */\
+         .kdlg .kfield input,.kdlg .kfield textarea{{font-size:16px}}\
+         /* A full-width thumb target, at least 44px tall. */\
+         .kdlg .kbtn{{min-height:44px;width:100%}}\
          @media (min-width:640px){{.kdlg{{border-radius:18px;margin:auto}}}}\
          @media (prefers-reduced-motion:no-preference){{.kdlg[open]{{animation:kdlgin .18s ease-out}}}}\
          @keyframes kdlgin{{from{{transform:translateY(14px);opacity:.6}}to{{transform:none;opacity:1}}}}\
@@ -416,7 +424,8 @@ fn lead_form_html(block: &Value, action: &str, index: usize, business_card: bool
          <button type=\"button\" class=\"kblock kbtn kpop\" data-kc-open=\"{dlg}\" \
          onclick=\"var d=document.getElementById('{dlg}');if(d&&d.showModal){{d.showModal();}}else if(d){{d.setAttribute('open','');}}\">\
          {label}</button>\
-         <dialog class=\"kdlg\" id=\"{dlg}\" aria-label=\"{title}\">\
+         <dialog class=\"kdlg\" id=\"{dlg}\" aria-label=\"{title}\" \
+         onclick=\"if(event.target===this)this.close()\">\
          <div class=\"kdlg-bar\"><span class=\"kdlg-t\">{title}</span>\
          <button type=\"button\" class=\"kdlg-x\" aria-label=\"Close\" \
          onclick=\"this.closest('dialog').close()\">&times;</button></div>\
