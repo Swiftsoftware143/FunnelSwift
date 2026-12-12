@@ -331,12 +331,7 @@ pub async fn report_csv(
             .or_else(|| row.get("product_id"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        let money = |k: &str| -> String {
-            row.get(k)
-                .and_then(Value::as_f64)
-                .map(|v| format!("{:.4}", v))
-                .unwrap_or_else(|| "0.0000".into())
-        };
+        let money = |k: &str| -> String { money4(row.get(k)) };
         csv.push_str(&format!(
             "{},{},{},{},{},{},{},{},{},{}\n",
             csv_cell(&format!("{name} {id}")),
@@ -354,30 +349,12 @@ pub async fn report_csv(
     csv.push_str(&format!(
         "TOTAL,,,{},{},{},{},{},{},{}\n",
         t.get("purchases").and_then(Value::as_i64).unwrap_or(0),
-        t.get("gross")
-            .and_then(Value::as_f64)
-            .map(|v| format!("{:.4}", v))
-            .unwrap_or_else(|| "0.0000".into()),
-        t.get("commission")
-            .and_then(Value::as_f64)
-            .map(|v| format!("{:.4}", v))
-            .unwrap_or_else(|| "0.0000".into()),
-        t.get("pending")
-            .and_then(Value::as_f64)
-            .map(|v| format!("{:.4}", v))
-            .unwrap_or_else(|| "0.0000".into()),
-        t.get("reversed")
-            .and_then(Value::as_f64)
-            .map(|v| format!("{:.4}", v))
-            .unwrap_or_else(|| "0.0000".into()),
-        t.get("paid")
-            .and_then(Value::as_f64)
-            .map(|v| format!("{:.4}", v))
-            .unwrap_or_else(|| "0.0000".into()),
-        t.get("outstanding")
-            .and_then(Value::as_f64)
-            .map(|v| format!("{:.4}", v))
-            .unwrap_or_else(|| "0.0000".into()),
+        money4(t.get("gross")),
+        money4(t.get("commission")),
+        money4(t.get("pending")),
+        money4(t.get("reversed")),
+        money4(t.get("paid")),
+        money4(t.get("outstanding")),
     ));
     let mut res = Response::new(csv.into());
     res.headers_mut().insert(
@@ -397,6 +374,18 @@ fn csv_cell(s: &str) -> String {
     } else {
         s.to_string()
     }
+}
+
+/// A money value as a 4-decimal string, whether the JSON carried it as a number or an exact string
+/// (Decimal serializes as a string here, so exactness survives the CSV).
+fn money4(v: Option<&Value>) -> String {
+    let n = v.and_then(|v| {
+        v.as_str()
+            .and_then(|s| s.parse::<f64>().ok())
+            .or_else(|| v.as_f64())
+    });
+    n.map(|n| format!("{:.4}", n))
+        .unwrap_or_else(|| "0.0000".into())
 }
 
 /// `GET /api/v1/affiliate/report` — the affiliate's own line in the BY AFFILIATE view, and nothing
@@ -500,7 +489,15 @@ async fn by_affiliate(state: &AppState, q: &ReportQuery) -> Result<(Vec<Value>, 
 async fn by_product(state: &AppState, q: &ReportQuery) -> Result<(Vec<Value>, Value), AppError> {
     let rows = grouped_rows(state, q, PRODUCT_SQL).await?;
     let ledger_raw = raw_ledger(state, q).await?;
-    let totals = Totals::from_rows(&rows, Decimal::zero(), Some(ledger_raw)).json();
+    // Payouts are per-affiliate, not per-product, so a product row has no "paid" of its own — but
+    // the reconciliation footer must still show the SAME global paid as the other views, or the
+    // "two totals side by side" would disagree.
+    let paid_total: Decimal = paid_by_affiliate(state, q, None)
+        .await?
+        .values()
+        .copied()
+        .sum();
+    let totals = Totals::from_rows(&rows, paid_total, Some(ledger_raw)).json();
     let out = rows.iter().map(GroupRow::json).collect();
     Ok((out, totals))
 }
