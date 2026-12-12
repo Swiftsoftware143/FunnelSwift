@@ -408,6 +408,9 @@ html[data-theme="dark"] [style*="border-left:3px"]{border-left-color:#818cf8!imp
        tenant could not see who asked to stop, block an address that asked by phone, or read
        the provider's delivery-events address. A backend route with no UI is a defect. -->
   <a data-tab="donotmail" onclick="S('donotmail')">Do Not Mail</a>
+  <!-- kanban t_7addc695: the built-in GDPR screen — retention number, consent ledger, per-person
+       export/erasure. Every one of the four /api/v1/gdpr/* routes needs a screen (the UI-coverage rule). -->
+  <a data-tab="compliance" onclick="S('compliance')">Compliance</a>
   <a data-tab="lead-stages" onclick="S('lead-stages')">Lead Stages</a>
   <!-- cron 2026-11-06: GET|POST /api/v1/support-requests are live and tenant-scoped and NO console
        called them, while this app's own checkout and plan refusals tell the customer to "contact
@@ -494,6 +497,7 @@ html[data-theme="dark"] [style*="border-left:3px"]{border-left-color:#818cf8!imp
 <script src="/modules/team.min.js?v=20261205u"></script>
 <script src="/modules/workspaces.min.js?v=20261205u"></script>
 <script src="/modules/do-not-mail.min.js?v=20261205u"></script>
+<script src="/modules/compliance.min.js?v=20261212gdpr"></script>
 <script src="/upgrade.js?v=20261123a"></script>
 
 <script>

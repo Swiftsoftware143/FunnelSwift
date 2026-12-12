@@ -3658,6 +3658,7 @@ pub async fn submit_lead(
             "utm_medium",
             "utm_campaign",
             "referrer_url",
+            "marketing_consent",
         ],
     )
     .map_err(|(_, sentence)| AppError::UnprocessableEntity(sentence))?;
@@ -3775,6 +3776,30 @@ pub async fn submit_lead(
     tx.commit().await?;
     if let crate::coreswift::LeadEvent::Skipped(reason) = &outbox {
         crate::coreswift::record_sync(&state.pool, Some(lead_id), "skipped", Some(reason)).await;
+    }
+
+    // MARKETING CONSENT WITH EVIDENCE (kanban t_7addc695). The optional checkbox the form renders
+    // is a SEPARATE ask from any terms; when the visitor checked it, the exact wording shown is
+    // recorded against their address — the record, not the checkbox, is the defence a business can
+    // produce later. A missing checkbox (or an unchecked one, which FormData omits) records nothing.
+    if email.is_some() && card_lead_field(&body, "marketing_consent").is_some() {
+        let ip_hash = crate::gdpr::client_ip_hash(&state.jwt_secret, &headers);
+        let user_agent = headers
+            .get("user-agent")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.chars().take(500).collect::<String>());
+        let _ = crate::gdpr::record_consent(
+            &state.pool,
+            tenant_id,
+            email.as_deref().unwrap_or_default(),
+            "marketing",
+            crate::gdpr::MARKETING_CONSENT_WORDING,
+            "accepted",
+            &format!("card:{slug}"),
+            ip_hash.as_deref(),
+            user_agent.as_deref(),
+        )
+        .await;
     }
 
     // Outbound webhook delivery (kanban t_431faa99): a Kinetic card submission is a captured lead,

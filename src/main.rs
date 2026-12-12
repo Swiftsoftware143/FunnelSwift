@@ -44,6 +44,7 @@ mod exact_decimal;
 mod feature_registry;
 mod features;
 mod feedback;
+mod gdpr;
 mod handlers;
 mod image_store;
 mod report_clock;

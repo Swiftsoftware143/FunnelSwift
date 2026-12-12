@@ -374,10 +374,18 @@ fn lead_form_html(block: &Value, action: &str, index: usize, business_card: bool
          aria-hidden=\"true\" style=\"position:absolute;left:-9999px;top:auto;width:1px;height:1px;\
          overflow:hidden;\">"
     };
+    // The marketing-consent checkbox (kanban t_7addc695). A SEPARATE ask from any terms: it is its
+    // own optional input, unchecked by default, and the exact wording it shows is the exact wording
+    // `submit_lead` records as a consent record — so the record can never disagree with the ask.
+    let consent = format!(
+        "<label class=\"kfield kconsent\"><input type=\"checkbox\" name=\"marketing_consent\" \
+         value=\"yes\"><span>{}</span></label>",
+        html_escape(crate::gdpr::MARKETING_CONSENT_WORDING)
+    );
     let form_html = format!(
         "<form class=\"kblock kform\" id=\"kc-lead-form-{index}\" {FORM_ATTR}=\"{}\" \
          action=\"{}\" method=\"post\" novalidate>\
-         {trap}<h3 class=\"kform-title\">{title}</h3>{fields_html}\
+         {trap}<h3 class=\"kform-title\">{title}</h3>{fields_html}{consent}\
          <button type=\"submit\" class=\"kbtn\">{button}</button>\
          <p class=\"kform-msg\" data-kc-msg role=\"status\" aria-live=\"polite\"></p></form>",
         html_escape(action),

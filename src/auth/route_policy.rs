@@ -226,6 +226,10 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // The opt-out page a notification mail links to (kanban B214, 2026-11-21). Public on purpose:
     // the HMAC token in the path is the credential, and a mail client holds no session.
     "/api/public/unsubscribe/:token",
+    // The one-click MARKETING-CONSENT withdrawal (kanban t_7addc695). Public for the same reason the
+    // unsubscribe link is: the HMAC token in the path is the credential, and a mail client holds no
+    // session. The handler records the withdrawal as a consent record and suppresses the address.
+    "/api/public/consent/withdraw/:token",
     // A visitor who is NOT signed in files a help request (2026-11-06). The login page's own
     // "still locked out?" sentence named a support address whose domain publishes no mail
     // exchanger, so a locked-out customer's message bounced; the form now files the message into
@@ -769,7 +773,13 @@ mod tests {
             // `auth.is_admin` (and the `/api/v1/admin/affiliate` prefix is already closed to keys by
             // the money boundary), so all five belong in `private`: 292 mounts, 292 unique, 267 on
             // the API surface, 31 public, 3 internal, 233 private, 25 served.
-            (292, 292, 267, 31, 3, 233, 25),
+            // 2026-12-12 (kanban t_7addc695, built-in GDPR): +1 mounted API route, PUBLIC —
+            // `GET|POST /api/public/consent/withdraw/:token` (the one-click marketing-consent
+            // withdrawal; the HMAC token is the credential). The four private consent-ledger /
+            // per-person / retention routes are mounted with `.merge()` in gdpr::router(), so they
+            // move no census count. 293 mounts, 293 unique, 268 on the API surface, 32 public,
+            // 3 internal, 233 private, 25 served.
+            (293, 293, 268, 32, 3, 233, 25),
             "the census in the module docs no longer matches the router"
         );
     }

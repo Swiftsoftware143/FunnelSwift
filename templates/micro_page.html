@@ -661,6 +661,13 @@
                         {% endif %}
                     </div>
                     {% endfor %}
+                    <!-- Marketing consent (kanban t_7addc695): a SEPARATE, optional ask from any terms.
+                         The wording must match `gdpr::MARKETING_CONSENT_WORDING`, which is what submit_lead
+                         records — so the record can never disagree with the ask. -->
+                    <label class="flex items-start gap-2 text-xs text-gray-500 text-left mt-1">
+                        <input type="checkbox" name="marketing_consent" value="yes" class="mt-0.5">
+                        <span>Send me marketing emails about offers, updates and new products. You can withdraw at any time.</span>
+                    </label>
                     <button type="submit" class="w-full py-3.5 text-white font-semibold rounded-xl hover:brightness-110 transition-all duration-200 shadow-lg" style="background-color: var(--accent);">
                         {{ modal_button_text }}
                     </button>

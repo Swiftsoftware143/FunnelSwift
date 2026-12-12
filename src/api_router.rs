@@ -264,6 +264,14 @@ pub fn create_router(
             "/api/public/unsubscribe/:token",
             get(crate::compliance::show_unsubscribe).post(crate::compliance::one_click),
         )
+        // The one-click, no-login MARKETING-CONSENT withdrawal (kanban t_7addc695). Same contract as
+        // the unsubscribe link: the HMAC token in the path is the credential, a mail client holds no
+        // session, and the handler records the withdrawal as a consent record AND suppresses the
+        // address from notification mail.
+        .route(
+            "/api/public/consent/withdraw/:token",
+            get(crate::gdpr::withdraw_show).post(crate::gdpr::withdraw_one_click),
+        )
         // The page/checkout owner's ingest door (kanban t_8d827f42). Public by design and narrow:
         // the token in the path names exactly ONE workspace and is signed with a value only this
         // install holds. It writes one inbox row and answers 202 — it never calls a CRM, a mail
@@ -1793,6 +1801,10 @@ pub fn create_router(
         // token — and are named in `auth::route_policy::PUBLIC_ROUTES`; every other arm is a console
         // request whose tenant comes from the session.
         .merge(crate::payment_processors::router())
+        // GDPR (kanban t_7addc695): the consent ledger, per-person export/erasure and the retention
+        // read. Four private `/api/v1/gdpr/*` routes scoped to the caller's own workspace; the public
+        // withdrawal door is mounted inline above (its token is the credential).
+        .merge(crate::gdpr::router())
         .nest(
             "/api/v1/payment-webhooks",
             crate::payment_processors::webhooks::router(state.clone()),
