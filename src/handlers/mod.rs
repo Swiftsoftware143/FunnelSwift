@@ -3,6 +3,7 @@
 // reply while writing nothing, or only wrote a log line. See api_router.rs for the per-leg reason.
 pub mod account_export;
 pub mod admin_handler;
+pub mod affiliate_application_handler;
 pub mod affiliate_commission_handler;
 pub mod affiliate_connect_handler;
 pub mod affiliate_event_handler;

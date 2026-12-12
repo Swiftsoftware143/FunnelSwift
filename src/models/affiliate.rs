@@ -37,6 +37,25 @@ pub struct Affiliate {
     pub is_active: bool,
     pub is_visible: Option<bool>,
     pub tags: Option<serde_json::Value>,
+    /// The front-door state (migration 173): `pending_approval` on application, `active` on
+    /// approval, `rejected` with a reason. Existing affiliates read `active`.
+    pub approval_status: Option<String>,
+    /// The operator's words when they rejected the application.
+    pub application_notes: Option<String>,
+    /// The user account that approved (or rejected) the application.
+    pub reviewed_by: Option<Uuid>,
+    /// When the application was approved.
+    pub approved_at: Option<DateTime<Utc>>,
+    /// How the applicant found FunnelSwift (their account's source of entry).
+    pub traffic_source: Option<String>,
+    /// Stamps the ONE operator alert per application, so a re-save never re-mails the operator.
+    pub application_alert_sent_at: Option<DateTime<Utc>>,
+    /// Delivery state of the affiliate's push to the CoreSwift 'Affiliates' list: `synced`,
+    /// `not_synced` (with `coreswift_sync_error` holding the reason), or NULL before any sync.
+    pub coreswift_sync_status: Option<String>,
+    pub coreswift_sync_error: Option<String>,
+    pub coreswift_synced_at: Option<DateTime<Utc>>,
+    pub coreswift_list_id: Option<String>,
     pub created_at: NaiveDateTime,
     pub updated_at: NaiveDateTime,
 }

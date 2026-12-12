@@ -1830,6 +1830,92 @@ pub async fn send_undelivered_credential_operator_alert(
     Ok(status.unwrap_or_else(|| "unknown".to_string()))
 }
 
+/// Tell the OPERATOR that a person applied to become an affiliate (2026-12-12).
+///
+/// One alert per application, sent ONLY to the operator's own `operator_alert_email` (Admin ->
+/// System Settings), with the fields the operator needs to act: name, email, workspace, traffic
+/// source, and a pointer straight to the admin panel's Affiliates screen. Nothing goes to the
+/// applicant beyond their normal sign-up receipt — the operator's approval is a console action, not
+/// a reply (David, 2026-12-11).
+///
+/// An unset address sends nothing (never an invented mailbox). Probe/harness applications are
+/// withheld by the same synthetic-requester predicate the other operator alerts use, so machinery
+/// cannot page a human.
+pub async fn send_affiliate_application_alert(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    affiliate_name: &str,
+    affiliate_email: &str,
+    traffic_source: &str,
+) -> Result<(), String> {
+    let settings = crate::platform_settings::load(pool).await;
+    let Some(to) = settings
+        .operator_alert_email
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(());
+    };
+    let workspace: String = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT NULLIF(btrim(name), '') FROM tenants WHERE id = $1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("tenant name lookup: {e}"))?
+    .flatten()
+    .unwrap_or_else(|| affiliate_email.to_string());
+    // A fleet probe must never ring the operator — judged on BOTH the applicant identity and the
+    // workspace name, the same predicate the signup/plan-request alerts use.
+    let synthetic =
+        crate::security::probe_addr::synthetic_requester(affiliate_email, affiliate_name)
+            .or_else(|| crate::security::probe_addr::synthetic_requester("", &workspace));
+    if synthetic.is_some() {
+        tracing::info!(
+            workspace = %workspace,
+            "affiliate-application operator alert WITHHELD — the applicant is a synthetic identity"
+        );
+        return Ok(());
+    }
+    let who = if affiliate_name.trim().is_empty() {
+        affiliate_email.to_string()
+    } else {
+        format!("{} ({})", affiliate_name.trim(), affiliate_email)
+    };
+    let source = if traffic_source.trim().is_empty() {
+        "(not recorded)"
+    } else {
+        traffic_source.trim()
+    };
+    // The admin console switches views in JS without touching the hash (admin-router.js), so there
+    // is no deep link to a single application — the pointer is the Affiliates screen, with the
+    // applicant's name and email so the operator can find the row in one glance.
+    let link = "https://admin.funnelswift.net/";
+    let subject = format!("New affiliate application: {workspace}");
+    let text = format!(
+        "A person applied to become an affiliate.\n\n\
+         Name: {who}\n\
+         Email: {affiliate_email}\n\
+         Workspace: {workspace}\n\
+         Traffic source: {source}\n\n\
+         Review and approve (or reject) it in the admin panel — Affiliates.\n\
+         {link}"
+    );
+    let html = format!(
+        "<p>A person applied to become an affiliate.</p>\
+         <p><strong>{}</strong><br>\
+         Name: {}<br>\
+         Email: {}<br>\
+         Workspace: {}<br>\
+         Traffic source: {}</p>\
+         <p>Review and approve (or reject) it in the admin panel &mdash; Affiliates.<br>\
+         <a href=\"{}\">{}</a></p>",
+        workspace, who, affiliate_email, workspace, source, link, link,
+    );
+    dispatch_for_tenant(pool, None, to, &subject, Some(&text), Some(&html)).await
+}
+
 /// Tell the OPERATOR that a customer wrote to support (2026-11-09).
 ///
 /// WHY THIS EXISTS (measured live 2026-11-09): `POST /api/v1/support-requests` and its public twin

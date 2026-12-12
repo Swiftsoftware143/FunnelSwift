@@ -92,7 +92,10 @@ macro_rules! affiliate_cols {
         "id, tenant_id, name, email, industry, \
     commission_rate, tax_docs, is_active, is_visible, tags, \
     created_at, updated_at, override_commission_rate, \
-    override_note, rate_reason, rate_band_id, rate_updated_at, user_id"
+    override_note, rate_reason, rate_band_id, rate_updated_at, user_id, \
+    approval_status, application_notes, reviewed_by, approved_at, \
+    traffic_source, application_alert_sent_at, \
+    coreswift_sync_status, coreswift_sync_error, coreswift_synced_at, coreswift_list_id"
     };
 }
 

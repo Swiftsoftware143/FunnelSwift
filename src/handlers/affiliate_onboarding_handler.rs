@@ -74,6 +74,7 @@ pub async fn affiliate_me(
 ) -> AppResult<Json<serde_json::Value>> {
     let tenant_id = Uuid::parse_str(&auth.tenant_id)
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
+    let user_id = Uuid::parse_str(&auth.user_id).ok();
     let mine = my_affiliate(&state, &auth).await?;
     match mine {
         Some((id, name, rate, override_rate, active, rate_reason)) => {
@@ -158,12 +159,32 @@ pub async fn affiliate_me(
                 "tracking_link": tracking_link,
             })))
         }
-        None => Ok(Json(json!({
-            "is_affiliate": false,
-            "affiliate": null,
-            // The banner offers this only when signing up would not immediately fail.
-            "can_sign_up": true,
-        }))),
+        None => {
+            // A person who already applied is not "not an affiliate" — they are under review. Show
+            // the honest state instead of inviting them to sign up a second time (the signup door is
+            // idempotent by email either way, but the banner must not offer a second application).
+            let application_status: Option<String> = sqlx::query_scalar(
+                "SELECT approval_status FROM affiliates \
+                 WHERE tenant_id = $1 AND (user_id = $2 OR email = $3) \
+                 ORDER BY created_at DESC LIMIT 1",
+            )
+            .bind(tenant_id)
+            .bind(user_id)
+            .bind(&auth.email)
+            .fetch_optional(&state.pool)
+            .await?
+            .flatten();
+            let can_sign_up = application_status.is_none();
+            Ok(Json(json!({
+                "is_affiliate": false,
+                "affiliate": null,
+                // The banner offers this only when signing up would not immediately fail.
+                "can_sign_up": can_sign_up,
+                // `pending_approval` / `rejected` when an application is already on file, null when
+                // this person has never applied.
+                "application_status": application_status,
+            })))
+        }
     }
 }
 

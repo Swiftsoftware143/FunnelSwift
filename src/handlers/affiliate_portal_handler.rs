@@ -69,8 +69,27 @@ pub async fn affiliate_signup(
         None => None,
     };
     let affiliate_name = display_name.unwrap_or_else(|| auth.email.clone());
+    // The applicant's traffic source — how they found FunnelSwift — is their account's source of
+    // entry (the same "source" the signup page records). Absent, it stays NULL and the operator's
+    // alert reads "(not recorded)".
+    let traffic_source: Option<String> = match user_id {
+        Some(uid) => {
+            sqlx::query_scalar("SELECT NULLIF(TRIM(source_of_entry), '') FROM users WHERE id = $1")
+                .bind(uid)
+                .fetch_optional(&state.pool)
+                .await?
+                .flatten()
+        }
+        None => None,
+    };
+
+    // The front door: an application is NOT auto-approved. It lands `pending_approval` (inactive)
+    // until the operator approves it in the admin console — the one email alert sent to the operator
+    // here is the whole of FunnelSwift's outreach; CoreSwift's campaigns do the rest.
     sqlx::query(
-        "INSERT INTO affiliates (id, tenant_id, name, email, commission_rate, is_active, user_id) VALUES ($1, $2, $3, $4, $5, true, $6)",
+        "INSERT INTO affiliates (id, tenant_id, name, email, commission_rate, is_active, user_id, \
+                                 approval_status, traffic_source, application_alert_sent_at) \
+         VALUES ($1, $2, $3, $4, $5, false, $6, 'pending_approval', $7, now())",
     )
     .bind(&affiliate_id)
     .bind(tenant_id)
@@ -78,8 +97,20 @@ pub async fn affiliate_signup(
     .bind(&auth.email)
     .bind(commission_rate)
     .bind(user_id)
+    .bind(traffic_source.as_deref())
     .execute(&state.pool)
     .await?;
+
+    // ONE operator alert per application. Best-effort by design: the row is committed and a mail
+    // failure must never turn a filed application into an error.
+    let _ = crate::email::send_affiliate_application_alert(
+        &state.pool,
+        tenant_id,
+        &affiliate_name,
+        &auth.email,
+        traffic_source.as_deref().unwrap_or_default(),
+    )
+    .await;
 
     Ok((
         StatusCode::CREATED,

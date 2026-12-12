@@ -761,7 +761,15 @@ mod tests {
             // body (not a session, not `x-internal-key`), so it belongs in `public` and nowhere near
             // `INTERNAL_ROUTES`: 287 mounts, 287 unique, 262 on the API surface, 31 public,
             // 3 internal, 228 private, 25 served.
-            (287, 287, 262, 31, 3, 228, 25),
+            // 2026-12-12 (affiliate application desk): +5 mounted API routes, all PRIVATE —
+            // `GET /api/v1/admin/affiliates` (the programme-wide roster + applications, admin-gated),
+            // `POST /api/v1/admin/affiliates/:id/approve`, `POST /api/v1/admin/affiliates/:id/reject`,
+            // `POST /api/v1/admin/affiliates/:id/retry-sync`, and
+            // `GET|PUT /api/v1/admin/affiliate-sync-settings`. Every verb is a console action behind
+            // `auth.is_admin` (and the `/api/v1/admin/affiliate` prefix is already closed to keys by
+            // the money boundary), so all five belong in `private`: 292 mounts, 292 unique, 267 on
+            // the API surface, 31 public, 3 internal, 233 private, 25 served.
+            (292, 292, 267, 31, 3, 233, 25),
             "the census in the module docs no longer matches the router"
         );
     }

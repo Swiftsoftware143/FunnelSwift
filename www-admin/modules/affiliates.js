@@ -34,16 +34,108 @@ function fsBookCard(b) {
   </div>`;
 }
 
+// The CoreSwift list picker's options, read from the affiliate-sync-settings payload (the hub's own
+// list catalogue, best-effort — an outage leaves `lists` empty and the stored id is still shown).
+function fsCsListOptions(settings) {
+  const raw = settings && settings.lists;
+  let arr = [];
+  if (Array.isArray(raw)) arr = raw;
+  else if (raw && Array.isArray(raw.lists)) arr = raw.lists;
+  else if (raw && Array.isArray(raw.items)) arr = raw.items;
+  else if (raw && Array.isArray(raw.data)) arr = raw.data;
+  return arr.map(function (l) {
+    const id = l.id || l.uuid || l.list_id || '';
+    return { id: String(id), name: l.name || l.label || String(id) };
+  });
+}
+function fsAffApprovalBadge(a) {
+  const s = a.approval_status || 'active';
+  const map = {
+    active: ['badge-green', 'Approved'],
+    pending_approval: ['badge-yellow', 'Pending'],
+    rejected: ['badge-red', 'Rejected'],
+    probation: ['badge-blue', 'Probation'],
+    suspended: ['badge', 'Suspended'],
+  };
+  const [cls, label] = map[s] || ['badge', s];
+  const reason = s === 'rejected' && a.application_notes ? ` title="${x(a.application_notes)}"` : '';
+  return `<span class="badge ${cls}"${reason}>${x(label)}</span>`;
+}
+function fsAffSyncBadge(a) {
+  const s = a.coreswift_sync_status;
+  if (s === 'synced') return '<span class="badge badge-green">synced</span>';
+  if (s === 'not_synced') {
+    return `<span class="badge badge-red" title="${x(a.coreswift_sync_error || '')}">not synced</span>` +
+      `<div style="font-size:12px;color:#b91c1c;margin-top:2px">${x(a.coreswift_sync_error || '')}</div>` +
+      `<button class="btn btn-secondary btn-xs" style="margin-top:4px" onclick="window._retryAffiliateSync('${x(a.id)}')">Retry</button>`;
+  }
+  return '<span style="color:#94a3b8">—</span>';
+}
+
 async function renderAffiliates() {
   if (!isSuperAdmin()) return `<div class="empty"><div class="icon">🔒</div><div class="title">Access Denied</div><div class="desc">Only super admins can manage affiliates.</div></div>`;
 
-  let items = [];
-  try { items = await api('/affiliates'); } catch(e) { items = []; }
-  if (!Array.isArray(items)) items = items.data || items.affiliates || [];
-  // The operator's TWO BOOKS (kanban t_ef7052c9, wired here by t_b89dfb6b): a partner offer's
-  // money is funded by the partner, so a payout run reconciles per book. Read-only.
+  let d = null;
+  try { d = await api('/admin/affiliates'); } catch(e) { d = null; }
+  const items = (d && d.items) || [];
+  const pending = items.filter(a => a.approval_status === 'pending_approval');
+
+  let settings = null;
+  try { settings = await api('/admin/affiliate-sync-settings'); } catch(e) { settings = null; }
+  const csOptions = fsCsListOptions(settings);
+  const currentListId = (settings && settings.coreswift_list_id) || '';
+  const currentListName = (csOptions.find(o => o.id === currentListId) || {}).name || (currentListId || 'not set');
+
+  // The operator's TWO BOOKS (kanban t_ef7052c9, wired here by t_b89dfb6b): read-only.
   let books = null;
   try { books = await api('/admin/affiliate-ledger'); } catch (e) { books = null; }
+
+  const appRow = a => `<tr>
+    <td><strong>${x(a.name || a.full_name || '-')}</strong><div style="font-size:12px;color:#64748b">${x(a.email || '-')}</div></td>
+    <td>${x(a.tenant_name || '-')}</td>
+    <td>${x(a.traffic_source || '(not recorded)')}</td>
+    <td>${formatDate(a.created_at || a.joined_at)}</td>
+    <td style="white-space:nowrap">
+      <button class="btn btn-primary btn-xs" onclick="window._approveAffiliate('${x(a.id)}')">✓ Approve</button>
+      <button class="btn btn-danger btn-xs" onclick="window._rejectAffiliate('${x(a.id)}')">✕ Reject</button>
+    </td>
+  </tr>`;
+
+  const rosterRow = a => `<tr>
+    <td><code style="font-size:11px">${x(a.id)}</code></td>
+    <td><strong>${x(a.name || a.full_name || '-')}</strong></td>
+    <td>${x(a.email || '-')}</td>
+    <td>${x(a.tenant_name || '-')}</td>
+    <td>${x(a.traffic_source || '—')}</td>
+    <td>${fsAffApprovalBadge(a)}</td>
+    <td>${fsAffSyncBadge(a)}</td>
+    <td>${formatDate(a.created_at || a.joined_at)}</td>
+    <td style="white-space:nowrap">
+      ${a.approval_status === 'pending_approval' ? `<button class="btn btn-primary btn-xs" onclick="window._approveAffiliate('${x(a.id)}')">✓ Approve</button> <button class="btn btn-danger btn-xs" onclick="window._rejectAffiliate('${x(a.id)}')">✕ Reject</button>` : ''}
+      ${a.coreswift_sync_status === 'not_synced' ? `<button class="btn btn-secondary btn-xs" onclick="window._retryAffiliateSync('${x(a.id)}')">Retry</button>` : ''}
+      <button class="btn btn-secondary btn-xs" onclick="window._affCommissions('${x(a.id)}')">Commissions</button>
+      <button class="btn btn-secondary btn-xs" onclick="window._editAffiliate('${x(a.id)}')">Edit</button>
+    </td>
+  </tr>`;
+
+  const listOpts = csOptions.map(o => `<option value="${x(o.id)}"${o.id === currentListId ? ' selected' : ''}>${x(o.name)}</option>`).join('');
+  const settingsCard = `<div class="card" style="margin-bottom:16px">
+    <div class="card-header" style="padding:12px 16px"><h3 style="font-size:15px;font-weight:700">Affiliate sync — CoreSwift</h3></div>
+    <div style="padding:12px 16px">
+      <p style="font-size:13px;color:#64748b;margin:0 0 10px">When you approve an application, the person is added to this CoreSwift list with the <b>affiliate</b> tag. CoreSwift's campaigns do the rest — FunnelSwift sends no onboarding email.</p>
+      <label style="font-size:12px;color:#64748b">Target CoreSwift list</label>
+      <div style="display:flex;gap:8px;align-items:center">
+        <select id="aff-sync-list" class="input" style="flex:1">
+          <option value="">No list — approve without sync</option>
+          ${listOpts}
+          ${currentListId && !csOptions.some(o => o.id === currentListId) ? `<option value="${x(currentListId)}" selected>${x(currentListId)} (not in the live list)</option>` : ''}
+        </select>
+        <button class="btn btn-primary btn-sm" onclick="window._saveAffiliateSyncSettings()">Save list</button>
+      </div>
+      <div id="aff-sync-settings-note" style="font-size:12px;margin-top:8px;color:#64748b">${settings && settings.lists_reason ? '⚠ ' + x(settings.lists_reason) : ''}</div>
+      ${!currentListId ? '<div style="font-size:12px;color:#b45309;margin-top:6px">No list is set — approving an application will still approve the affiliate, but the CoreSwift sync is skipped until you pick a list.</div>' : ''}
+    </div>
+  </div>`;
 
   return `<div>
     <div class="card-header" style="padding:0;margin-bottom:20px">
@@ -53,29 +145,70 @@ async function renderAffiliates() {
         <button class="btn btn-primary btn-sm" id="add-affiliate-btn">+ Add Affiliate</button>
       </div>
     </div>
+    ${settingsCard}
+    <div class="card" style="margin-bottom:16px;border-color:#f59e0b">
+      <div class="card-header" style="padding:12px 16px"><h3 style="font-size:15px;font-weight:700">Applications awaiting review <span class="badge badge-yellow">${pending.length}</span></h3></div>
+      ${pending.length
+        ? `<div class="table-wrap"><table class="table"><thead><tr><th>Applicant</th><th>Workspace</th><th>Traffic source</th><th>Applied</th><th>Decision</th></tr></thead><tbody>${pending.map(appRow).join('')}</tbody></table></div>`
+        : `<div class="empty" style="padding:20px"><div class="title">No applications waiting</div><div class="desc">When a person applies, they land here for a one-click approve or reject.</div></div>`}
+    </div>
     <div class="card"><div class="table-wrap"><table class="table">
-      <thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Commission</th><th>Status</th><th>Joined</th><th>Actions</th></tr></thead>
-      <tbody>${items.map(a=>`<tr>
-        <td><code style="font-size:11px">${x(a.affiliate_id||a.id)}</code></td>
-        <td><strong>${x(a.name||a.full_name||'-')}</strong></td>
-        <td>${x(a.email||'-')}</td>
-        <td>${a.commission_rate?a.commission_rate+'%':'-'}</td>
-        <td><span class="badge ${a.is_active?'badge-green':'badge-yellow'}">${a.is_active?'Active':'Inactive'}</span></td>
-        <td>${formatDate(a.created_at||a.joined_at)}</td>
-        <td style="white-space:nowrap"><button class="btn btn-secondary btn-xs" onclick="window._affCommissions('${a.id}')">Commissions</button> <button class="btn btn-secondary btn-xs" onclick="window._editAffiliate('${a.id}')">Edit</button></td>
-      </tr>`).join('')}</tbody>
+      <thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Workspace</th><th>Source</th><th>Approval</th><th>CoreSwift</th><th>Joined</th><th>Actions</th></tr></thead>
+      <tbody>${items.length ? items.map(rosterRow).join('') : '<tr><td colspan="9" style="text-align:center;color:#94a3b8">No affiliates yet.</td></tr>'}</tbody>
     </table></div></div>
     ${fsBookCard(books && books.in_house)}
     ${fsBookCard(books && books.third_party)}
   </div>`;
 }
+
+window._approveAffiliate = async function(id) {
+  if (!confirm('Approve this application? The person is put on the CoreSwift affiliate list.')) return;
+  try {
+    const r = await api('/admin/affiliates/' + encodeURIComponent(id) + '/approve', { method: 'POST' });
+    const s = r && r.sync;
+    if (s && s.status === 'synced') showToast('Approved and added to the CoreSwift list.', 'success');
+    else showToast('Approved — but the CoreSwift sync failed: ' + (s && s.error ? s.error : 'see the row'), 'error');
+  } catch(e) { showToast(e.message, 'error'); }
+  renderView();
+};
+
+window._rejectAffiliate = async function(id) {
+  const reason = prompt('Reason for rejecting (shown on the application):', '');
+  if (reason === null) return;
+  try {
+    await api('/admin/affiliates/' + encodeURIComponent(id) + '/reject', { method: 'POST', body: JSON.stringify({ reason: reason }) });
+    showToast('Rejected.', 'success');
+  } catch(e) { showToast(e.message, 'error'); }
+  renderView();
+};
+
+window._retryAffiliateSync = async function(id) {
+  try {
+    const r = await api('/admin/affiliates/' + encodeURIComponent(id) + '/retry-sync', { method: 'POST' });
+    const s = r && r.sync;
+    if (s && s.status === 'synced') showToast('Sync succeeded — the affiliate is on the CoreSwift list.', 'success');
+    else showToast('Sync still failing: ' + (s && s.error ? s.error : 'see the row'), 'error');
+  } catch(e) { showToast(e.message, 'error'); }
+  renderView();
+};
+
+window._saveAffiliateSyncSettings = async function() {
+  const sel = document.getElementById('aff-sync-list');
+  if (!sel) return;
+  try {
+    const r = await api('/admin/affiliate-sync-settings', { method: 'PUT', body: JSON.stringify({ coreswift_list_id: sel.value }) });
+    showToast(r && r.coreswift_list_id ? 'CoreSwift list saved.' : 'List cleared — approvals will skip the sync until one is set.', 'success');
+  } catch(e) { showToast(e.message, 'error'); }
+  renderView();
+};
+
 function bindAffiliates() {
   document.getElementById('add-affiliate-btn')?.addEventListener('click', () => openAffiliateModal());
   document.getElementById('export-affiliates-btn')?.addEventListener('click', async () => {
     try {
-      const items = await api('/affiliates');
-      const arr = Array.isArray(items) ? items : (items.data||items.affiliates||[]);
-      const csv = 'ID,Name,Email,Commission,Status,Override,Joined\n' + arr.map(a=>`${a.affiliate_id||a.id},${a.name||a.full_name},${a.email},${a.commission_rate}%,${a.is_active?'active':'inactive'},${a.override_commission_rate!=null?a.override_commission_rate+'%':''},${a.created_at||a.joined_at}`).join('\n');
+      const d = await api('/admin/affiliates');
+      const arr = (d && d.items) || [];
+      const csv = 'ID,Name,Email,Workspace,Source,Approval,Sync,Joined\n' + arr.map(a=>`${a.id},${a.name||a.full_name},${a.email},${a.tenant_name||''},${a.traffic_source||''},${a.approval_status||'active'},${a.coreswift_sync_status||''},${a.created_at||a.joined_at}`).join('\n');
       const blob = new Blob([csv], {type:'text/csv'});
       const url = URL.createObjectURL(blob);
       const el = document.createElement('a'); el.href = url; el.download = 'affiliates.csv'; el.click();

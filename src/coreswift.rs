@@ -883,6 +883,151 @@ pub async fn push_body_to_coreswift(
     Ok(true)
 }
 
+// ───────────────────────── affiliate roster sync (2026-12-12) ─────────────────────────
+//
+// A DIFFERENT pipe from the lead sync above. A workspace's lead capture flows to that workspace's
+// OWN CoreSwift (its `coreswift_sync` / BYOK key). An AFFILIATE, by contrast, joins the OPERATOR's
+// roster — one CoreSwift list, picked once in the affiliate settings — so this push always uses the
+// SwiftSoftware workspace's connection and the configured 'Affiliates' list, whatever tenant the
+// applicant signed up from. The tag (`affiliate`) is what lets a CoreSwift campaign act on the row;
+// the list is the roster (David's mapping model, 2026-12-11).
+
+/// The `system_settings` key holding the affiliate roster configuration (platform-level, not per
+/// workspace: there is one operator roster, not one per tenant).
+pub const AFFILIATE_SYNC_SETTINGS_KEY: &str = "affiliate_sync";
+/// The CoreSwift 'Affiliates' list David created in the SwiftSoftware workspace (2026-12-11). This
+/// is the DEFAULT, not the value — the panel can re-pick it, and an empty setting means "not
+/// configured" so approve-with-sync is refused with a sentence instead of pushing nowhere.
+pub const DEFAULT_AFFILIATE_LIST_ID: &str = "0d99c19b-9818-4b45-a5ba-f9846ba68b60";
+/// The FunnelSwift workspace whose CoreSwift key reaches the SwiftSoftware workspace that owns the
+/// 'Affiliates' list. Stored (not hardcoded in the push path) so a re-point is one settings edit.
+pub const DEFAULT_AFFILIATE_SYNC_TENANT: &str = "11db3aeb-a1e0-4ab4-8acf-8caec5b37518";
+
+fn default_affiliate_sync_tenant() -> Uuid {
+    Uuid::parse_str(DEFAULT_AFFILIATE_SYNC_TENANT)
+        .unwrap_or_else(|_| crate::system_tenant::system_tenant_id())
+}
+
+/// The affiliate roster configuration.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AffiliateSyncSettings {
+    /// The CoreSwift list an approved affiliate joins. `None` = not configured (approve-with-sync
+    /// refuses the push and the row reads "not synced" with the sentence).
+    pub coreswift_list_id: Option<String>,
+    /// The FunnelSwift workspace whose CoreSwift key carries the push.
+    pub coreswift_tenant_id: Uuid,
+}
+
+impl Default for AffiliateSyncSettings {
+    fn default() -> Self {
+        Self {
+            coreswift_list_id: Some(DEFAULT_AFFILIATE_LIST_ID.to_string()),
+            coreswift_tenant_id: default_affiliate_sync_tenant(),
+        }
+    }
+}
+
+/// Read the stored affiliate-sync document, or the shipped default when none exists yet. A stored
+/// row with an empty/missing `coreswift_list_id` reads back as `None` — the operator cleared it, so
+/// the sync is refused rather than pointed at the default behind the operator's back.
+pub async fn load_affiliate_sync_settings(db: &PgPool) -> AffiliateSyncSettings {
+    let raw: Option<Value> = sqlx::query_scalar("SELECT value FROM system_settings WHERE key = $1")
+        .bind(AFFILIATE_SYNC_SETTINGS_KEY)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten();
+    let Some(v) = raw else {
+        return AffiliateSyncSettings::default();
+    };
+    AffiliateSyncSettings {
+        coreswift_list_id: v
+            .get("coreswift_list_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        coreswift_tenant_id: v
+            .get("coreswift_tenant_id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .unwrap_or_else(default_affiliate_sync_tenant),
+    }
+}
+
+/// Persist the roster configuration in one statement, so list and tenant can never be half-saved.
+pub async fn save_affiliate_sync_settings(
+    db: &PgPool,
+    settings: &AffiliateSyncSettings,
+) -> Result<(), sqlx::Error> {
+    let value = json!({
+        "coreswift_list_id": settings.coreswift_list_id,
+        "coreswift_tenant_id": settings.coreswift_tenant_id.to_string(),
+    });
+    sqlx::query(
+        "INSERT INTO system_settings (id, key, value) VALUES ($1, $2, $3)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
+    )
+    .bind(Uuid::new_v4())
+    .bind(AFFILIATE_SYNC_SETTINGS_KEY)
+    .bind(&value)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The hub contact body for an approved affiliate: the person, the roster list, and the `affiliate`
+/// tag. `source_app = funnelswift` is what the hub records as first-touch (and preserves on re-push);
+/// the tag is what a CoreSwift campaign acts on. Re-pushing the same email is idempotent at the hub
+/// (upsert by email; `list_members` and `tag_assignments` both `ON CONFLICT DO NOTHING`).
+fn affiliate_contact_body(email: &str, name: &str, list_id: &str) -> Value {
+    let (first, last) = match name.trim().is_empty() {
+        false => split_name(name),
+        true => ("Affiliate".to_string(), String::new()),
+    };
+    let mut body = serde_json::Map::new();
+    body.insert("first_name".into(), json!(first));
+    body.insert("last_name".into(), json!(last));
+    body.insert("email".into(), json!(email.trim()));
+    body.insert("list_id".into(), json!(list_id));
+    body.insert("tags".into(), json!(["affiliate"]));
+    body.insert("source_app".into(), json!("funnelswift"));
+    Value::Object(body)
+}
+
+/// Push an approved affiliate into the configured CoreSwift 'Affiliates' list.
+///
+/// `Err(reason)` is the sentence the admin panel shows as "not synced: <reason>"; it is a real
+/// failure worth a Retry, never a silent skip. `Ok(())` means the hub accepted the contact.
+pub async fn push_affiliate_to_coreswift(
+    db: &PgPool,
+    settings: &AffiliateSyncSettings,
+    email: &str,
+    name: &str,
+) -> Result<(), String> {
+    let Some(list_id) = settings
+        .coreswift_list_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Err(
+            "no CoreSwift affiliate list is configured — pick one in the affiliate settings first"
+                .to_string(),
+        );
+    };
+    let body = affiliate_contact_body(email, name, list_id);
+    match push_body_to_coreswift(db, settings.coreswift_tenant_id, &body).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(
+            "CoreSwift is not connected — add the SwiftSoftware workspace's CoreSwift key in \
+             Settings > Integrations"
+                .to_string(),
+        ),
+        Err(e) => Err(push_reason(&e)),
+    }
+}
+
 // ───────────────────────── durable retry (2026-11-25) ─────────────────────────
 //
 // `spawn_lead_push` used to be fire-and-forget: a hub that answered 502 during a deploy window

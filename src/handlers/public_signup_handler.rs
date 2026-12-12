@@ -532,7 +532,8 @@ pub async fn public_signup(
     // returns, not the 500 a raw `?` turned the unique violation into.
     let user_id = Uuid::new_v4();
     let user_insert = sqlx::query(
-        "INSERT INTO users (id, tenant_id, email, password_hash, name, role) VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO users (id, tenant_id, email, password_hash, name, role, source_of_entry) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(user_id)
     .bind(tenant_id)
@@ -540,6 +541,13 @@ pub async fn public_signup(
     .bind(&password_hash)
     .bind(&name)
     .bind("user")
+    // The affiliate application's "traffic source" reads this back (the same source the signup page
+    // sent: 'homepage' | 'affiliate_referral' | 'kinetic-landing'). Absent, it stays NULL.
+    .bind(if source.is_empty() {
+        None
+    } else {
+        Some(source.as_str())
+    })
     .execute(&mut *tx)
     .await;
     if let Err(e) = user_insert {

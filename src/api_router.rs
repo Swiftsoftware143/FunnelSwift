@@ -13,8 +13,8 @@ use crate::auth::handlers::{
     reset_password, update_profile, upload_avatar,
 };
 use crate::handlers::{
-    account_export, admin_handler, affiliate_commission_handler, affiliate_connect_handler,
-    affiliate_handler, affiliate_lead_handler, affiliate_ledger_handler,
+    account_export, admin_handler, affiliate_application_handler, affiliate_commission_handler,
+    affiliate_connect_handler, affiliate_handler, affiliate_lead_handler, affiliate_ledger_handler,
     affiliate_onboarding_handler, affiliate_payout_handler, affiliate_portal_handler,
     affiliate_product_handler, affiliate_rate_band_handler, affiliate_referral_handler,
     affiliate_tracking_handler, api_keys, block_image_handler, branding_handler, bulk_handler,
@@ -614,6 +614,31 @@ pub fn create_router(
         .route(
             "/api/v1/admin/affiliate-leads",
             get(affiliate_lead_handler::list_programme_leads),
+        )
+        // The operator's affiliate application desk (2026-12-12): the programme-wide roster +
+        // applications, and the approve / reject / retry / settings controls. Every verb is a
+        // console action behind `auth.is_admin`, and the `/api/v1/admin/affiliate` prefix is already
+        // closed to API keys by the money boundary — no machine credential can approve an affiliate.
+        .route(
+            "/api/v1/admin/affiliates",
+            get(affiliate_application_handler::list_affiliate_applications),
+        )
+        .route(
+            "/api/v1/admin/affiliates/:id/approve",
+            post(affiliate_application_handler::approve_affiliate),
+        )
+        .route(
+            "/api/v1/admin/affiliates/:id/reject",
+            post(affiliate_application_handler::reject_affiliate),
+        )
+        .route(
+            "/api/v1/admin/affiliates/:id/retry-sync",
+            post(affiliate_application_handler::retry_affiliate_sync),
+        )
+        .route(
+            "/api/v1/admin/affiliate-sync-settings",
+            get(affiliate_application_handler::get_affiliate_sync_settings)
+                .put(affiliate_application_handler::put_affiliate_sync_settings),
         )
         // The operator's two books, exactly as the affiliate sees theirs (kanban t_ef7052c9). A payout
         // run is reconciled per book, because a partner offer's money is funded by the partner.
