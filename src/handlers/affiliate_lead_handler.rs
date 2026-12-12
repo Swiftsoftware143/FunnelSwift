@@ -46,10 +46,12 @@ const SQL_PROGRAMME_LEADS: &str = concat!(
                   ORDER BY c.created_at DESC LIMIT 1) AS commission_status, \
                 (SELECT COALESCE(SUM(c.amount), 0)::float8 FROM affiliate_commissions c \
                   WHERE c.lead_id = l.id AND c.status IN ('earned', 'paid')) AS earned, \
-                (SELECT p.slug FROM users u \
+                COALESCE((SELECT p.slug FROM users u \
                    JOIN tenant_plan_subscriptions tps ON tps.tenant_id = u.tenant_id AND tps.status = 'active' \
                    JOIN plans p ON p.id = tps.plan_id \
-                  WHERE u.email = l.email ORDER BY tps.start_date DESC LIMIT 1) AS current_plan, \
+                  WHERE u.email = l.email ORDER BY tps.start_date DESC LIMIT 1), \
+                  (SELECT m1.to_plan FROM affiliate_plan_movements m1 \
+                    WHERE m1.lead_id = l.id ORDER BY m1.occurred_at DESC LIMIT 1)) AS current_plan, \
                 (SELECT COALESCE(p.price, 0)::float8 FROM users u \
                    JOIN tenant_plan_subscriptions tps ON tps.tenant_id = u.tenant_id AND tps.status = 'active' \
                    JOIN plans p ON p.id = tps.plan_id \
@@ -71,8 +73,7 @@ const SQL_PROGRAMME_COUNT: &str = concat!(
                 count(*) FILTER (WHERE EXISTS (SELECT 1 FROM affiliates a2 \
                                                 WHERE lower(a2.email) = lower(l.email))) AS joined, \
                 count(*) FILTER (WHERE EXISTS (SELECT 1 FROM affiliate_plan_movements m \
-                                                WHERE m.lead_id = l.id AND m.movement = 'upgrade' \
-                                                  AND m.to_price > 0)) AS upgraded, \
+                                                WHERE m.lead_id = l.id AND m.movement = 'upgrade')) AS upgraded, \
                 count(*) FILTER (WHERE EXISTS (SELECT 1 FROM affiliate_plan_movements m \
                                                 WHERE m.lead_id = l.id AND m.movement = 'downgrade')) AS downgraded \
          FROM leads l WHERE ",
@@ -108,6 +109,16 @@ pub async fn list_programme_leads(
         .iter()
         .map(|r| {
             let referrer: Option<String> = r.try_get("referrer_name").ok().flatten();
+            let last_movement: Option<String> = r.try_get("last_movement").ok().flatten();
+            // A sibling-app referral has no subscription in this database, so a zero local price is
+            // not evidence of a free plan: its dated `upgrade` is (kanban t_15c98d09).
+            let pays = r
+                .try_get::<Option<f64>, _>("current_price")
+                .ok()
+                .flatten()
+                .unwrap_or(0.0)
+                > 0.0
+                || last_movement.as_deref() == Some("upgrade");
             json!({
                 "id": r.try_get::<Uuid, _>("id").map(|v| v.to_string()).unwrap_or_default(),
                 "name": r.try_get::<Option<String>, _>("name").ok().flatten(),
@@ -127,8 +138,8 @@ pub async fn list_programme_leads(
                 "commission_status": r.try_get::<Option<String>, _>("commission_status").ok().flatten(),
                 "earned": format!("{:.2}", r.try_get::<f64, _>("earned").unwrap_or(0.0)),
                 "plan": r.try_get::<Option<String>, _>("current_plan").ok().flatten(),
-                "pays": r.try_get::<Option<f64>, _>("current_price").ok().flatten().unwrap_or(0.0) > 0.0,
-                "last_movement": r.try_get::<Option<String>, _>("last_movement").ok().flatten(),
+                "pays": pays,
+                "last_movement": last_movement,
                 "last_movement_at": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("last_movement_at").ok().flatten(),
                 "last_movement_date": r
                     .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("last_movement_at")

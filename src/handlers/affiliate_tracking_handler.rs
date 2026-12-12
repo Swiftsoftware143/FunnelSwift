@@ -393,6 +393,7 @@ pub async fn handle_affiliate_upgrade_event(
             from: None,
             event_key: event_id.as_deref(),
             force_movement: Some("upgrade"),
+            affiliate_hint: Some(affiliate_id.as_str()),
         },
     )
     .await

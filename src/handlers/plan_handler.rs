@@ -1308,6 +1308,7 @@ pub(crate) async fn set_active_plan(
             from: previous,
             event_key: None,
             force_movement: None,
+            affiliate_hint: None,
         },
     )
     .await

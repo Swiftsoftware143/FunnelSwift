@@ -153,11 +153,19 @@ pub async fn affiliate_portal_dashboard(
     if let Some(uid) = user_id {
         let rows = sqlx::query(
             "SELECT l.id, l.name, l.email, l.created_at,
-                    (SELECT p.slug FROM users u
-                       JOIN tenant_plan_subscriptions tps ON tps.tenant_id = u.tenant_id AND tps.status = 'active'
-                       JOIN plans p ON p.id = tps.plan_id
-                      WHERE u.email = l.email
-                      ORDER BY tps.start_date DESC LIMIT 1) AS current_plan,
+                    COALESCE(
+                      (SELECT p.slug FROM users u
+                         JOIN tenant_plan_subscriptions tps ON tps.tenant_id = u.tenant_id AND tps.status = 'active'
+                         JOIN plans p ON p.id = tps.plan_id
+                        WHERE u.email = l.email
+                        ORDER BY tps.start_date DESC LIMIT 1),
+                      -- A referral whose account lives in a SIBLING app (MissedCall, ADASwift) has no
+                      -- subscription in this database. The dated movement the status receiver records
+                      -- is the only truth we hold for it, so the plan shown is the last tier it moved
+                      -- to rather than a blank (kanban t_15c98d09).
+                      (SELECT m.to_plan FROM affiliate_plan_movements m WHERE m.lead_id = l.id
+                        ORDER BY m.occurred_at DESC LIMIT 1)
+                    ) AS current_plan,
                     (SELECT COALESCE(p.price, 0)::float8 FROM users u
                        JOIN tenant_plan_subscriptions tps ON tps.tenant_id = u.tenant_id AND tps.status = 'active'
                        JOIN plans p ON p.id = tps.plan_id
@@ -185,13 +193,19 @@ pub async fn affiliate_portal_dashboard(
                 let last: Option<chrono::DateTime<chrono::Utc>> =
                     r.try_get("last_movement_at").ok().flatten();
                 let mv: Option<String> = r.try_get("last_movement").ok().flatten();
+                let paid_locally =
+                    r.try_get::<Option<f64>, _>("current_price").ok().flatten().unwrap_or(0.0) > 0.0;
+                // A referral whose account is in a SIBLING app has no subscription here, so a local
+                // price of zero proves nothing. The last dated movement is the paid signal: an
+                // `upgrade` means it is paying now (kanban t_15c98d09).
+                let pays = paid_locally || mv.as_deref() == Some("upgrade");
                 json!({
                     "lead_id": r.try_get::<Uuid, _>("id").map(|v| v.to_string()).unwrap_or_default(),
                     "name": r.try_get::<Option<String>, _>("name").ok().flatten(),
                     "email": r.try_get::<Option<String>, _>("email").ok().flatten(),
                     "joined_at": r.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at").ok(),
                     "plan": r.try_get::<Option<String>, _>("current_plan").ok().flatten(),
-                    "pays": r.try_get::<Option<f64>, _>("current_price").ok().flatten().unwrap_or(0.0) > 0.0,
+                    "pays": pays,
                     "last_movement": mv,
                     "last_movement_at": last,
                     "last_movement_date": last.map(|d| d.format("%Y-%m-%d").to_string()),

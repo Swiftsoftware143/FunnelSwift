@@ -61,7 +61,7 @@
 //! Profile screen. It is a plain `require_auth` route scoped to the SESSION's tenant (no id in the
 //! path), so the public and internal buckets did NOT move: only the numbers.
 //!
-//! 267 `.route(..)` mounts / 267 unique paths, classified three ways (re-measured 2026-12-07):
+//! 287 `.route(..)` mounts / 287 unique paths, classified three ways (re-measured 2026-12-12):
 //!
 //! (The 2026-11-06 recount also folds in TWO public `/api` mounts that the same day's contact-page
 //! work landed without bumping this census — `POST /api/v1/public/support-request` (a visitor with
@@ -311,6 +311,13 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // The fleet's sibling apps (WorkflowSwift, ADASwift, missedcallrespondr) post conversions here
     // and carry no JWT; the handler gates itself on `x-internal-key`.
     "/api/v1/webhooks/conversion",
+    // The affiliate programme's STATUS event (kanban t_15c98d09): MissedCall Respondr and ADASwift
+    // post here after a plan is seated, with HMAC-SHA256 over `timestamp.body` in `X-Signature`. A
+    // sender cannot present a session, so this ONE path is anonymous — the handler verifies the RAW
+    // body before parsing it, fails closed on a bad signature and writes nothing, and refuses with
+    // 503 when no secret is configured. It is NOT an internal route: `x-internal-key` is not this
+    // door's credential, and listing it there would make the boundary demand the wrong header.
+    "/api/internal/events/user-upgraded",
     // Stripe's receiver. Stripe cannot present a JWT; the ONLY thing that authenticates a delivery
     // is the `Stripe-Signature` HMAC against the tenant's stored signing secret, with the `t=`
     // freshness arm and a per-event idempotency guard, in `checkout_handler::stripe_webhook`.
@@ -748,7 +755,13 @@ mod tests {
             // an image the caller already owns; both scoped by the caller's own workspace) and one
             // PUBLIC (`GET /api/v1/public/block-image/:id`, the `<img src>` on a public card page:
             // an unguessable uuid and a picture its owner published).
-            (286, 286, 261, 30, 3, 228, 25),
+            // 2026-12-12 (kanban t_15c98d09, the affiliate STATUS receiver): +1 mounted API route,
+            // PUBLIC — `POST /api/internal/events/user-upgraded`, the signed upgrade event
+            // MissedCall Respondr and ADASwift already send. Its credential is the HMAC over the raw
+            // body (not a session, not `x-internal-key`), so it belongs in `public` and nowhere near
+            // `INTERNAL_ROUTES`: 287 mounts, 287 unique, 262 on the API surface, 31 public,
+            // 3 internal, 228 private, 25 served.
+            (287, 287, 262, 31, 3, 228, 25),
             "the census in the module docs no longer matches the router"
         );
     }

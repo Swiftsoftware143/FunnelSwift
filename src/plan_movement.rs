@@ -60,6 +60,11 @@ pub struct Report<'a> {
     /// Set only when the sender tells us the direction ("upgrade"/"downgrade"). We cannot work it out
     /// from price alone for a sibling app, because we never see the plan it left.
     pub force_movement: Option<&'a str>,
+    /// The affiliate id the sender named on the account, used ONLY when no lead in this database
+    /// resolves one (a deleted lead, or an attribution that arrived without a capture). The lead is
+    /// the permanent money anchor and always wins; this keeps the badge truthful when there is no
+    /// anchor at all rather than filing the event under nobody.
+    pub affiliate_hint: Option<&'a str>,
 }
 
 /// Record a plan movement and settle the affiliate's commission.
@@ -72,6 +77,7 @@ pub async fn record(pool: &PgPool, r: Report<'_>) -> Result<Option<Movement>, St
         from,
         event_key,
         force_movement,
+        affiliate_hint,
     } = r;
     // A movement with no plan change at all is not a movement. Re-saving the same plan must not add
     // a line to the affiliate's history.
@@ -107,9 +113,9 @@ pub async fn record(pool: &PgPool, r: Report<'_>) -> Result<Option<Movement>, St
     // The link is the email the account was provisioned with, matched against the lead that was
     // captured. Same permanent anchor the credit uses (`leads.created_by`), so this can never
     // disagree with who gets paid.
-    let lead: Option<(Uuid, Option<Uuid>)> = if let Some(tid) = tenant_id {
+    let lead: Option<(Uuid, Option<Uuid>, Option<Uuid>)> = if let Some(tid) = tenant_id {
         sqlx::query_as(
-            "SELECT l.id, l.created_by FROM leads l
+            "SELECT l.id, l.created_by, l.tenant_id FROM leads l
               WHERE l.email IN (SELECT email FROM users WHERE tenant_id = $1)
               ORDER BY l.created_at DESC LIMIT 1",
         )
@@ -119,7 +125,7 @@ pub async fn record(pool: &PgPool, r: Report<'_>) -> Result<Option<Movement>, St
         .map_err(|e| e.to_string())?
     } else if let Some(e) = lead_email {
         sqlx::query_as(
-            "SELECT l.id, l.created_by FROM leads l WHERE l.email = $1
+            "SELECT l.id, l.created_by, l.tenant_id FROM leads l WHERE l.email = $1
               ORDER BY l.created_at DESC LIMIT 1",
         )
         .bind(e)
@@ -130,9 +136,14 @@ pub async fn record(pool: &PgPool, r: Report<'_>) -> Result<Option<Movement>, St
         None
     };
 
-    let lead_id = lead.as_ref().map(|(id, _)| *id);
+    let lead_id = lead.as_ref().map(|(id, _, _)| *id);
+    // A sibling-reported movement names no workspace of ours, but the LEAD it belongs to does — and
+    // every tenant table is FORCE RLS. Filing the row against the lead's workspace is what makes it
+    // visible to the affiliate whose dashboard it belongs on (measured 2026-12-12: 20 sibling
+    // upgrade rows carried tenant_id NULL and only the service scope could read them).
+    let tenant_id = tenant_id.or_else(|| lead.as_ref().and_then(|(_, _, t)| *t));
     let mut affiliate_id: Option<String> = None;
-    if let Some((_, Some(user_id))) = lead {
+    if let Some((_, Some(user_id), _)) = lead {
         affiliate_id = sqlx::query_scalar::<_, String>(
             "SELECT id FROM affiliates WHERE user_id = $1 AND is_active = true LIMIT 1",
         )
@@ -141,11 +152,31 @@ pub async fn record(pool: &PgPool, r: Report<'_>) -> Result<Option<Movement>, St
         .await
         .map_err(|e| e.to_string())?;
     }
+    // No lead (or a lead with no affiliate stamped) but the sender named one: keep the event on that
+    // affiliate's history instead of filing it under nobody.
+    if affiliate_id.is_none() {
+        if let Some(hint) = affiliate_hint {
+            if Uuid::parse_str(hint).is_ok() {
+                affiliate_id = sqlx::query_scalar::<_, String>(
+                    "SELECT id FROM affiliates WHERE id = $1 LIMIT 1",
+                )
+                .bind(hint)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+        }
+    }
 
-    sqlx::query(
+    // THE DATABASE DECIDES, NOT A PRE-CHECK. The EXISTS above is the friendly fast path; the unique
+    // index on `event_key` is the guarantee, so two senders racing the same event (or a retry that
+    // overtakes its first attempt) can never write the line twice.
+    let inserted: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO affiliate_plan_movements
            (lead_id, tenant_id, affiliate_id, movement, from_plan, to_plan, from_price, to_price, event_key)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (event_key) WHERE event_key IS NOT NULL DO NOTHING
+         RETURNING id",
     )
     .bind(lead_id)
     .bind(tenant_id)
@@ -156,9 +187,14 @@ pub async fn record(pool: &PgPool, r: Report<'_>) -> Result<Option<Movement>, St
     .bind(from_price)
     .bind(to_price)
     .bind(event_key)
-    .execute(pool)
+    .fetch_optional(pool)
     .await
     .map_err(|e| e.to_string())?;
+    if inserted.is_none() {
+        // The database already held this event: nothing moved, and the caller must not settle money
+        // a second time either.
+        return Ok(None);
+    }
 
     // ── settle the money ────────────────────────────────────────────────────────────────────────
     if let Some(lid) = lead_id {

@@ -1356,6 +1356,18 @@ pub fn create_router(
         // migration 070 forbids an affiliate product for a paid plan, so a sibling free row is
         // FunnelSwift-owned anyway. The catalogue is FunnelSwift-owned; the three senders
         // (ADASwift, IncentiveSwift, WorkflowSwift) were deleted in the same change.
+        // THE AFFILIATE PROGRAMME'S STATUS RECEIVER (kanban t_15c98d09):
+        // `POST /api/internal/events/user-upgraded`. Both sibling apps that seat a plan on an account
+        // this platform provisioned (MissedCall Respondr, ADASwift) call it from their own payment
+        // path, signed with HMAC-SHA256 over `timestamp.body`; the handler verifies on the RAW bytes
+        // before parsing anything, fails closed (401) on a bad signature and 503 when no secret is
+        // configured. Deliberately OUTSIDE `/api/v1`: the credential is the signature, not a session
+        // and not `x-internal-key`. Money does NOT travel here — the dated movement is all this
+        // writes — which is why it is separate from the credit door below.
+        .route(
+            "/api/internal/events/user-upgraded",
+            post(crate::handlers::affiliate_event_handler::user_upgraded),
+        )
         .route(
             "/api/v1/internal/affiliate/upgrade-event",
             post(affiliate_tracking_handler::handle_affiliate_upgrade_event),
