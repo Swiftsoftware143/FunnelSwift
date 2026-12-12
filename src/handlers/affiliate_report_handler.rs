@@ -69,7 +69,7 @@ macro_rules! from_clause {
 /// `reversed` is the clawback. The ledger sum is all three added together.
 macro_rules! group_tail {
     () => {
-        "\n  COALESCE(SUM(CASE WHEN c.reversed_at IS NULL THEN COALESCE(NULLIF(c.metadata->>'sale_amount',''), NULLIF(c.metadata->>'plan_price',''))::numeric ELSE 0 END), 0) AS gross,\n  COALESCE(SUM(CASE WHEN c.reversed_at IS NULL AND c.status IN ('earned','paid') THEN c.amount ELSE 0 END), 0) AS commission,\n  COALESCE(SUM(CASE WHEN c.reversed_at IS NULL AND c.status = 'pending' THEN c.amount ELSE 0 END), 0) AS pending,\n  COALESCE(SUM(CASE WHEN c.reversed_at IS NOT NULL THEN c.amount ELSE 0 END), 0) AS reversed,\n  COUNT(*) FILTER (WHERE c.reversed_at IS NULL) AS purchases,\n  COUNT(DISTINCT c.lead_id) FILTER (WHERE c.reversed_at IS NULL AND c.lead_id IS NOT NULL) AS leads,\n  COUNT(DISTINCT lower(l.email)) FILTER (WHERE c.reversed_at IS NULL AND l.email IS NOT NULL) AS accounts"
+        ",\n  COALESCE(SUM(CASE WHEN c.reversed_at IS NULL THEN COALESCE(NULLIF(c.metadata->>'sale_amount',''), NULLIF(c.metadata->>'plan_price',''))::numeric ELSE 0 END), 0) AS gross,\n  COALESCE(SUM(CASE WHEN c.reversed_at IS NULL AND c.status IN ('earned','paid') THEN c.amount ELSE 0 END), 0) AS commission,\n  COALESCE(SUM(CASE WHEN c.reversed_at IS NULL AND c.status = 'pending' THEN c.amount ELSE 0 END), 0) AS pending,\n  COALESCE(SUM(CASE WHEN c.reversed_at IS NOT NULL THEN c.amount ELSE 0 END), 0) AS reversed,\n  COUNT(*) FILTER (WHERE c.reversed_at IS NULL) AS purchases,\n  COUNT(DISTINCT c.lead_id) FILTER (WHERE c.reversed_at IS NULL AND c.lead_id IS NOT NULL) AS leads,\n  COUNT(DISTINCT lower(l.email)) FILTER (WHERE c.reversed_at IS NULL AND l.email IS NOT NULL) AS accounts"
     };
 }
 
