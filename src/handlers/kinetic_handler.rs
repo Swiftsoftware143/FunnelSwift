@@ -455,17 +455,30 @@ pub(crate) async fn request_scope(
     host_claim(state, &forwarded).await.map(|(t, _)| t)
 }
 
-/// Map URL prefix to branded CTA label + card type label
-fn cta_for_prefix(prefix: &str) -> (&'static str, &'static str) {
+/// The "surface" a public route prefix names (ARCHITECTURE 4.18) — the object the badge's
+/// "Claim your free <surface>" line names. ONE function owns the `/k /b /c /m` mapping so no
+/// template hardcodes a surface string; an unknown prefix reads as the default kinetic card,
+/// exactly as `url_prefix` falls back to `/k/`.
+fn surface_for_prefix(prefix: &str) -> &'static str {
     match prefix {
-        "b" => ("Claim your free Bio Link →", "Bio Link"),
-        "c" => (
-            "Claim your free Digital Business Card →",
-            "Digital Business Card",
-        ),
-        "m" => ("Claim your free Micro Page →", "Micro Page"),
-        _ => ("Claim your free Kinetic Card →", "Kinetic Card"),
+        "b" => "Bio Link",
+        "c" => "Digital Business Card",
+        "m" => "Micro Page",
+        _ => "Kinetic Card",
     }
+}
+
+/// The two-line powered-by badge (ARCHITECTURE 4.18). Line 1 "Powered by FunnelSwift", line 2
+/// "Claim your free <surface>" derived from the route prefix; the whole badge links to the signup
+/// page. The full sentence and the markup are built HERE — one function per concern — so a template
+/// never hardcodes a surface string and the `/k /b /c /m` prefixes cannot drift. `url` already
+/// carries the workspace's `?ref=` affiliate code when one is set.
+fn branding_badge_html(prefix: &str, url: &str) -> String {
+    format!(
+        "<a href='{}' class='branding-badge'><span class='branding-powered'>Powered by FunnelSwift</span><span class='branding-cta'>Claim your free {}</span></a>",
+        html_escape(url),
+        surface_for_prefix(prefix),
+    )
 }
 
 use crate::auth::middleware::AuthUser;
@@ -2978,27 +2991,16 @@ pub async fn render_card(
     // per-archetype styling lives in the served SPA's editor preview. It IS read now for one
     // non-layout decision (kanban t_e669b079): a digital business card has a fixed shape, so its
     // lead form is always drawn as the pop-up and never inline (David, 2026-12-11).
-    // Branding badge logic:
-    //   the plan grants badge removal via `remove_branding` (Kinetic Pro, Suite, Agency/Scale)
-    //   OR via `white_label`; the tenant's site_meta.hide_branding_badge is the actual switch.
+    // Branding badge logic (ARCHITECTURE 4.18): the badge is PLAN-GATED, not toggle-gated. A
+    // workspace whose plan includes branding removal (`remove_branding`, or the `white_label`
+    // superset) serves NO badge — the markup is simply absent, so hiding it with CSS is impossible.
+    // Every other plan (the free tiers, Capture Starter) keeps the badge.
     let page_template_type: String = r.try_get("template_type").unwrap_or_default();
-    //   Otherwise the badge is forced ON (free plans cannot hide it).
-    // Before this, the check required white_label alone — an Agency/Scale-only flag — so
-    // Kinetic Pro customers who had paid specifically for "hide branding" could never remove
-    // the badge. A granted, paid-for feature was silently not delivered.
     let is_white_label: String = r.try_get("white_label").unwrap_or_else(|_| "false".into());
     let has_remove_branding: String = r
         .try_get("remove_branding")
         .unwrap_or_else(|_| "false".into());
-    let can_hide_badge = is_white_label == "true" || has_remove_branding == "true";
-    let tenant_settings: Option<Value> = r.try_get("tenant_settings").unwrap_or(None);
-    let tenant_hides_badge = can_hide_badge
-        && tenant_settings
-            .as_ref()
-            .and_then(|s| s.get("hide_branding_badge"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-    let show_branding = !tenant_hides_badge; // always show unless explicitly hidden
+    let show_branding = !(is_white_label == "true" || has_remove_branding == "true");
     let affiliate_code: Option<String> = r.try_get("affiliate_code").unwrap_or(None);
     let title: String = html_escape(&r.try_get::<String, _>("title").unwrap_or_default());
     let bio: String = html_escape(&r.try_get::<String, _>("bio").unwrap_or_default());
@@ -3162,23 +3164,18 @@ pub async fn render_card(
     let _video_provider: Option<String> = r.try_get("video_provider").unwrap_or(None);
     let _video_id: Option<String> = r.try_get("video_id").unwrap_or(None);
 
-    // Dynamic branding badge — uses prefix to determine card type label
-    let (branding_cta, _card_label) = cta_for_prefix(prefix);
-    let (branding_text, branding_url) = if show_branding {
+    // Powered-by badge (ARCHITECTURE 4.18). Two lines — "Powered by FunnelSwift" + "Claim your free
+    // <surface>" — where <surface> is derived from the route prefix, and the whole badge links to the
+    // signup page (with the workspace's `?ref=` affiliate code when one is set). The markup is built
+    // by ONE function and emitted ONLY when the plan does NOT include branding removal, so a
+    // branding-removal plan serves no badge at all — absent markup, not CSS-hidden markup.
+    let branding_html = if show_branding {
         let url = if let Some(ref code) = affiliate_code {
-            format!("https://funnelswift.net/kinetic?ref={}", code)
+            format!("https://funnelswift.net/signup?ref={}", code)
         } else {
-            "https://funnelswift.net/kinetic".to_string()
+            "https://funnelswift.net/signup".to_string()
         };
-        (branding_cta.to_string(), url)
-    } else {
-        (String::new(), String::new())
-    };
-    let branding_html = if !branding_text.is_empty() {
-        format!(
-            "<a href='{}' class='branding-badge'>{}</a>",
-            branding_url, branding_text
-        )
+        branding_badge_html(prefix, &url)
     } else {
         String::new()
     };
@@ -3569,7 +3566,9 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 .s-icon{{display:inline-flex;align-items:center;gap:4px;padding:7px 16px;background:rgba(255,255,255,.08);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.12);border-radius:20px;font-size:12px;color:{text};text-decoration:none;transition:background-color .2s,border-color .2s}}
 .s-icon:hover{{background:rgba(255,255,255,.15);border-color:rgba(255,255,255,.25)}}
 .s-icon:active{{background:rgba(255,255,255,.2)}}
-.branding-badge{{position:absolute;bottom:16px;right:16px;font-size:11px;padding:6px 14px;border-radius:100px;background:rgba(255,255,255,.1);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);color:{text};text-decoration:none;z-index:10;transition:transform .2s,background-color .2s,border-color .2s,color .2s,box-shadow .2s;font-weight:600;letter-spacing:.3px}}
+.branding-badge{{position:absolute;bottom:16px;right:16px;font-size:11px;padding:8px 14px;border-radius:12px;background:rgba(255,255,255,.1);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);color:{text};text-decoration:none;z-index:10;transition:transform .2s,background-color .2s,border-color .2s,color .2s,box-shadow .2s;font-weight:600;letter-spacing:.3px;display:flex;flex-direction:column;align-items:center;gap:3px;text-align:center;line-height:1.3}}
+.branding-badge .branding-powered{{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:1.2px;opacity:.7}}
+.branding-badge .branding-cta{{font-size:11px;font-weight:600}}
 .branding-badge:hover{{background:rgba(255,255,255,.18);border-color:{accent};color:{accent};transform:translateY(-1px);box-shadow:0 4px 16px {accent}33}}
 /* ── MOTION (kanban t_c0327f61) ──────────────────────────────────────────────────────────────
    The card's own `motion` setting picks how much movement THIS page makes:
