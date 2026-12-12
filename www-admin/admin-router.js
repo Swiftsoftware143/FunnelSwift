@@ -24,6 +24,7 @@ const viewRenderers = {
   // tiers to calculate against) and the commission-group backend had no way in.
   commissionGroups: renderCommissionGroups,
   rateBands: renderRateBands,
+  affiliateReports: renderAffiliateReports,
   emailTemplates: renderEmailTemplates,
   campaigns: renderCampaigns,
   webhooks: renderWebhooks,

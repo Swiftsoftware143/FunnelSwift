@@ -1206,3 +1206,236 @@ window._membersCommissionGroup = function(id) {
     });
   }, 0);
 };
+
+// ── AFFILIATE REPORTS (kanban t_84ee1817) ───────────────────────────────────────────────────────
+// Four views over one reconcilable ledger: by affiliate, by organic (the no-id control), by product,
+// by business. One shared filter bar; money that reconciles (ledger = paid + outstanding + reversed,
+// shown side by side); CSV export on every view; an affiliate never reaches this screen (admin-only).
+const REPORT_VIEWS = [
+  { key: 'affiliate', label: 'By Affiliate', icon: '🤝' },
+  { key: 'organic',   label: 'By Organic',   icon: '🌱' },
+  { key: 'product',   label: 'By Product',   icon: '📦' },
+  { key: 'business',  label: 'By Business',  icon: '🏢' },
+];
+let REPORT_STATE = { view: 'affiliate', from: '', to: '', product: '', business: '', affiliate: '', rail: '', sortKey: null, sortDir: 1, rows: [], totals: null, options: { products: [], affiliates: [] } };
+
+function fsMoney(v) { const n = Number(v == null ? 0 : v); return (isFinite(n) ? n : 0).toFixed(2); }
+function fsNum(v) { return Number(v == null ? 0 : v); }
+
+async function renderAffiliateReports() {
+  if (!isSuperAdmin()) return `<div class="empty"><div class="icon">🔒</div><div class="title">Access Denied</div><div class="desc">Only admins can see the affiliate programme's reports.</div></div>`;
+  // Options for the filter bar (best-effort; an outage leaves the selects empty but the report still runs).
+  try { const d = await api('/admin/affiliates'); REPORT_STATE.options.affiliates = (d && d.items) || []; } catch(e) { REPORT_STATE.options.affiliates = []; }
+  try { let p = await api('/affiliate-products/admin'); if (!Array.isArray(p)) p = p.items || p.data || p.products || []; REPORT_STATE.options.products = p || []; } catch(e) { REPORT_STATE.options.products = []; }
+  const businesses = Array.from(new Set((REPORT_STATE.options.products || []).map(p => p.owner_name || p.business).filter(Boolean)));
+  const affOpts = (REPORT_STATE.options.affiliates || []).map(a => `<option value="${x(a.id)}">${x(a.name || a.full_name || a.email)}</option>`).join('');
+  const prodOpts = (REPORT_STATE.options.products || []).map(p => `<option value="${x(p.id)}">${x(p.name || p.product_name)}</option>`).join('');
+  const bizOpts = businesses.map(b => `<option value="${x(b)}">${x(b)}</option>`).join('');
+  const tabs = REPORT_VIEWS.map(v => `<button type="button" class="btn ${REPORT_STATE.view===v.key?'btn-primary':'btn-secondary'} btn-sm" data-report-view="${v.key}">${v.icon} ${v.label}</button>`).join(' ');
+  return `<div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <h1 style="font-size:22px;font-weight:700">Affiliate Reports</h1>
+      <button class="btn btn-secondary btn-sm" id="report-export-btn">📥 Export CSV</button>
+    </div>
+    <p style="font-size:13px;color:var(--muted);margin:4px 0 14px">Who earned what, which product sold, which business owes what, and how much came in with no affiliate. Every number reconciles to the ledger and the payout rows.</p>
+
+    <div class="card" style="padding:12px;margin-bottom:14px">
+      <div class="btn-group" id="report-tabs">${tabs}</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:end">
+        <div class="form-group" style="margin:0"><label class="form-label">From</label><input class="input" type="date" id="report-from" value="${x(REPORT_STATE.from)}"></div>
+        <div class="form-group" style="margin:0"><label class="form-label">To</label><input class="input" type="date" id="report-to" value="${x(REPORT_STATE.to)}"></div>
+        <div class="form-group" style="margin:0"><label class="form-label">Product</label><select class="input" id="report-product" style="min-width:150px"><option value="">All products</option>${prodOpts}</select></div>
+        <div class="form-group" style="margin:0"><label class="form-label">Business</label><select class="input" id="report-business" style="min-width:150px"><option value="">All businesses</option>${bizOpts}</select></div>
+        <div class="form-group" style="margin:0"><label class="form-label">Affiliate</label><select class="input" id="report-affiliate" style="min-width:150px"><option value="">All affiliates</option>${affOpts}</select></div>
+        <div class="form-group" style="margin:0"><label class="form-label">Rail</label><select class="input" id="report-rail" style="min-width:110px"><option value="">All rails</option><option value="nmi">NMI</option><option value="epi">EPI</option><option value="stripe">Stripe</option><option value="paypal">PayPal</option></select></div>
+        <button class="btn btn-primary btn-sm" id="report-apply-btn">Apply</button>
+      </div>
+    </div>
+
+    <div class="card" style="padding:12px;margin-bottom:14px" id="report-reconcile-card">
+      <div style="display:flex;gap:22px;flex-wrap:wrap;align-items:center">
+        <div><div style="font-size:11px;color:var(--muted)">Ledger (earned)</div><div style="font-size:18px;font-weight:700" id="rc-ledger">$0.00</div></div>
+        <div><div style="font-size:11px;color:var(--muted)">Paid out</div><div style="font-size:18px;font-weight:700" id="rc-paid">$0.00</div></div>
+        <div><div style="font-size:11px;color:var(--muted)">Outstanding</div><div style="font-size:18px;font-weight:700" id="rc-outstanding">$0.00</div></div>
+        <div><div style="font-size:11px;color:var(--muted)">Refunds / clawbacks</div><div style="font-size:18px;font-weight:700" id="rc-reversed">$0.00</div></div>
+        <div><span class="badge" id="rc-badge">…</span></div>
+      </div>
+      <div style="font-size:11px;color:var(--muted);margin-top:6px">earned = paid + outstanding + reversed. A report that disagrees with the ledger is a defect.</div>
+    </div>
+
+    <div class="card" style="padding:0">
+      <div class="table-wrap" id="report-table-wrap"><table class="table"><tbody><tr><td style="text-align:center;color:#94a3b8;padding:28px">Loading…</td></tr></tbody></table></div>
+    </div>
+  </div>`;
+}
+
+function fsReportQuery() {
+  const p = [];
+  p.push('view=' + encodeURIComponent(REPORT_STATE.view));
+  if (REPORT_STATE.from) p.push('from=' + encodeURIComponent(REPORT_STATE.from));
+  if (REPORT_STATE.to) p.push('to=' + encodeURIComponent(REPORT_STATE.to));
+  if (REPORT_STATE.product) p.push('product_id=' + encodeURIComponent(REPORT_STATE.product));
+  if (REPORT_STATE.business) p.push('business=' + encodeURIComponent(REPORT_STATE.business));
+  if (REPORT_STATE.affiliate) p.push('affiliate_id=' + encodeURIComponent(REPORT_STATE.affiliate));
+  if (REPORT_STATE.rail) p.push('rail=' + encodeURIComponent(REPORT_STATE.rail));
+  return p.join('&');
+}
+
+function fsReportColumns(view) {
+  if (view === 'affiliate') return [
+    { key: 'name', label: 'Affiliate', type: 'text' },
+    { key: 'leads', label: 'Leads', type: 'num' },
+    { key: 'accounts', label: 'Accounts', type: 'num' },
+    { key: 'purchases', label: 'Purchases', type: 'num' },
+    { key: 'gross', label: 'Gross', type: 'money' },
+    { key: 'commission', label: 'Commission', type: 'money' },
+    { key: 'pending', label: 'Pending', type: 'money' },
+    { key: 'paid', label: 'Paid', type: 'money' },
+    { key: 'reversed', label: 'Clawbacks', type: 'money' },
+    { key: 'outstanding', label: 'Outstanding', type: 'money' },
+    { key: 'conversion_rate', label: 'Conv. %', type: 'pct' },
+  ];
+  if (view === 'product') return [
+    { key: 'name', label: 'Product', type: 'text' },
+    { key: 'business', label: 'Business', type: 'text' },
+    { key: 'origin', label: 'Origin', type: 'text' },
+    { key: 'leads', label: 'Leads', type: 'num' },
+    { key: 'accounts', label: 'Accounts', type: 'num' },
+    { key: 'purchases', label: 'Purchases', type: 'num' },
+    { key: 'gross', label: 'Gross', type: 'money' },
+    { key: 'commission', label: 'Commission', type: 'money' },
+    { key: 'average_order', label: 'Avg order', type: 'money' },
+  ];
+  if (view === 'business') return [
+    { key: 'name', label: 'Business', type: 'text' },
+    { key: 'origin', label: 'Origin', type: 'text' },
+    { key: 'leads', label: 'Leads', type: 'num' },
+    { key: 'accounts', label: 'Accounts', type: 'num' },
+    { key: 'purchases', label: 'Purchases', type: 'num' },
+    { key: 'gross', label: 'Gross', type: 'money' },
+    { key: 'commission', label: 'Owed', type: 'money' },
+    { key: 'paid', label: 'Paid', type: 'money' },
+    { key: 'outstanding', label: 'Outstanding', type: 'money' },
+  ];
+  // organic — single control row
+  return [
+    { key: 'name', label: 'Bucket', type: 'text' },
+    { key: 'leads', label: 'Leads', type: 'num' },
+    { key: 'accounts', label: 'Accounts', type: 'num' },
+    { key: 'purchases', label: 'Purchases', type: 'num' },
+    { key: 'gross', label: 'Gross', type: 'money' },
+  ];
+}
+
+function fsReportCellValue(row, col) {
+  if (col.key === 'name') return row.affiliate_name || row.product_name || row.business || '—';
+  if (col.key === 'business') return row.business || '—';
+  if (col.key === 'origin') {
+    if (row.product_origin === 'third_party' || row.is_third_party) return '<span class="badge badge-blue">third-party</span>';
+    if (row.product_origin === 'in_house') return '<span class="badge badge-green">in-house</span>';
+    return '—';
+  }
+  return fsNum(row[col.key]);
+}
+
+function fsReportCellHtml(row, col) {
+  const v = fsReportCellValue(row, col);
+  if (col.key === 'name') {
+    const sub = row.affiliate_email ? `<div style="font-size:11px;color:var(--muted)">${x(row.affiliate_email)}</div>` : (row.business && row.product_name ? `<div style="font-size:11px;color:var(--muted)">${x(row.product_name)}</div>` : '');
+    return `<td><strong>${x(v)}</strong>${sub}</td>`;
+  }
+  if (col.key === 'origin') return `<td>${v}</td>`;
+  if (col.type === 'money') return `<td style="text-align:right">$${fsMoney(v)}</td>`;
+  if (col.type === 'num') return `<td style="text-align:right">${Number(v).toLocaleString()}</td>`;
+  if (col.type === 'pct') return `<td style="text-align:right">${(Number(v)*100).toFixed(1)}%</td>`;
+  return `<td>${x(v)}</td>`;
+}
+
+function fsRenderReportTable() {
+  const wrap = document.getElementById('report-table-wrap');
+  if (!wrap) return;
+  const view = REPORT_STATE.view;
+  const cols = fsReportColumns(view);
+  const rows = REPORT_STATE.rows || [];
+  // Sort
+  if (REPORT_STATE.sortKey) {
+    const col = cols.find(c => c.key === REPORT_STATE.sortKey);
+    if (col) rows.sort((a, b) => {
+      const av = fsReportCellValue(a, col), bv = fsReportCellValue(b, col);
+      const cmp = (typeof av === 'number' && typeof bv === 'number') ? (av - bv) : String(av).localeCompare(String(bv));
+      return cmp * REPORT_STATE.sortDir;
+    });
+  }
+  const head = cols.map(c => {
+    const arrow = REPORT_STATE.sortKey === c.key ? (REPORT_STATE.sortDir === 1 ? ' ▲' : ' ▼') : '';
+    return `<th style="cursor:pointer;white-space:nowrap" data-sort-key="${c.key}">${c.label}${arrow}</th>`;
+  }).join('');
+  const body = rows.length ? rows.map(r => `<tr>${cols.map(c => fsReportCellHtml(r, c)).join('')}</tr>`).join('')
+    : `<tr><td colspan="${cols.length}" style="text-align:center;color:#94a3b8;padding:24px">No rows for this filter.</td></tr>`;
+  wrap.innerHTML = `<table class="table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  wrap.querySelectorAll('th[data-sort-key]').forEach(th => th.onclick = () => {
+    const key = th.dataset.sortKey;
+    if (REPORT_STATE.sortKey === key) REPORT_STATE.sortDir *= -1;
+    else { REPORT_STATE.sortKey = key; REPORT_STATE.sortDir = 1; }
+    fsRenderReportTable();
+  });
+}
+
+function fsRenderReconcile() {
+  const t = REPORT_STATE.totals || {};
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = '$' + fsMoney(v); };
+  set('rc-ledger', t.ledger); set('rc-paid', t.paid); set('rc-outstanding', t.outstanding); set('rc-reversed', t.reversed);
+  const badge = document.getElementById('rc-badge');
+  if (badge) {
+    badge.textContent = t.reconciled ? '✓ reconciles' : '✗ MISMATCH';
+    badge.className = 'badge ' + (t.reconciled ? 'badge-green' : 'badge-red');
+  }
+}
+
+async function fsLoadReport() {
+  const wrap = document.getElementById('report-table-wrap');
+  if (wrap) wrap.innerHTML = '<table class="table"><tbody><tr><td style="text-align:center;color:#94a3b8;padding:28px">Loading…</td></tr></tbody></table>';
+  try {
+    const d = await api('/admin/affiliate-report?' + fsReportQuery());
+    REPORT_STATE.rows = d.rows || [];
+    REPORT_STATE.totals = d.totals || {};
+    fsRenderReconcile();
+    fsRenderReportTable();
+  } catch (e) {
+    if (wrap) wrap.innerHTML = `<table class="table"><tbody><tr><td style="text-align:center;color:#b91c1c;padding:24px">${x(e.message)}</td></tr></tbody></table>`;
+    showToast(e.message, 'error');
+  }
+}
+
+function bindAffiliateReports() {
+  document.querySelectorAll('[data-report-view]').forEach(btn => btn.onclick = () => {
+    REPORT_STATE.view = btn.dataset.reportView;
+    document.querySelectorAll('[data-report-view]').forEach(b => { b.className = b.dataset.reportView === REPORT_STATE.view ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'; });
+    REPORT_STATE.sortKey = null; REPORT_STATE.sortDir = 1;
+    fsLoadReport();
+  });
+  const from = document.getElementById('report-from'), to = document.getElementById('report-to'),
+        product = document.getElementById('report-product'), business = document.getElementById('report-business'),
+        affiliate = document.getElementById('report-affiliate'), rail = document.getElementById('report-rail');
+  const apply = document.getElementById('report-apply-btn');
+  if (apply) apply.onclick = () => {
+    REPORT_STATE.from = from ? from.value : ''; REPORT_STATE.to = to ? to.value : '';
+    REPORT_STATE.product = product ? product.value : ''; REPORT_STATE.business = business ? business.value : '';
+    REPORT_STATE.affiliate = affiliate ? affiliate.value : ''; REPORT_STATE.rail = rail ? rail.value : '';
+    REPORT_STATE.sortKey = null; REPORT_STATE.sortDir = 1;
+    fsLoadReport();
+  };
+  const exp = document.getElementById('report-export-btn');
+  if (exp) exp.onclick = async () => {
+    try {
+      const res = await fetch(API_BASE + '/admin/affiliate-report.csv?' + fsReportQuery(), { headers: TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {} });
+      if (!res.ok) throw new Error('Could not build the file');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'affiliate-report.csv'; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('Report exported', 'success');
+    } catch (e) { showToast(e.message, 'error'); }
+  };
+  fsLoadReport();
+}

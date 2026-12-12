@@ -17,14 +17,15 @@ use crate::handlers::{
     affiliate_connect_handler, affiliate_handler, affiliate_lead_handler, affiliate_ledger_handler,
     affiliate_onboarding_handler, affiliate_payout_handler, affiliate_portal_handler,
     affiliate_product_handler, affiliate_rate_band_handler, affiliate_referral_handler,
-    affiliate_tracking_handler, api_keys, block_image_handler, branding_handler, bulk_handler,
-    campaigns_handler, checkout_handler, coreswift_integration_handler, coreswift_push,
-    cross_app_webhook_handler, dashboard_handler, destinations_handler, email_template_handler,
-    funnel_handler, incentiveswift_handler, insight_handler, invoice_handler, kinetic_handler,
-    lead_handler, linkedin, mobile_notify_handler, ocr, plan_handler, plan_request_handler,
-    platform_settings_handler, playbook_handler, portfolio_handler, product_category_handler,
-    provider_keys_handler, public_signup_handler, qr_handler, seo_handler, settings_handler,
-    site_handler, site_settings_handler, support_request_handler, tag_group_handler, tag_handler,
+    affiliate_report_handler, affiliate_tracking_handler, api_keys, block_image_handler,
+    branding_handler, bulk_handler, campaigns_handler, checkout_handler,
+    coreswift_integration_handler, coreswift_push, cross_app_webhook_handler, dashboard_handler,
+    destinations_handler, email_template_handler, funnel_handler, incentiveswift_handler,
+    insight_handler, invoice_handler, kinetic_handler, lead_handler, linkedin,
+    mobile_notify_handler, ocr, plan_handler, plan_request_handler, platform_settings_handler,
+    playbook_handler, portfolio_handler, product_category_handler, provider_keys_handler,
+    public_signup_handler, qr_handler, seo_handler, settings_handler, site_handler,
+    site_settings_handler, support_request_handler, tag_group_handler, tag_handler,
     tag_rule_handler, template_gating_handler, tenant_handler, theme_endpoint, web_to_lead_handler,
     webhook_handler,
 };
@@ -659,6 +660,17 @@ pub fn create_router(
             "/api/v1/admin/affiliate-ledger",
             get(affiliate_ledger_handler::admin_ledger),
         )
+        // The operator's four report views (kanban t_84ee1817): by affiliate, by organic, by
+        // product, by business — one shared filter bar, money that reconciles against the ledger
+        // and the payout rows, and a CSV of each view for the phone.
+        .route(
+            "/api/v1/admin/affiliate-report",
+            get(affiliate_report_handler::report),
+        )
+        .route(
+            "/api/v1/admin/affiliate-report.csv",
+            get(affiliate_report_handler::report_csv),
+        )
         .route(
             "/api/v1/product-categories",
             get(product_category_handler::list_categories)
@@ -706,6 +718,12 @@ pub fn create_router(
         .route(
             "/api/v1/affiliate/ledger",
             get(affiliate_ledger_handler::my_ledger),
+        )
+        // The affiliate's own line in the report (kanban t_84ee1817): the signed-in affiliate's
+        // row in the BY AFFILIATE view, scoped server-side to their id — never another affiliate's.
+        .route(
+            "/api/v1/affiliate/report",
+            get(affiliate_report_handler::my_report),
         )
         // NOTE: five routes of the retired standalone affiliate portal (`www-app/funnelswift/
         // affiliate.html`, retired by kanban t_4e2d6270) were removed here (kanban t_6b43b759).

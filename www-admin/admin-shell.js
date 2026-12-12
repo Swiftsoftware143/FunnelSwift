@@ -539,6 +539,9 @@ function buildNav() {
   sections.push(`<button type="button" class="nav-item ${STATE.view==='affiliatePayouts'?'active':''}" data-view="affiliatePayouts" aria-label="${isSuperAdmin()?'Affiliate Payouts':'My Payouts'}"><span class="icon">💰</span><span class="nav-text">${isSuperAdmin()?'Affiliate Payouts':'My Payouts'}</span></button>`);
   sections.push(`<button type="button" class="nav-item ${STATE.view==='commissionGroups'?'active':''}" data-view="commissionGroups" aria-label="Commission Groups"><span class="icon">🧩</span><span class="nav-text">Commission Groups</span></button>`);
   if (isSuperAdmin()) sections.push(`<button type="button" class="nav-item ${STATE.view==='rateBands'?'active':''}" data-view="rateBands" aria-label="Rate Bands"><span class="icon">📈</span><span class="nav-text">Rate Bands</span></button>`);
+  // The operator's four money reports (kanban t_84ee1817): by affiliate / organic / product /
+  // business, reconciled to the ledger. Admin-only — an affiliate's performance never leaks.
+  sections.push(`<button type="button" class="nav-item ${STATE.view==='affiliateReports'?'active':''}" data-view="affiliateReports" aria-label="Affiliate Reports"><span class="icon">📊</span><span class="nav-text">Affiliate Reports</span></button>`);
 
   // Tools
   sections.push(`<div class="sidebar-section-label">TOOLS</div>`);
@@ -801,6 +804,7 @@ function bindView(view) {
     case 'affiliateLeads': bindAffiliateLeads(); break;
     case 'commissionGroups': bindCommissionGroups(); break;
     case 'rateBands': bindRateBands(); break;
+    case 'affiliateReports': bindAffiliateReports(); break;
     case 'emailTemplates': bindEmailTemplates(); break;
     case 'campaigns': bindCampaigns(); break;
     case 'webhooks': bindWebhooks(); break;

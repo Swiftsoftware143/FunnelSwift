@@ -16,6 +16,7 @@ pub mod affiliate_portal_handler;
 pub mod affiliate_product_handler;
 pub mod affiliate_rate_band_handler;
 pub mod affiliate_referral_handler;
+pub mod affiliate_report_handler;
 pub mod affiliate_tracking_handler;
 pub mod api_keys;
 pub mod block_image_handler;
