@@ -1540,6 +1540,12 @@ pub fn create_router(
             "/api/v1/kinetic/preview-blocks",
             post(kinetic_handler::preview_blocks),
         )
+        // The page editor's live address check (kanban t_c2b6713d): the same normalisation the card
+        // save uses, so the Search panel never says "available" for a name the save would refuse.
+        .route(
+            "/api/v1/kinetic/cards/availability",
+            get(kinetic_handler::check_card_slug_availability),
+        )
         .route(
             "/api/v1/kinetic/cards/:id",
             put(kinetic_handler::update_card).delete(kinetic_handler::delete_card),

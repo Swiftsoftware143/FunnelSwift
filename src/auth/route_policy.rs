@@ -784,7 +784,15 @@ mod tests {
             // the programme-wide attribution window; both verbs are admin-gated like the sibling
             // sync-settings door): 294 mounts, 294 unique, 269 on the API surface, 32 public,
             // 3 internal, 234 private, 25 served.
-            (294, 294, 269, 32, 3, 234, 25),
+            // 2026-12-12 (kanban t_c2b6713d, per-page SEO): +1 mounted API route, PRIVATE —
+            // `GET /api/v1/kinetic/cards/availability` (the page editor's live address check; the
+            // tenant is the caller's and the check normalises the SAME way the card save does).
+            // Note: the affiliate-report routes (kanban t_84ee1817) landed without a census bump,
+            // so this tuple absorbs their +3 private mounts too — the number below is RE-MEASURED
+            // from the router, not derived.
+            // 298 mounts, 298 unique, 273 on the API surface, 32 public, 3 internal, 238 private,
+            // 25 served.
+            (298, 298, 273, 32, 3, 238, 25),
             "the census in the module docs no longer matches the router"
         );
     }

@@ -995,7 +995,7 @@ function MFC(data){
   var tabStyle="padding:6px 12px;font-size:11px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;color:#64748b";
   var tabActive="color:#4f46e5;border-bottom-color:#4f46e5";
 
-  var tabs=["Info","Look & Feel","Social","Media","Blocks"];
+  var tabs=["Info","Look & Feel","Social","Media","Blocks","Search"];
   var tabEls=[];
   tabs.forEach(function(n,i){
     var t=El("span",{style:tabStyle+(i===0?";"+tabActive:""),onclick:function(){showTab(i);}},n);
@@ -1382,6 +1382,142 @@ function MFC(data){
     }).catch(function(e){ box.innerHTML='<p style="font-size:11px;color:#dc2626;padding:8px;margin:0">Preview failed: '+X((e&&e.message)||"")+'</p>'; });
   }
   left.appendChild(p4);
+  // ── SEARCH TAB — per-page SEO (kanban t_c2b6713d) ──────────────────────────
+  // The page's OWN search title / description / address / share image / noindex / keywords. Every
+  // field is per page and never changes another page; an empty field falls back to the page's own
+  // content at render, so an untouched page still ships real tags.
+  var p5=El("div",{class:"mc-tab-pane",style:"display:none"});
+  p5.appendChild(El("p",{style:"font-size:10px;color:#64748b;margin:0 0 10px;line-height:1.4"},
+    "What a search result and a share preview say for THIS page only. Leave a field empty and it falls back to the page's own title, first line of bio, picture, then your logo \u2014 so an untouched page still shows real text, never a blank tag."));
+
+  var seoTtl=MF("Search title","mc-seo-title",c.seo_title||"","The page's title in a search result");
+  var seoTtlCnt=El("span",{id:"mc-seo-title-cnt",style:"font-size:10px;color:#94a3b8;float:right"});
+  seoTtl.appendChild(seoTtlCnt);
+  p5.appendChild(seoTtl);
+  var seoDesc=MF("Search description","mc-seo-desc",c.seo_description||"","155\u2013160 characters \u2014 the grey lines under a result","textarea");
+  var seoDescCnt=El("span",{id:"mc-seo-desc-cnt",style:"font-size:10px;color:#94a3b8;float:right"});
+  seoDesc.appendChild(seoDescCnt);
+  p5.appendChild(seoDesc);
+  p5.appendChild(El("div",{id:"mc-seo-preview",style:"border:1px solid #e2e8f0;border-radius:8px;padding:10px;background:#fff;margin:0 0 4px"}));
+  p5.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin:0 0 10px"},"How it reads in a search result."));
+  // Duplicate + length warnings
+  p5.appendChild(El("p",{id:"mc-seo-warn",style:"font-size:11px;color:#b45309;margin:0 0 10px;line-height:1.4"}));
+
+  // Page address — surfaced with its own availability check (address and SEO belong together).
+  var seoAddrWrap=MF("Page address","mc-seo-slug",c.slug||"","my-page");
+  var seoAddrInput=seoAddrWrap.querySelector("input");
+  var seoAddrHint=El("p",{id:"mc-seo-addr-hint",style:"font-size:11px;color:#94a3b8;margin:4px 0 0"});
+  seoAddrWrap.appendChild(seoAddrHint);
+  p5.appendChild(seoAddrWrap);
+
+  // Share image (og:image) — upload OR paste a URL; empty falls back to page image -> logo -> default.
+  p5.appendChild(MF("Share image","mc-seo-image",c.seo_image||"","Upload, or paste an image URL"));
+  var seoImgRow=El("div",{style:"display:flex;gap:8px;align-items:center;margin:-6px 0 12px"});
+  var seoImgBtn=El("button",{class:"btn btn-o",type:"button",style:"font-size:11px"},"Upload image");
+  var seoImgFile=El("input",{type:"file",accept:"image/png,image/jpeg,image/gif,image/webp",style:"display:none"});
+  var seoImgNote=El("span",{id:"mc-seo-image-note",style:"font-size:10px;color:#94a3b8"});
+  seoImgRow.appendChild(seoImgBtn); seoImgRow.appendChild(seoImgFile); seoImgRow.appendChild(seoImgNote);
+  p5.appendChild(seoImgRow);
+
+  // Hide from search (noindex) — one switch; a gated page defaults ON.
+  var seoNoi=El("div",{style:"margin:2px 0 10px"});
+  var seoNoiCb=El("input",{type:"checkbox",id:"mc-seo-noindex",checked:(c.seo_noindex||c.consent_required||(c.age_gate_type&&c.age_gate_type!=="none"))?"checked":null});
+  var seoNoiLabel=El("label",{style:"font-size:12px;color:#475569;font-weight:600;cursor:pointer"});
+  seoNoiLabel.appendChild(seoNoiCb);
+  seoNoiLabel.appendChild(document.createTextNode(" Hide this page from search engines"));
+  seoNoi.appendChild(seoNoiLabel);
+  seoNoi.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin:2px 0 0"},"Adds a robots noindex tag and removes the page from your sitemap. A password- or age-gated page is always hidden."));
+  p5.appendChild(seoNoi);
+
+  // Optional, low-weight keywords.
+  p5.appendChild(MF("Keywords (optional)","mc-seo-keywords",c.seo_keywords||"","Comma-separated \u2014 low weight, never stuffed"));
+  left.appendChild(p5);
+
+  // ── Search tab wiring ──
+  function seoPaint(){
+    var t=getVal("mc-seo-title").trim();
+    var d=getVal("mc-seo-desc").trim();
+    var s=normSlug(getVal("mc-slug"));
+    var fallbackTitle=(getVal("mc-title")||"").trim()||"Untitled";
+    var fallbackDesc=((getVal("mc-bio")||"").split(/\n+/)[0]||"").trim();
+    seoTtlCnt.textContent=(t.length)+"/60"+(t.length>60?" \u2014 too long":"");
+    seoDescCnt.textContent=(d.length)+"/160"+(d.length>160?" \u2014 too long":"");
+    seoTtlCnt.style.color=t.length>60?"#b45309":"#94a3b8";
+    seoDescCnt.style.color=d.length>160?"#b45309":"#94a3b8";
+    var url=(seoAddrInput?normSlug(seoAddrInput.value):s)||"your-page";
+    $("mc-seo-preview").innerHTML=
+      '<div style="font-family:Arial,sans-serif">'
+      +'<div style="color:#1a0dab;font-size:14px;text-decoration:underline;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+X(t||fallbackTitle)+'</div>'
+      +'<div style="color:#006621;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+X(slugBase+url)+'</div>'
+      +'<div style="color:#545454;font-size:12px">'+X(d||fallbackDesc)+'</div>'
+      +'</div>';
+  }
+  function seoWarn(){ $("mc-seo-warn").textContent=""; seoDupCheck(); }
+  $("mc-seo-title").addEventListener("input",function(){seoPaint();seoWarn();});
+  $("mc-seo-desc").addEventListener("input",seoPaint);
+  $("mc-slug").addEventListener("input",seoPaint);
+
+  // Address availability — the SAME normalisation the save uses, live as it is typed.
+  var seoAvailTimer=null;
+  function seoAddrPaint(){
+    var v=normSlug(seoAddrInput.value);
+    seoAddrHint.innerHTML = v.length>=3
+      ? ('Published at <b>'+X(slugBase+v)+'</b>')
+      : 'An address needs at least three letters or numbers.';
+    seoPaint();
+    if(seoAvailTimer) clearTimeout(seoAvailTimer);
+    seoAvailTimer=setTimeout(function(){
+      var q="/api/v1/kinetic/cards/availability?slug="+encodeURIComponent(v)+(window.__mcCardId?"&id="+encodeURIComponent(window.__mcCardId):"");
+      api(q).then(function(r){
+        seoAddrHint.innerHTML = r.available
+          ? ('\u2713 Available \u2014 <b>'+X(slugBase+(r.slug||v))+'</b>')
+          : ('\u2717 '+(X(r.reason||"That address is taken.")));
+        seoAddrHint.style.color=r.available?"#059669":"#b45309";
+      }).catch(function(){});
+    },350);
+  }
+  seoAddrInput.addEventListener("input",function(){ $("mc-slug").value=this.value; seoAddrPaint(); });
+  seoAddrPaint();
+
+  // Duplicate-title warning — the commonest self-inflicted SEO wound (same title on two pages).
+  var seoDupTimer=null, seoCardsCache=null, seoCardsLoading=false;
+  function seoDupCheck(){
+    if(seoDupTimer) clearTimeout(seoDupTimer);
+    seoDupTimer=setTimeout(function(){
+      var mine=((getVal("mc-seo-title")||"").trim()||(getVal("mc-title")||"").trim()||"").toLowerCase();
+      if(!mine){ $("mc-seo-warn").textContent=""; return; }
+      function judge(list){
+        var dup=null;
+        (list||[]).forEach(function(o){
+          if(!dup && o && o.id!==window.__mcCardId){
+            var eff=((o.seo_title||o.title)||"").toLowerCase();
+            if(eff===mine) dup=o;
+          }
+        });
+        $("mc-seo-warn").textContent = dup
+          ? ("\u26a0 Another page (\""+dup.title+"\") already uses this search title. Duplicate titles split your ranking \u2014 make this one specific.")
+          : "";
+      }
+      if(seoCardsCache){ judge(seoCardsCache); return; }
+      if(seoCardsLoading) return;
+      seoCardsLoading=true;
+      api("/api/v1/kinetic/cards").then(function(r){ seoCardsCache=(r&&r.cards)||[]; seoCardsLoading=false; judge(seoCardsCache); }).catch(function(){seoCardsLoading=false;});
+    },400);
+  }
+  seoDupCheck();
+
+  // Share image upload — reuses the block-image store; the returned URL is the page's own picture.
+  seoImgBtn.addEventListener("click",function(){ seoImgFile.click(); });
+  seoImgFile.addEventListener("change",function(){
+    var f=seoImgFile.files&&seoImgFile.files[0];
+    if(!f) return;
+    seoImgNote.textContent="Uploading\u2026";
+    fetch("/api/v1/kinetic/block-images",{method:"POST",headers:{"Authorization":"Bearer "+T,"Content-Type":f.type||"application/octet-stream"},body:f})
+      .then(function(r){ return r.ok?r.json():r.json().then(function(e){throw Error((e&&e.message)||("Upload failed ("+r.status+")"))}); })
+      .then(function(r){ $("mc-seo-image").value=r.url||""; seoImgNote.textContent="\u2713 Image set"; })
+      .catch(function(e){ seoImgNote.textContent=e.message||"Upload failed"; seoImgNote.style.color="#b91c1c"; });
+  });
+
   // AFTER the append: mcRenderList looks the list up by id, and a node that is not in the document
   // yet is not found — rendering before the append left the tab blank until something else redrew it.
   mcRenderList();
@@ -1714,6 +1850,13 @@ function SC2(id){
     instagram_url:getVal("mc-instagram"), tiktok_url:getVal("mc-tiktok"),
     youtube_url:getVal("mc-youtube"), facebook_url:getVal("mc-facebook"),
     avatar_url:getVal("mc-avatar"),
+    // Per-page SEO (kanban t_c2b6713d) — the page's OWN search fields, always sent so an empty
+    // field CLEARS the column (empty is "fall back to the page's own content", never a stale value).
+    seo_title:getVal("mc-seo-title"),
+    seo_description:getVal("mc-seo-desc"),
+    seo_image:getVal("mc-seo-image"),
+    seo_noindex:!!($("mc-seo-noindex")||{}).checked,
+    seo_keywords:getVal("mc-seo-keywords"),
     video_provider:getVal("mc-vp")||null, video_id:getVal("mc-vid")||null,
     // kanban t_114b706b: the block array is sent WHOLE under the honest key (`layout_blocks`) — the
     // same key `create_card`/`update_card` now read. Blocks the editor has no fields for are carried

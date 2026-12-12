@@ -71,6 +71,34 @@ fn meta_summary(raw: &str, max_chars: usize) -> String {
     }
 }
 
+/// The scheme://host of a canonical URL, for resolving a relative share-image path the editor
+/// stores (e.g. `/api/v1/public/block-image/<id>` or `/api/v1/branding/logo/<tenant>`) into the
+/// absolute URL a crawler can fetch on the SAME origin that serves the page.
+fn origin_of(url: &str) -> String {
+    for scheme in ["https://", "http://"] {
+        if let Some(rest) = url.strip_prefix(scheme) {
+            let host = rest.split('/').next().unwrap_or("kntcrd.com");
+            return format!("{scheme}{host}");
+        }
+    }
+    url.to_string()
+}
+
+/// A share-image value (per-page `seo_image` or the account logo path) may be absolute, scheme-less,
+/// or a root-relative app path. Turn a relative path into an absolute URL against the card's own
+/// canonical origin; leave an already-absolute or scheme-less URL untouched.
+fn absolute_share_url(origin: &str, path: &str) -> String {
+    let p = path.trim();
+    if p.starts_with("http://") || p.starts_with("https://") || p.starts_with("//") || p.is_empty()
+    {
+        p.to_string()
+    } else if p.starts_with('/') {
+        format!("{origin}{p}")
+    } else {
+        p.to_string()
+    }
+}
+
 /// The product domain every workspace's own address lives on (David, 2026-12-09 — kanban
 /// t_25c4a0d0): `<label>.funnelswift.net` is the ONE front door a new account must choose at
 /// onboarding before its first card can be published.
@@ -535,7 +563,7 @@ pub async fn list_cards(
         .parse()
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
     let rows = sqlx::query(
-        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, created_at, updated_at FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
+        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, created_at, updated_at FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
     ).bind(tenant_id).fetch_all(&state.pool).await?;
     use sqlx::Row;
     let cards: Vec<Value> = rows.iter().map(|r| json!({
@@ -563,6 +591,14 @@ pub async fn list_cards(
         "template_type": r.try_get::<Option<String>, _>("template_type").unwrap_or_default(),
         "tagline": r.try_get::<Option<String>, _>("tagline").unwrap_or_default(),
         "meta_description": r.try_get::<Option<String>, _>("meta_description").unwrap_or_default(),
+        // Per-page SEO (kanban t_c2b6713d). Every field defaults to null/empty so an untouched
+        // card still falls back to its own content at render; the editor prefills the Search tab
+        // from these and they are the page's OWN tags, never another page's.
+        "seo_title": r.try_get::<Option<String>, _>("seo_title").unwrap_or_default(),
+        "seo_description": r.try_get::<Option<String>, _>("seo_description").unwrap_or_default(),
+        "seo_image": r.try_get::<Option<String>, _>("seo_image").unwrap_or_default(),
+        "seo_noindex": r.try_get::<bool, _>("seo_noindex").unwrap_or(false),
+        "seo_keywords": r.try_get::<Option<String>, _>("seo_keywords").unwrap_or_default(),
         "avatar_url": r.try_get::<Option<String>, _>("avatar_url").unwrap_or_default(),
         "layout_blocks": r.try_get::<Option<Value>, _>("layout_blocks").unwrap_or_default(),
         // WHETHER THE PAGE IS PUBLIC (kanban t_c9f67241). `is_active` was SELECTed here but never
@@ -785,6 +821,18 @@ pub async fn create_card(
     let meta_desc =
         crate::security::lead_fields::strip_nul(body["meta_description"].as_str().unwrap_or(""));
     let avatar = body["avatar_url"].as_str();
+    // Per-page SEO (kanban t_c2b6713d): the page's OWN search title/description/share-image/noindex/
+    // keywords, scrubbed like every other free-text field and defaulted to empty. An empty field is
+    // NOT a value — the renderer falls back to the page's own content, so an untouched card still
+    // ships real tags.
+    let seo_title =
+        crate::security::lead_fields::strip_nul(body["seo_title"].as_str().unwrap_or(""));
+    let seo_description =
+        crate::security::lead_fields::strip_nul(body["seo_description"].as_str().unwrap_or(""));
+    let seo_image = body["seo_image"].as_str();
+    let seo_noindex = body["seo_noindex"].as_bool().unwrap_or(false);
+    let seo_keywords =
+        crate::security::lead_fields::strip_nul(body["seo_keywords"].as_str().unwrap_or(""));
     // kanban t_114b706b — HONEST KEYS. This route used to take the block array out of
     // `body["social_links"]`; blocks now come from `layout_blocks` (the misnamed key survives only
     // as a documented legacy alias for an array — see `blocks_from_body`). The card's six social
@@ -896,11 +944,12 @@ pub async fn create_card(
     let mut outcome: Option<(StatusCode, Value)> = None;
     let mut last_err: Option<sqlx::Error> = None;
     for _attempt in 0..3u32 {
-        let insert = sqlx::query("INSERT INTO kinetic_cards (id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, is_active) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)")
+        let insert = sqlx::query("INSERT INTO kinetic_cards (id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, is_active, seo_title, seo_description, seo_image, seo_noindex, seo_keywords) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38)")
             .bind(id).bind(tenant_id).bind(id).bind(title).bind(&attempt_slug).bind(&bio).bind(bg_color).bind(accent_color).bind(text_color).bind(button_bg_color).bind(button_text_color).bind(&template_type).bind(&tagline).bind(&meta_desc).bind(avatar).bind(&blocks).bind(theme).bind(video_provider).bind(video_id)
             .bind(&socials[0]).bind(&socials[1]).bind(&socials[2]).bind(&socials[3]).bind(&socials[4]).bind(&socials[5])
             .bind(scheme).bind(base_color).bind(gradient_type).bind(gradient_from).bind(gradient_to).bind(pattern).bind(motion)
             .bind(publish_ready)
+            .bind(&seo_title).bind(&seo_description).bind(seo_image).bind(seo_noindex).bind(&seo_keywords)
             .execute(&state.pool)
             .await;
         match insert {
@@ -1078,6 +1127,27 @@ pub async fn update_card(
     let meta_desc = body["meta_description"]
         .as_str()
         .map(crate::security::lead_fields::strip_nul);
+    // Per-page SEO (kanban t_c2b6713d). An ABSENT key leaves the column alone (COALESCE below), an
+    // explicit empty string clears it, so the Search tab can blank a field without a second call.
+    let seo_title = body["seo_title"]
+        .as_str()
+        .map(crate::security::lead_fields::strip_nul);
+    let seo_description = body["seo_description"]
+        .as_str()
+        .map(crate::security::lead_fields::strip_nul);
+    let seo_image = body["seo_image"].as_str();
+    let seo_keywords = body["seo_keywords"]
+        .as_str()
+        .map(crate::security::lead_fields::strip_nul);
+    let seo_noindex_change: Option<bool> = match body.get("seo_noindex") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "seo_noindex must be true or false".into(),
+            ))
+        }
+    };
     let video_id = body["video_id"]
         .as_str()
         .map(crate::security::lead_fields::strip_nul);
@@ -1285,7 +1355,7 @@ pub async fn update_card(
         .unwrap_or("#ffffff");
     crate::color_scheme::check_readable(eff_bg, eff_text, eff_accent, eff_bbg, eff_btc)
         .map_err(AppError::UnprocessableEntity)?;
-    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active), scheme=COALESCE($27,scheme), base_color=COALESCE($28,base_color), gradient_type=COALESCE($29,gradient_type), gradient_from=COALESCE($30,gradient_from), gradient_to=COALESCE($31,gradient_to), pattern=COALESCE($32,pattern), motion=COALESCE($33::varchar,motion) WHERE id=$1 AND tenant_id=$2 RETURNING slug")
+    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active), scheme=COALESCE($27,scheme), base_color=COALESCE($28,base_color), gradient_type=COALESCE($29,gradient_type), gradient_from=COALESCE($30,gradient_from), gradient_to=COALESCE($31,gradient_to), pattern=COALESCE($32,pattern), motion=COALESCE($33::varchar,motion), seo_title=COALESCE($34,seo_title), seo_description=COALESCE($35,seo_description), seo_image=COALESCE($36,seo_image), seo_keywords=COALESCE($37,seo_keywords), seo_noindex=COALESCE($38,seo_noindex) WHERE id=$1 AND tenant_id=$2 RETURNING slug")
         .bind(id).bind(tenant_id)
         .bind(body["title"].as_str())
         .bind(bio)
@@ -1310,6 +1380,7 @@ pub async fn update_card(
         .bind(is_active_change)
         .bind(scheme).bind(base_color).bind(gradient_type).bind(gradient_from).bind(gradient_to).bind(pattern)
         .bind(motion)
+        .bind(seo_title).bind(seo_description).bind(seo_image).bind(seo_keywords).bind(seo_noindex_change)
         .fetch_optional(&state.pool).await;
     // THE ADDRESS WAS TAKEN BETWEEN THE CHECK AND THE WRITE (measured live 2026-11-17).
     // The pre-check above reads a free address and then this UPDATE writes it, so two saves that
@@ -2134,6 +2205,52 @@ pub async fn check_subdomain_availability(
     }
 }
 
+/// `GET /api/v1/kinetic/cards/availability?slug=<slug>&id=<card-id>` — the page editor's live
+/// check for a card's own address (kanban t_c2b6713d). The SAME normalisation `create_card` /
+/// `update_card` use, so the panel can never say "available" for a name the save would refuse.
+/// `id` is optional: when editing, the card's own current address must not make itself unavailable.
+pub async fn check_card_slug_availability(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> AppResult<Json<Value>> {
+    let tenant_id: Uuid = auth
+        .tenant_id
+        .parse()
+        .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
+    let raw = q.get("slug").map(String::as_str).unwrap_or("");
+    let slug = normalise_card_slug(raw);
+    if slug.chars().count() < 3 {
+        return Ok(Json(json!({
+            "available": false,
+            "reason": "An address needs at least 3 letters or numbers."
+        })));
+    }
+    // Only count a holder that is NOT this very card, so saving an edit never marks its own
+    // address taken (and a renamed card sees the rename as free until the write).
+    let exclude: Option<Uuid> = q.get("id").and_then(|v| Uuid::parse_str(v).ok());
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM kinetic_cards WHERE slug = $1 AND tenant_id = $2 AND ($3::uuid IS NULL OR id <> $3))",
+    )
+    .bind(&slug)
+    .bind(tenant_id)
+    .bind(exclude)
+    .fetch_one(&state.pool)
+    .await?;
+    if taken {
+        Ok(Json(json!({
+            "available": false,
+            "reason": "That address is already taken on your account. Try another spelling."
+        })))
+    } else {
+        Ok(Json(json!({
+            "available": true,
+            "slug": slug,
+            "url": format!("https://kntcrd.com/{slug}")
+        })))
+    }
+}
+
 /// `GET /api/v1/kinetic/address` — the ONE read the onboarding step and the Settings screen share.
 ///
 /// It answers the whole address story in a single round trip: the workspace's chosen label, the URL
@@ -2654,7 +2771,7 @@ pub async fn render_card(
         // a claimed host answers only its own workspace's cards, and anything else is 404. The
         // fallback still applies where there is no scope at all (the product domain), which is the
         // only place it was ever meant to keep a printed link working.
-        "SELECT k.id, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active AND ($2::uuid IS NULL OR k.tenant_id = $2) ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
+        "SELECT k.id, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.seo_title, k.seo_description, k.seo_image, k.seo_noindex, k.seo_keywords, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding, EXISTS(SELECT 1 FROM tenant_logos tl WHERE tl.tenant_id = k.tenant_id) AS has_logo FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active AND ($2::uuid IS NULL OR k.tenant_id = $2) ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
     )
     .bind(&slug)
     .bind(scope)
@@ -2945,6 +3062,9 @@ pub async fn render_card(
         .unwrap_or_default()
         .trim()
         .to_string();
+    // Per-page "hide from search" (kanban t_c2b6713d). NOT NULL DEFAULT false, so a plain bool;
+    // read here so the noindex decision below can fold it into the gated-page rule.
+    let seo_noindex: bool = r.try_get::<bool, _>("seo_noindex").unwrap_or(false);
     // The only message column migration 024 defined; shown on whichever interstitial
     // renders when the owner set one, with a per-gate default otherwise.
     let gate_message: String = r
@@ -3031,7 +3151,11 @@ pub async fn render_card(
     // a password, a consent ask or an age gate is not public content: a search result that opens
     // into a gate wastes the crawl and can surface a private link's title. The gate screens
     // already carry noindex; this makes the REAL page carry it too, whichever gate is configured.
-    if card_password_hash.is_some() || consent_required || is_age_gate_type(&age_gate_type) {
+    if card_password_hash.is_some()
+        || consent_required
+        || is_age_gate_type(&age_gate_type)
+        || seo_noindex
+    {
         seo_meta.push_str("<meta name=\"robots\" content=\"noindex,nofollow\">\n");
     }
 
@@ -3252,18 +3376,58 @@ pub async fn render_card(
         .unwrap_or(None)
         .unwrap_or_default();
     let raw_bio = r.try_get::<String, _>("bio").unwrap_or_default();
-    let og_title = html_escape(
+    // Per-page SEO (kanban t_c2b6713d): the page's OWN search title/description/share-image/keywords.
+    // An empty field is NOT a value — each falls back to the page's own content below, so an
+    // untouched page still ships real tags rather than empty ones.
+    let raw_seo_title = r
+        .try_get::<Option<String>, _>("seo_title")
+        .unwrap_or(None)
+        .unwrap_or_default();
+    let raw_seo_description = r
+        .try_get::<Option<String>, _>("seo_description")
+        .unwrap_or(None)
+        .unwrap_or_default();
+    let raw_seo_image = r
+        .try_get::<Option<String>, _>("seo_image")
+        .unwrap_or(None)
+        .unwrap_or_default();
+    let raw_seo_keywords = r
+        .try_get::<Option<String>, _>("seo_keywords")
+        .unwrap_or(None)
+        .unwrap_or_default();
+    // The share-image fallback chain's page image (the card's avatar) and account logo, for
+    // seo_image -> page image -> account logo -> tenant og_image -> platform default.
+    let raw_avatar = r
+        .try_get::<Option<String>, _>("avatar_url")
+        .unwrap_or(None)
+        .unwrap_or_default();
+    let has_logo: bool = r.try_get::<bool, _>("has_logo").unwrap_or(false);
+    let tenant_id: Option<Uuid> = r.try_get("tenant_id").ok();
+    let account_logo = if has_logo {
+        tenant_id
+            .map(|t| format!("/api/v1/branding/logo/{t}"))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    // Per-page search title wins over the tenant's site-wide title, which wins over the card title.
+    let og_title = html_escape(if !raw_seo_title.trim().is_empty() {
+        &raw_seo_title
+    } else {
         tenant_site_meta
             .get("og_title")
             .and_then(|v| v.as_str())
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&raw_title),
-    );
+            .unwrap_or(&raw_title)
+    });
     let tenant_og_desc = tenant_site_meta
         .get("og_description")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    let described = if !tenant_og_desc.trim().is_empty() {
+    // Per-page search description -> tenant site description -> legacy meta_description -> tagline -> bio.
+    let described = if !raw_seo_description.trim().is_empty() {
+        &raw_seo_description
+    } else if !tenant_og_desc.trim().is_empty() {
         tenant_og_desc
     } else if !raw_meta_description.trim().is_empty() {
         &raw_meta_description
@@ -3295,15 +3459,42 @@ pub async fn render_card(
     } else {
         meta_summary(described, 160)
     });
-    let og_image_html = tenant_site_meta.get("og_image")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(|s| format!("<meta property=\"og:image\" content=\"{}\">\n<meta property=\"twitter:image\" content=\"{}\">\n", s, s))
-        .or_else(|| {
-            let default_img = "<meta property=\"og:image\" content=\"https://funnelswift.net/assets/og-funnelswift-card.png\">\n<meta property=\"og:image:width\" content=\"1200\">\n<meta property=\"og:image:height\" content=\"630\">\n<meta property=\"twitter:image\" content=\"https://funnelswift.net/assets/og-funnelswift-card.png\">\n".to_string();
-            Some(default_img)
-        })
-        .unwrap_or_default();
+    // Share-image fallback chain, resolved against the page's own canonical origin so a relative
+    // path (the editor stores `/api/v1/public/block-image/<id>`) becomes an absolute URL a crawler
+    // can fetch on the SAME origin that serves the page.
+    let canonical_origin = origin_of(&resolve_canonical_url(&host, prefix, &slug));
+    let share_image = [
+        raw_seo_image.trim(),
+        raw_avatar.trim(),
+        account_logo.as_str(),
+        tenant_site_meta
+            .get("og_image")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim(),
+    ]
+    .into_iter()
+    .find(|s| !s.is_empty())
+    .map(|s| absolute_share_url(&canonical_origin, s))
+    .unwrap_or_else(|| "https://funnelswift.net/assets/og-funnelswift-card.png".to_string());
+    let og_image_html = if share_image == "https://funnelswift.net/assets/og-funnelswift-card.png" {
+        format!(
+            "<meta property=\"og:image\" content=\"{share_image}\">\n<meta property=\"og:image:width\" content=\"1200\">\n<meta property=\"og:image:height\" content=\"630\">\n<meta property=\"twitter:image\" content=\"{share_image}\">\n"
+        )
+    } else {
+        format!(
+            "<meta property=\"og:image\" content=\"{share_image}\">\n<meta property=\"twitter:image\" content=\"{share_image}\">\n"
+        )
+    };
+    // Optional, low-weight keywords — only ever the page's OWN, never auto-stuffed.
+    let keywords_html = if raw_seo_keywords.trim().is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<meta name=\"keywords\" content=\"{}\">\n",
+            html_escape(&raw_seo_keywords)
+        )
+    };
     let favicon_html = tenant_site_meta
         .get("favicon_url")
         .and_then(|v| v.as_str())
@@ -3355,6 +3546,7 @@ pub async fn render_card(
 {favicon_html}
 {twitter_site_meta}
 {theme_color_meta}
+{keywords_html}
 {seo_meta}
 <style>
 *{{margin:0;padding:0;box-sizing:border-box}}
@@ -3458,6 +3650,7 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
         favicon_html = favicon_html,
         twitter_site_meta = twitter_site_meta,
         theme_color_meta = theme_color_meta,
+        keywords_html = keywords_html,
         ga_html = ga_html,
         fb_html = fb_html,
         av_html = av_html,

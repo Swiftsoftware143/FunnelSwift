@@ -59,6 +59,10 @@ pub async fn sitemap_xml(State(state): State<AppState>) -> Response {
         "SELECT c.slug, c.updated_at FROM kinetic_cards c \
          LEFT JOIN tenants t ON t.id = c.tenant_id \
          WHERE COALESCE(c.slug,'') <> '' AND c.is_active \
+           AND COALESCE(c.seo_noindex, false) = false \
+           AND COALESCE(c.password_hash,'') = '' \
+           AND COALESCE(c.age_gate_type,'') = '' \
+           AND c.consent_required = false \
            AND COALESCE(t.probe_harness,'') = '' \
            AND COALESCE(t.email,'') !~* '@(example\\.invalid|maxxspace\\.com)$' \
            AND c.slug !~* '(^|[-_])(probe|test)([-_]|$)' \
