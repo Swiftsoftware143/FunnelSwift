@@ -798,6 +798,13 @@ pub async fn create_card(
     let blocks = crate::security::lead_fields::strip_nul_json(
         &blocks_from_body(&body).unwrap_or_else(|| json!([])),
     );
+    // A DIGITAL BUSINESS CARD keeps its fixed shape: an inline form is REFUSED here, in words, and
+    // is never quietly rewritten into the pop-up after the fact (David, 2026-12-11).
+    if crate::card_blocks::inline_lead_form_on_business_card(&blocks, Some(&template_type)) {
+        return Err(AppError::UnprocessableEntity(
+            crate::card_blocks::INLINE_FORM_ON_CARD_REFUSAL.to_string(),
+        ));
+    }
     // kanban t_47d24788 — echo the block count, so a caller learns in the SAME round trip whether
     // its payload landed. Measured live: an agent-created page answered "Card created" with no
     // count while the array had been dropped under a key nobody named, and the page came out empty.
@@ -1034,6 +1041,31 @@ pub async fn update_card(
     // Free text is scrubbed, never refused (measured live 2026-11-26 — see `create_card`): a NUL in
     // bio / tagline / meta_description / layout_blocks answered 500 and lost the whole card edit.
     let blocks = blocks_from_body(&body).map(|b| crate::security::lead_fields::strip_nul_json(&b));
+    // Same refusal as `create_card`, on the EDIT path: the page type is the one this write is
+    // about to store — the body's when it names one, otherwise the row's stored value.
+    if let Some(sent_blocks) = blocks.as_ref() {
+        let mut page_type = body["template_type"]
+            .as_str()
+            .or_else(|| body["type"].as_str())
+            .or_else(|| body["card_type"].as_str())
+            .map(|t| t.to_string());
+        if page_type.is_none() {
+            page_type = sqlx::query_scalar::<_, Option<String>>(
+                "SELECT template_type FROM kinetic_cards WHERE id = $1 AND tenant_id = $2",
+            )
+            .bind(id)
+            .bind(tenant_id)
+            .fetch_optional(&state.pool)
+            .await?
+            .flatten();
+        }
+        if crate::card_blocks::inline_lead_form_on_business_card(sent_blocks, page_type.as_deref())
+        {
+            return Err(AppError::UnprocessableEntity(
+                crate::card_blocks::INLINE_FORM_ON_CARD_REFUSAL.to_string(),
+            ));
+        }
+    }
     let bio = body["bio"]
         .as_str()
         .map(crate::security::lead_fields::strip_nul);
@@ -1359,6 +1391,9 @@ pub struct PreviewBlocksBody {
     pub card_id: Option<Uuid>,
     /// The card's slug, so the previewed form posts to the SAME path the public page uses.
     pub slug: Option<String>,
+    /// The page type being previewed (`business_card` draws a lead form as the pop-up whatever the
+    /// block says). Absent means "look it up from `card_id`", which is what the editor sends.
+    pub template_type: Option<String>,
 }
 
 /// `POST /api/v1/kinetic/cards/:id/palette` — derive a complete colour scheme from ONE base colour
@@ -1512,6 +1547,25 @@ pub async fn preview_blocks(
     }
     // The card's saved CTA buttons belong in the preview too — they are rendered on the public page
     // beside these blocks, so leaving them out would preview something the visitor never sees.
+    // A digital business card draws its lead form as the pop-up, so the preview must be told which
+    // page type it is previewing or it would show an inline form the saved card will never render.
+    let mut preview_page_type = body.template_type.clone();
+    if preview_page_type.is_none() {
+        if let Some(card_id) = body.card_id {
+            let tenant_id: Uuid = auth
+                .tenant_id
+                .parse()
+                .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
+            preview_page_type = sqlx::query_scalar::<_, Option<String>>(
+                "SELECT template_type FROM kinetic_cards WHERE id = $1 AND tenant_id = $2",
+            )
+            .bind(card_id)
+            .bind(tenant_id)
+            .fetch_optional(&state.pool)
+            .await?
+            .flatten();
+        }
+    }
     let mut card_buttons: Vec<crate::card_blocks::CardButton> = Vec::new();
     if let Some(card_id) = body.card_id {
         let tenant_id: Uuid = auth
@@ -1572,6 +1626,10 @@ pub async fn preview_blocks(
             } else {
                 lead_action.replace("/lead", "/vcard")
             },
+            business_card: preview_page_type
+                .as_deref()
+                .map(|t| t.trim().eq_ignore_ascii_case("business_card"))
+                .unwrap_or(false),
         },
     );
     Ok(Json(json!({
@@ -2771,15 +2829,15 @@ pub async fn render_card(
     .unwrap_or(None)
     .map(|r| r.0)
     .unwrap_or(json!({}));
-    // kanban t_747b4dd6: the card TYPE (`kinetic_cards.template_type`) is deliberately NOT read in
-    // this renderer. The public page draws from `theme` / the colour columns / `layout_blocks`, and
-    // the per-archetype styling lives in the served SPA's editor preview; wiring a kind-dependent
-    // layout here would invent rendering behaviour, so the dead binding that used to sit on this
-    // line (`let _template_type: String = …`, read by nothing) was DELETED, not wired. The column's
-    // value space is declared once in `crate::card_types`.
+    // kanban t_747b4dd6: the card TYPE (`kinetic_cards.template_type`) decides no LAYOUT in this
+    // renderer — the page draws from `theme` / the colour columns / `layout_blocks`, and the
+    // per-archetype styling lives in the served SPA's editor preview. It IS read now for one
+    // non-layout decision (kanban t_e669b079): a digital business card has a fixed shape, so its
+    // lead form is always drawn as the pop-up and never inline (David, 2026-12-11).
     // Branding badge logic:
     //   the plan grants badge removal via `remove_branding` (Kinetic Pro, Suite, Agency/Scale)
     //   OR via `white_label`; the tenant's site_meta.hide_branding_badge is the actual switch.
+    let page_template_type: String = r.try_get("template_type").unwrap_or_default();
     //   Otherwise the badge is forced ON (free plans cannot hide it).
     // Before this, the check required white_label alone — an Agency/Scale-only flag — so
     // Kinetic Pro customers who had paid specifically for "hide branding" could never remove
@@ -3048,6 +3106,9 @@ pub async fn render_card(
         &card_buttons,
         &crate::card_blocks::BlockOptions {
             accent: &block_accent,
+            business_card: page_template_type
+                .trim()
+                .eq_ignore_ascii_case("business_card"),
             // The "Save contact" button downloads from the page's OWN prefix, exactly as the lead
             // form posts to it; `/thank/:slug` has no `:slug/vcard` route, so it uses `/k/`.
             vcard_href: &format!(

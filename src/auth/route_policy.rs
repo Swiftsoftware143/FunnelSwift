@@ -729,7 +729,12 @@ mod tests {
             // on the same run (the retired /f/ and /h/ prefixes in 229ecae had left this tuple
             // stale and `cargo test` red on HEAD): 280 mounts, 280 unique, 255 on the API surface,
             // 29 public, 3 internal, 223 private, 25 served.
-            (280, 280, 255, 29, 3, 223, 25),
+            // 2026-12-11 (kanban t_e669b079, destination picker): +1 mounted API route, PRIVATE —
+            // `GET /api/v1/kinetic/destinations` (the pages a CTA button can point at, each URL on
+            // the caller's OWN address). It takes the workspace from the credential and reads only
+            // that workspace's cards and mini pages, so `private`: 281 mounts, 281 unique, 256 on
+            // the API surface, 29 public, 3 internal, 224 private, 25 served.
+            (281, 281, 256, 29, 3, 224, 25),
             "the census in the module docs no longer matches the router"
         );
     }

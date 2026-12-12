@@ -25,6 +25,9 @@ pub mod coreswift_integration_handler;
 pub mod coreswift_push;
 pub mod cross_app_webhook_handler;
 pub mod dashboard_handler;
+// What a CTA button can point at: the caller's own pages, on the caller's own address
+// (kanban t_e669b079). One endpoint so the editor has one list and never invents a shared-host URL.
+pub mod destinations_handler;
 pub mod email_template_handler;
 pub mod funnel_handler;
 pub mod incentiveswift_handler;

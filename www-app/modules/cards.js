@@ -906,22 +906,19 @@ function MFC(data){
   var kcDests=document.createElement("datalist");kcDests.id="fs-dest-list";
   kcBtnBox.appendChild(kcDests);
   function kcLoadDests(){
-    var opts=[];
-    function push(list,kind,urlKey){
-      (Array.isArray(list)?list:[]).forEach(function(r){
-        var u=r&&(r.url||r.public_url||"");
-        if(!u&&r&&r.slug)u="https://app.funnelswift.net/"+(kind==="Mini page"?"f/":"k/")+r.slug;
-        if(u)opts.push({kind:kind,u:u,label:(r.title||r.name||r.headline||kind)});
-      });
-    }
-    api("/api/v1/kinetic/cards").then(function(cards){
-      push(cards,"Card");return api("/api/v1/funnels");
-    }).then(function(fs){
-      push(fs,"Mini page");
+    // ONE call to the server's own destination list (kanban t_e669b079). It answers only with THIS
+    // account's pages, and every URL is built from the account's OWN address - the subdomain, or a
+    // verified custom domain - never the shared host. Building the link here in the browser is what
+    // put `app.funnelswift.net/<slug>` on buttons, an address that is every tenant's front door.
+    api("/api/v1/kinetic/destinations").then(function(d){
+      var list=(d&&d.destinations)||[];
       kcDests.innerHTML="";
-      opts.forEach(function(o){
+      list.forEach(function(o){
+        if(!o||!o.url)return;
         var opt=document.createElement("option");
-        opt.value=o.u;opt.label=o.kind+" \u00b7 "+o.label;
+        opt.value=o.url;
+        // The kind and the path sit beside the name, so two similarly named pages are told apart.
+        opt.label=(o.kind_label||"Page")+" \u00b7 "+(o.label||"")+" \u2014 "+(o.path||"");
         kcDests.appendChild(opt);
       });
     }).catch(function(){/* typing a link must still work */});

@@ -80,6 +80,49 @@ pub struct BlockOptions<'a> {
     /// Where the card's savable contact file is served: `/<prefix>/<slug>/vcard` on the page's
     /// OWN prefix. Empty means a business-card block renders no "Save contact" button.
     pub vcard_href: &'a str,
+    /// The page is a DIGITAL BUSINESS CARD (`template_type = 'business_card'`). A card has a fixed
+    /// shape, so a lead form there is ALWAYS the pop-up, whatever a stored block says (David,
+    /// 2026-12-11: "the form must not be inline at all").
+    pub business_card: bool,
+}
+
+/// The sentence a refused write gets, verbatim (David, 2026-12-11). The editor shows the API's own
+/// error text, so this IS the customer-facing copy — keep it one sentence with no field names.
+pub const INLINE_FORM_ON_CARD_REFUSAL: &str =
+    "On a business card a form opens in a pop-up — an inline form would distort the card.";
+
+/// Whether `blocks` asks for an INLINE lead form on a digital business card — the one combination
+/// this product refuses to store. An ABSENT `display` is the pop-up (the default since 2026-12-11),
+/// so it is not refused; only an explicit `display:"inline"` (or `popup:false`) on a business card is.
+pub fn inline_lead_form_on_business_card(blocks: &Value, page_type: Option<&str>) -> bool {
+    let is_business_card = page_type
+        .map(|t| t.trim().eq_ignore_ascii_case("business_card"))
+        .unwrap_or(false);
+    if !is_business_card {
+        return false;
+    }
+    blocks
+        .as_array()
+        .map(|arr| {
+            arr.iter().any(|b| {
+                let is_form = b
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .map(|t| t.trim().eq_ignore_ascii_case("lead_form"))
+                    .unwrap_or(false);
+                if !is_form {
+                    return false;
+                }
+                let display_inline = b
+                    .get("display")
+                    .and_then(|v| v.as_str())
+                    .map(|d| d.trim().eq_ignore_ascii_case("inline"))
+                    .unwrap_or(false);
+                let popup_false = b.get("popup").and_then(|v| v.as_bool()) == Some(false);
+                display_inline || popup_false
+            })
+        })
+        .unwrap_or(false)
 }
 
 /// The selector the lead-form script binds to; also what a `kinetic_buttons` row whose
@@ -254,7 +297,7 @@ fn lead_fields(block: &Value) -> Vec<Value> {
     }
 }
 
-fn lead_form_html(block: &Value, action: &str, index: usize) -> String {
+fn lead_form_html(block: &Value, action: &str, index: usize, business_card: bool) -> String {
     let title = esc(s(block, "form_title"));
     let button = match s(block, "button_text").or_else(|| s(block, "button")) {
         Some(b) => b.to_string(),
@@ -342,13 +385,16 @@ fn lead_form_html(block: &Value, action: &str, index: usize) -> String {
     // renders as a button that opens the platform's native <dialog> - ESC and click-outside close come
     // free, focus is contained, and no library is added. `display: "popup"` picks it; anything else
     // keeps the inline form, so every stored block keeps rendering exactly as it did.
-    let popup = s(block, "display")
-        .map(|d| d.eq_ignore_ascii_case("popup"))
+    // THE POP-UP IS THE DEFAULT (David, 2026-12-11), not an opt-in: it opens from a button, so it
+    // costs the page no layout and works on a phone where a long inline form pushes the content
+    // down. Only an explicit `display:"inline"` (or `popup:false`) asks for the inline form, and on
+    // a DIGITAL BUSINESS CARD even that is overridden — a card has a fixed shape to keep. The write
+    // path refuses to store such a block in the first place (`inline_lead_form_on_business_card`).
+    let wants_inline = s(block, "display")
+        .map(|d| d.eq_ignore_ascii_case("inline"))
         .unwrap_or(false)
-        || block
-            .get("popup")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        || block.get("popup").and_then(|v| v.as_bool()) == Some(false);
+    let popup = business_card || !wants_inline;
     if !popup {
         return form_html;
     }
@@ -2149,7 +2195,7 @@ fn single_block(block: &Value, opts: &BlockOptions<'_>, form_index: &mut usize) 
         "features" | "feature_grid" => features_html(block),
         "lead_form" | "form" => {
             *form_index += 1;
-            lead_form_html(block, opts.lead_action, *form_index)
+            lead_form_html(block, opts.lead_action, *form_index, opts.business_card)
         }
         "business_card" => business_card_html(block, opts),
         "bio_link" | "bio" | "links" => bio_link_html(block),
@@ -2348,6 +2394,7 @@ mod tests {
             accent: "#8b5cf6",
             lead_action: "/k/swiftsoftware/lead",
             vcard_href: "/k/swiftsoftware/vcard",
+            business_card: false,
         }
     }
 
@@ -2696,6 +2743,7 @@ mod t_fc4d9e05_link_blocks_render {
             accent: "#8b5cf6",
             lead_action: "/k/probe/lead",
             vcard_href: "/k/probe/vcard",
+            business_card: false,
         }
     }
 
