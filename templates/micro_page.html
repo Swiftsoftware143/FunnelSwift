@@ -296,7 +296,7 @@
                 </section>
 
                 {% when LayoutBlock::MiniFunnel with { title, subtitle, product_image_url, video_embed_url, cta_text, cta_url, theme_style } %}
-                <!-- Mini Funnel Section — centered card with product image/video, title, big CTA -->
+                <!-- Offer Section — centered card with product image/video, title, big CTA -->
                 {% if theme_style.as_deref() == Some("bold") %}
                 <section class="py-16 px-6" style="background: linear-gradient(135deg, var(--primary) 0%, var(--accent) 100%);">
                 {% else if theme_style.as_deref() == Some("dark") %}

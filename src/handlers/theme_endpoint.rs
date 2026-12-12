@@ -484,7 +484,7 @@ pub async fn list_templates(
         },
 
         // ==========================================
-        // ARCHETYPE: MINI PAGE (5)
+        // ARCHETYPE: MICRO PAGE (5)
         // ==========================================
         {
             "id": "page_saas",
@@ -636,18 +636,18 @@ pub async fn list_templates(
         },
 
         // ==========================================
-        // ARCHETYPE: MINI FUNNEL (5)
+        // ARCHETYPE: MICRO PAGE — OFFER STYLE (5)
         // ==========================================
         {
             "id": "funnel_lead_magnet",
             "name": "Freebie Lead Magnet",
-            "type": "mini_funnel",
-            "category": "mini_funnel",
+            "type": "mini_page",
+            "category": "mini_page",
             "niche": "Lead Gen",
             "icon": "LM",
             "description": "Mockup image of the freebie (eBook/checklist preview), value bullets with checkmarks, compact email+name form, 'Download Instantly' CTA, privacy reassurance line, 'What's Inside' preview row",
             "preview_colors": ["#0f172a", "#6366f1", "#ffffff"],
-            "card_type": "mini-funnel",
+            "card_type": "mini-page",
             "gradient": "linear-gradient(135deg, #1e1b4b 0%, #312e81 50%, #1e1b4b 100%)",
             "theme_key": "midnight",
             "layout_blocks": [
@@ -665,13 +665,13 @@ pub async fn list_templates(
         {
             "id": "funnel_webinar",
             "name": "Webinar Registration",
-            "type": "mini_funnel",
-            "category": "mini_funnel",
+            "type": "mini_page",
+            "category": "mini_page",
             "niche": "Webinars",
             "icon": "WB",
             "description": "Live countdown timer to event, host photo + credentials, 3 key takeaways as icon cards, compact registration form (name+email), 'Save My Seat' CTA, calendar add link, 'Limited to 500 spots' urgency",
             "preview_colors": ["#451a03", "#f59e0b", "#ffffff"],
-            "card_type": "mini-funnel",
+            "card_type": "mini-page",
             "gradient": "linear-gradient(135deg, #451a03 0%, #78350f 50%, #1c1105 100%)",
             "theme_key": "gold_premium",
             "layout_blocks": [
@@ -690,13 +690,13 @@ pub async fn list_templates(
         {
             "id": "funnel_flash_sale",
             "name": "Flash Sale / Offer",
-            "type": "mini_funnel",
-            "category": "mini_funnel",
+            "type": "mini_page",
+            "category": "mini_page",
             "niche": "eCommerce",
             "icon": "FS",
             "description": "Strikethrough original price + bold sale price, animated countdown timer, product image gallery (swipeable), size/variant selector, 'Buy Now' big CTA, stock scarcity indicator, payment icons trust row",
             "preview_colors": ["#4c0519", "#ec4899", "#fce7f3"],
-            "card_type": "mini-funnel",
+            "card_type": "mini-page",
             "gradient": "linear-gradient(135deg, #4c0519 0%, #831843 50%, #1a0510 100%)",
             "theme_key": "rose",
             "layout_blocks": [
@@ -712,13 +712,13 @@ pub async fn list_templates(
         {
             "id": "funnel_waitlist",
             "name": "Product Waitlist",
-            "type": "mini_funnel",
-            "category": "mini_funnel",
+            "type": "mini_page",
+            "category": "mini_page",
             "niche": "Launch",
             "icon": "WL",
             "description": "Product teaser image/animation, 'Coming Q4 2026' badge, early access benefit bullets, email-only form (super low friction), 'Join the Waitlist' CTA, referral counter ('You're #X in line'), social share buttons, founding member perks list",
             "preview_colors": ["#0f172a", "#a855f7", "#ffffff"],
-            "card_type": "mini-funnel",
+            "card_type": "mini-page",
             "gradient": "radial-gradient(circle at 50% 30%, #1e1b4b 0%, #0f172a 60%, #311042 100%)",
             "theme_key": "cyber_dark",
             "layout_blocks": [
@@ -739,13 +739,13 @@ pub async fn list_templates(
         {
             "id": "funnel_survey",
             "name": "Quiz / Assessment",
-            "type": "mini_funnel",
-            "category": "mini_funnel",
+            "type": "mini_page",
+            "category": "mini_page",
             "niche": "Engagement",
             "icon": "QZ",
             "description": "Quiz title with curiosity hook, progress bar (Step 1 of 5), first question preview (multiple choice), 'Start the Quiz' big CTA, 'Takes 2 minutes' time badge, result preview teaser ('Get your personalized report'), trust badges",
             "preview_colors": ["#0c1929", "#0ea5e9", "#ffffff"],
-            "card_type": "mini-funnel",
+            "card_type": "mini-page",
             "gradient": "linear-gradient(135deg, #0c4a6e, #0369a1, #0284c7)",
             "theme_key": "ocean",
             "layout_blocks": [
@@ -759,18 +759,18 @@ pub async fn list_templates(
         },
 
         // ==========================================
-        // ARCHETYPE: HERO PAGE (5)
+        // ARCHETYPE: MICRO PAGE — HERO STYLE (5)
         // ==========================================
         {
             "id": "hero_brand",
             "name": "Brand Launch",
-            "type": "hero",
-            "category": "hero",
+            "type": "mini_page",
+            "category": "mini_page",
             "niche": "Brand",
             "icon": "BR",
             "description": "Full-screen gradient + animated logo reveal, brand tagline, 'Coming Soon' with launch date, email capture for early access, social media follow row, press kit download link",
             "preview_colors": ["#0f172a", "#a855f7", "#ffffff"],
-            "card_type": "hero-page",
+            "card_type": "mini-page",
             "gradient": "radial-gradient(circle at 50% 30%, #1e1b4b 0%, #0f172a 60%, #311042 100%)",
             "theme_key": "cyber_dark",
             "layout_blocks": [
@@ -783,13 +783,13 @@ pub async fn list_templates(
         {
             "id": "hero_app",
             "name": "App Download",
-            "type": "hero",
-            "category": "hero",
+            "type": "mini_page",
+            "category": "mini_page",
             "niche": "Mobile App",
             "icon": "AP",
             "description": "Phone mockup (center, angled), app name + rating stars, feature bullet points (left), 'Download on App Store' + 'Get on Google Play' dual store badges, QR code for instant download, '4.9 ★ · 2M+ Downloads' social proof",
             "preview_colors": ["#0f172a", "#6366f1", "#ffffff"],
-            "card_type": "hero-page",
+            "card_type": "mini-page",
             "gradient": "linear-gradient(135deg, #1e1b4b 0%, #4c1d95 50%, #1e1b4b 100%)",
             "theme_key": "midnight",
             "layout_blocks": [
@@ -807,13 +807,13 @@ pub async fn list_templates(
         {
             "id": "hero_community",
             "name": "Community Hub",
-            "type": "hero",
-            "category": "hero",
+            "type": "mini_page",
+            "category": "mini_page",
             "niche": "Community",
             "icon": "CM",
             "description": "Member avatar mosaic (overlapping circles), community name + member count, 'Join X,000+ members' headline, benefit tiles (networking, resources, events), 'Apply to Join' CTA, featured member quote, platform logos (Discord, Slack, Circle)",
             "preview_colors": ["#0c1929", "#0ea5e9", "#ffffff"],
-            "card_type": "hero-page",
+            "card_type": "mini-page",
             "gradient": "linear-gradient(135deg, #0c4a6e, #0369a1, #0284c7)",
             "theme_key": "ocean",
             "layout_blocks": [
@@ -834,13 +834,13 @@ pub async fn list_templates(
         {
             "id": "hero_portfolio",
             "name": "Personal Portfolio",
-            "type": "hero",
-            "category": "hero",
+            "type": "mini_page",
+            "category": "mini_page",
             "niche": "Portfolio",
             "icon": "PF",
             "description": "Full-bleed hero image, name + role title large, 3-column project cards with hover previews, skill tag cloud, 'Available for hire' badge, contact form or Calendly link, resume download button",
             "preview_colors": ["#0f172a", "#d97706", "#fffbeb"],
-            "card_type": "hero-page",
+            "card_type": "mini-page",
             "gradient": "linear-gradient(135deg, #1c1105 0%, #451a03 50%, #0f172a 100%)",
             "theme_key": "gold_premium",
             "layout_blocks": [
@@ -858,13 +858,13 @@ pub async fn list_templates(
         {
             "id": "hero_nonprofit",
             "name": "Nonprofit / Cause",
-            "type": "hero",
-            "category": "hero",
+            "type": "mini_page",
+            "category": "mini_page",
             "niche": "Nonprofit",
             "icon": "NP",
             "description": "Impact stat banner (lives changed, dollars raised), mission statement hero, 'Donate Now' primary CTA + 'Volunteer' secondary, progress bar for current campaign ($X of $Y raised), impact photo gallery, partner logo strip, newsletter signup",
             "preview_colors": ["#022c22", "#10b981", "#ecfdf5"],
-            "card_type": "hero-page",
+            "card_type": "mini-page",
             "gradient": "radial-gradient(circle at top left, #064e3b, #022c22, #0f172a)",
             "theme_key": "emerald_glass",
             "layout_blocks": [
@@ -1420,7 +1420,7 @@ pub async fn list_templates(
         },
         {
             "id": "starter_mini_page",
-            "name": "Starter Mini Page",
+            "name": "Starter Micro Page",
             "type": "mini_page",
             "category": "starter",
             "niche": "General",
@@ -1442,14 +1442,14 @@ pub async fn list_templates(
         },
         {
             "id": "starter_mini_funnel",
-            "name": "Starter Mini Funnel",
-            "type": "mini_funnel",
+            "name": "Starter Micro Page · Offer",
+            "type": "mini_page",
             "category": "starter",
             "niche": "General",
             "icon": "✦",
             "description": "Simple opt-in funnel for lead magnets, freebies, or waitlists.",
             "preview_colors": ["#f8fafc", "#f97316", "#1e293b"],
-            "card_type": "mini-funnel",
+            "card_type": "mini-page",
             "gradient": "linear-gradient(135deg, #fff7ed 0%, #ffedd5 50%, #f8fafc 100%)",
             "theme_key": "sunset",
             "layout_blocks": [
@@ -1499,7 +1499,7 @@ pub async fn list_templates(
         },
         {
             "id": "blank_mini_page",
-            "name": "Blank Canvas - Mini Page",
+            "name": "Blank Canvas - Micro Page",
             "type": "mini_page",
             "category": "blank",
             "niche": "Build from Scratch",
@@ -1515,14 +1515,14 @@ pub async fn list_templates(
         },
         {
             "id": "blank_mini_funnel",
-            "name": "Blank Canvas - Mini Funnel",
-            "type": "mini_funnel",
+            "name": "Blank Canvas - Micro Page · Offer",
+            "type": "mini_page",
             "category": "blank",
             "niche": "Build from Scratch",
             "icon": "🖌️",
             "description": "Blank funnel. Add headlines, bullets, forms, timers piece by piece.",
             "preview_colors": ["#f8fafc", "#f97316", "#1e293b"],
-            "card_type": "mini-funnel",
+            "card_type": "mini-page",
             "gradient": "linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%)",
             "theme_key": "ghost_white",
             "layout_blocks": [

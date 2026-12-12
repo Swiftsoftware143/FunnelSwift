@@ -26,7 +26,7 @@ const PRODUCT_DOMAIN: &str = "funnelswift.net";
 
 /// Where a card lives on an address host: `/` resolves the tenant's card and `/<slug>` names one.
 const CARD_PATH: &str = "/";
-/// Mini pages are served from `/funnel/<slug>` on the SAME address host.
+/// Micro pages are served from `/funnel/<slug>` on the SAME address host.
 const FUNNEL_PREFIX: &str = "/funnel/";
 
 /// The kind shown beside the label. David's 2026-12-11 vocabulary: three page types a customer

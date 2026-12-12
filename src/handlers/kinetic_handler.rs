@@ -774,17 +774,12 @@ pub async fn create_card(
     // Precedence is the one t_8151c83f established: an explicit `template_type` (what the editor's
     // Template Type select sends) wins, else the card kind the client sent, else the fallback.
     let template_type = crate::card_types::stored(body["template_type"].as_str(), card_kind);
-    // A Micro Page offer is a plan-gated card type (has_mini_funnels). The gate reads the NORMALISED
-    // value now: before t_747b4dd6 it compared the literal "mini_funnel", so a client sending the
-    // hyphenated kind stored a gated card type on a plan without the flag (measured: 201).
-    if template_type == crate::card_types::MINI_FUNNEL {
-        crate::features::enforce_feature_flag(
-            &state,
-            tenant_id,
-            "has_mini_funnels",
-            "Micro Page offers",
-        )
-        .await?;
+    // A Micro Page is a plan-gated card type (has_mini_funnels). The gate reads the NORMALISED
+    // value now: before t_747b4dd6 it compared the literal "mini_funnel", and the retired type now
+    // folds into the canonical "mini_page" (kanban t_1175decc).
+    if template_type == crate::card_types::MICRO_PAGE {
+        crate::features::enforce_feature_flag(&state, tenant_id, "has_mini_funnels", "Micro Pages")
+            .await?;
     }
     let tagline = crate::security::lead_fields::strip_nul(body["tagline"].as_str().unwrap_or(""));
     let meta_desc =
@@ -1095,8 +1090,8 @@ pub async fn update_card(
     //    CLEAR it), so a provider could be set but never cleared (measured: PUT {"video_provider":null}
     //    left the row at vimeo).
     // Both are written only when the body carries them: an ABSENT key leaves the column alone, an
-    // explicit null (or the trimmed "" a select sends) clears `video_provider`. Note the mini-funnel
-    // plan gate stays on CREATE only — gating here would make an already-stored mini_funnel card
+    // explicit null (or the trimmed "" a select sends) clears `video_provider`. Note the micro-page
+    // plan gate stays on CREATE only — gating here would make an already-stored micro page card
     // unsavable for a plan that no longer grants the feature.
     // kanban t_747b4dd6: an explicit `template_type` is normalised to the canonical card type
     // (`crate::card_types`) before it is written, so the editor cannot re-introduce the hyphenated

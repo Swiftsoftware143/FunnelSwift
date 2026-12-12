@@ -466,9 +466,7 @@ var CARD_TYPES=[
   {v:"default",l:"Default",p:"Default",c:"#64748b"},
   {v:"bio_link",l:"Bio Link",p:"Bio Links",c:"#4f46e5"},
   {v:"business_card",l:"Business Card",p:"Business Cards",c:"#0ea5e9"},
-  {v:"mini_page",l:"Mini Page",p:"Mini Pages",c:"#8b5cf6"},
-  {v:"mini_funnel",l:"Mini Page · Offer",p:"Mini Pages",c:"#f59e0b"},
-  {v:"hero",l:"Hero",p:"Mini Pages",c:"#10b981"},
+  {v:"mini_page",l:"Micro Page",p:"Micro Pages",c:"#8b5cf6"},
   {v:"thank_you",l:"Thank You",p:"Thank You",c:"#ec4899"}
 ];
 var CARD_TYPE_LABEL={}, CARD_TYPE_COLOR={}, CARD_TEMPLATES=[];
@@ -540,7 +538,7 @@ function MFC(data){
   // instead of promising a generator the app does not have.
   var MC_BLOCK_TYPES=[
     ["hero","Hero"],["features","Features"],["lead_form","Lead Form"],["business_card","Business Card"],
-    ["bio_link","Bio / Links"],["mini_funnel","Mini Page · Offer"],["thank_you","Thank You"],
+    ["bio_link","Bio / Links"],["mini_funnel","Micro Page · Offer"],["thank_you","Thank You"],
     ["buttons","Buttons"],["socials","Social Icons"],["link","Link"],["link_list","Link list"],
     ["title_block","Title"],["glass_bio","Bio card"],["avatar","Avatar"],
     ["image","Image"],["video","Video"],["qr","QR Code"]
@@ -1046,7 +1044,8 @@ function MFC(data){
   p0.appendChild(slugWrap);
   var ts=El("select",{id:"mc-type"});
   cardTemplates(c.template_type).forEach(function(o){
-    ts.appendChild(El("option",{value:o.v,selected:(c.template_type||"default")===o.v?"selected":null},o.l));
+    var optL = o.v === "mini_page" ? "Micro Page (Hero Page / Offer Page)" : o.l;
+    ts.appendChild(El("option",{value:o.v,selected:(c.template_type||"default")===o.v?"selected":null},optL));
   });
   // ff(label, control) takes a READY-MADE control. MF(label,id,…) builds the field itself, so
   // handing it this element made `<input id="[object HTMLSelectElement]">` and dropped the select.

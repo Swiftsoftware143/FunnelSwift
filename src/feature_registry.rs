@@ -260,12 +260,12 @@ pub const SPECS: &[Spec] = &[
     },
     Spec {
         key: "has_mini_funnels",
-        label: "Mini funnels",
+        label: "Micro Pages",
         kind: Kind::Boolean,
         unit: "",
         jsonb_key: Some("mini_funnels"),
         column: Some("has_mini_funnels"),
-        enforced_by: "POST /api/v1/kinetic/cards (mini_funnel type)",
+        enforced_by: "POST /api/v1/kinetic/cards (mini_page type)",
         read_by_gate: true,
     },
     Spec {

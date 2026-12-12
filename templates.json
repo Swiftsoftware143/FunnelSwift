@@ -760,7 +760,7 @@
   {
     "slug": "funnel-ebook",
     "name": "eBook Funnel",
-    "type": "mini_funnel",
+    "type": "mini_page",
     "niche": "Digital Products",
     "description": "Single-product funnel optimized for selling ebooks, guides, and digital downloads.",
     "icon": "book",
@@ -783,7 +783,7 @@
   {
     "slug": "funnel-course",
     "name": "Course Launch Funnel",
-    "type": "mini_funnel",
+    "type": "mini_page",
     "niche": "Education",
     "description": "Course sales funnel with preview content, testimonials, and enrollment CTA.",
     "icon": "play",
@@ -806,7 +806,7 @@
   {
     "slug": "funnel-webinar",
     "name": "Webinar Registration",
-    "type": "mini_funnel",
+    "type": "mini_page",
     "niche": "Marketing",
     "description": "Webinar registration funnel \u2014 capture leads with a compelling value proposition.",
     "icon": "videocam",
@@ -829,7 +829,7 @@
   {
     "slug": "funnel-consult",
     "name": "Consultation Booking",
-    "type": "mini_funnel",
+    "type": "mini_page",
     "niche": "Professional Services",
     "description": "Consultation booking funnel \u2014 qualify leads and book calls automatically.",
     "icon": "calendar",
@@ -852,7 +852,7 @@
   {
     "slug": "funnel-product",
     "name": "Physical Product Launch",
-    "type": "mini_funnel",
+    "type": "mini_page",
     "niche": "E-Commerce",
     "description": "Product launch funnel \u2014 showcase features, build hype, drive pre-orders.",
     "icon": "cart",
@@ -874,8 +874,8 @@
   },
   {
     "slug": "hero-startup",
-    "name": "Startup Hero Page",
-    "type": "hero",
+    "name": "Startup Micro Page",
+    "type": "mini_page",
     "niche": "Tech/Startup",
     "description": "Bold startup hero page. Full-screen gradient, big CTA, built for investor presentations.",
     "icon": "rocket",
@@ -898,8 +898,8 @@
   },
   {
     "slug": "hero-event",
-    "name": "Event Hero Page",
-    "type": "hero",
+    "name": "Event Micro Page",
+    "type": "mini_page",
     "niche": "Events",
     "description": "High-energy event hero page. Countdown, speaker lineup teaser, registration CTA.",
     "icon": "calendar",
@@ -923,7 +923,7 @@
   {
     "slug": "hero-portfolio",
     "name": "Portfolio Hero",
-    "type": "hero",
+    "type": "mini_page",
     "niche": "Creative/Design",
     "description": "Stunning portfolio hero for designers, photographers, and artists. Let your work speak.",
     "icon": "images",
@@ -947,7 +947,7 @@
   {
     "slug": "hero-podcast",
     "name": "Podcast Hero",
-    "type": "hero",
+    "type": "mini_page",
     "niche": "Media/Podcasting",
     "description": "Podcast landing hero. Episode player, subscribe buttons, newsletter signup.",
     "icon": "mic",
@@ -971,7 +971,7 @@
   {
     "slug": "hero-fitness",
     "name": "Fitness Hero",
-    "type": "hero",
+    "type": "mini_page",
     "niche": "Fitness",
     "description": "Motivational fitness hero. Full-bleed imagery style, bold typography, clear CTA.",
     "icon": "fitness",

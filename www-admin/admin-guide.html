@@ -341,7 +341,7 @@ html[data-theme="light"] .mobile-menu-btn{box-shadow:0 1px 3px rgba(15,23,42,.10
           <tr><td><code>has_webhooks</code></td><td>Toggle</td><td>Webhooks — POST /api/v1/webhooks</td></tr>
           <tr><td><code>has_import_export</code></td><td>Toggle</td><td>Lead import and export — POST /api/v1/leads/import, GET /api/v1/leads/export</td></tr>
           <tr><td><code>has_dual_routing</code></td><td>Toggle</td><td>Dual routing — a plan-page marker only, with no gate of its own: multi-destination delivery is what the <strong>Webhooks</strong> engine does (POST /api/v1/webhooks, gated by <code>has_webhooks</code>). The resource this key used to switch on was retired on 2026-10-02 (kanban t_0aaf0bc5).</td></tr>
-          <tr><td><code>has_mini_funnels</code></td><td>Toggle</td><td>Mini funnels — POST /api/v1/kinetic/cards (mini_funnel type)</td></tr>
+          <tr><td><code>has_mini_funnels</code></td><td>Toggle</td><td>Micro Pages — POST /api/v1/kinetic/cards (mini_page type)</td></tr>
           <tr><td><code>has_card_gating</code></td><td>Toggle</td><td>Card gating (password / consent / age) — PUT /api/v1/kinetic/cards/:id/password|gating</td></tr>
           <tr><td><code>has_analytics</code></td><td>Toggle</td><td>Card analytics — GET /api/v1/card-analytics/:card_id</td></tr>
           <tr><td><code>premium_themes</code></td><td>Toggle</td><td>Premium themes & templates — POST /api/v1/kinetic/cards, GET /api/v1/kinetic/themes</td></tr>
@@ -510,9 +510,9 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
           <tr><td><strong>Blank Canvases</strong></td><td>4</td><td>blank_biz_card, blank_bio_link, blank_mini_page, blank_mini_funnel</td><td>Premium — Kinetic Pro and up</td></tr>
           <tr><td><strong>Bio Links (the free set)</strong></td><td>6</td><td>bio_author, bio_coach, bio_creator, bio_musician, bio_podcaster, bio_shop</td><td>Free plans</td></tr>
           <tr><td><strong>Business Cards</strong></td><td>19</td><td>biz_executive, biz_realestate, biz_gym_fitness, biz_cleaning_*, ...</td><td>Premium</td></tr>
-          <tr><td><strong>Mini Pages</strong></td><td>11</td><td>page_saas, page_marketing_agency, page_vc_firm, ...</td><td>Premium</td></tr>
-          <tr><td><strong>Mini Pages</strong></td><td>5</td><td>funnel_course, funnel_product, funnel_lead_magnet, ...</td><td>Premium</td></tr>
-          <tr><td><strong>Mini Pages</strong></td><td>5</td><td>hero_brand, hero_podcast, hero_launch, ...</td><td>Premium</td></tr>
+          <tr><td><strong>Micro Pages</strong></td><td>11</td><td>page_saas, page_marketing_agency, page_vc_firm, ...</td><td>Premium</td></tr>
+          <tr><td><strong>Micro Pages</strong></td><td>5</td><td>funnel_course, funnel_product, funnel_lead_magnet, ...</td><td>Premium</td></tr>
+          <tr><td><strong>Micro Pages</strong></td><td>5</td><td>hero_brand, hero_podcast, hero_launch, ...</td><td>Premium</td></tr>
         </table>
       </div>
 
@@ -526,7 +526,7 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
           <li><strong>Free plan:</strong> Branding badge is always shown — cannot be hidden</li>
           <li><strong>Kinetic Pro, Suite and Agency / Scale:</strong> Tenant can toggle branding badge OFF in their settings</li>
           <li><strong>Affiliate link:</strong> If tenant has an <code>affiliate_code</code>, the badge URL includes <code>?ref={code}</code> — tracking clicks through their affiliate account</li>
-          <li><strong>Card type aware:</strong> Badge text changes automatically: "Digital Business Card", "Bio Link", "Mini Page", "Mini Page · Offer"</li>
+          <li><strong>Card type aware:</strong> Badge text changes automatically: "Digital Business Card", "Bio Link", "Micro Page"</li>
         </ul>
       </div>
 
@@ -1634,9 +1634,7 @@ POST /api/v1/bulk/products     — Delete multiple products</pre>
           <tr><td>/k/:slug</td><td>Kinetic Card (any type)</td></tr>
           <tr><td>/b/:slug</td><td>Bio Link</td></tr>
           <tr><td>/c/:slug</td><td>Business Card</td></tr>
-          <tr><td>/m/:slug</td><td>Mini Page</td></tr>
-          <tr><td>/f/:slug</td><td>Mini Page · Offer</td></tr>
-          <tr><td>/h/:slug</td><td>Mini Page · Hero</td></tr>
+          <tr><td>/m/:slug</td><td>Micro Page</td></tr>
           <tr><td>/thank/:slug</td><td>Thank You / Post-CTA page</td></tr>
         </table>
       </div>
@@ -1656,7 +1654,7 @@ POST /api/v1/bulk/products     — Delete multiple products</pre>
 
       <div class="card">
         <h3>Q: How does the branding badge know what card type to show?</h3>
-        <p>The <code>render_card</code> handler reads <code>template_type</code> from the database and maps it to a human label: "Digital Business Card", "Bio Link", "Mini Page", or "Mini Page · Offer". It also checks the tenant's plan for white_label status and whether they've toggled hiding.</p>
+        <p>The <code>render_card</code> handler reads <code>template_type</code> from the database and maps it to a human label: "Digital Business Card", "Bio Link", or "Micro Page". It also checks the tenant's plan for white_label status and whether they've toggled hiding.</p>
       </div>
 
       <div class="card">

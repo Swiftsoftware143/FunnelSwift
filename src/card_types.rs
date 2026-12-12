@@ -12,15 +12,14 @@
 //! value space, and cannot own the column:
 //!
 //!  1. it cannot represent values that already exist: the column DEFAULT is `'default'`, and
-//!     `default` / `hero` / `thank_you` have no hyphenated counterpart anywhere in the app
-//!     (the theme catalogue spells the hero *theme* kind `hero-page`, and no client ever sends it).
+//!     `default` / `thank_you` have no hyphenated counterpart anywhere in the app.
 //!     Canonicalising the column onto it would mean inventing ids.
 //!  2. every reader already speaks the underscore ids: the editor select (`www-app/index.html`),
 //!     the card badge map, the template-library filter, `admin_handler.rs`'s
 //!     `COALESCE(kc.template_type,'default')`, and `card_analytics_handler.rs`'s `card_type` alias.
 //!  3. the plan gate does too: `kinetic_handler.rs`'s `create_card` compares `has_mini_funnels`
-//!     against the literal `mini_funnel`, so a client that sent `type:"mini-funnel"` stored a
-//!     gated card type for free. Normalising at the write boundary closes that hole.
+//!     against the canonical micro-page id, so a client that sent the retired `type:"mini-funnel"`
+//!     spelling is normalised into the gated type instead of storing a gated value for free.
 //!
 //! Aliases are therefore normalised on the way IN (`create_card` / `update_card`) and the rows that
 //! were already hyphenated are canonicalised once by `migrations/057_canonical_card_template_type.sql`.
@@ -28,6 +27,15 @@
 //! no code writes or reads) is **stored unchanged**: inventing a mapping for a spelling the app's own
 //! text does not name is the failure mode this card exists to prevent, and the editor appends any
 //! unknown stored value to its select so it stays representable.
+//!
+//! ## The Micro Page collapse (kanban t_1175decc, David 2026-12-11)
+//!
+//! The product now has exactly three page types — Bio Link, Digital Business Card, Micro Page. The
+//! retired products "Mini Funnel" and "Hero Page" are STYLES a micro page can be (an offer page or a
+//! hero page), so their stored ids (`mini_funnel`, `hero`, plus the `hero_page` spelling) are
+//! migrated onto `mini_page` by `migrations/181_consolidate_page_types.sql`, and every spelling a
+//! client could still send is aliased to `mini_page` below so nothing new is ever generated with the
+//! old ids. Their `/f/` and `/h/` URL prefixes are gone: a micro page publishes at `/m/`.
 //!
 //! ## Census — every writer and reader of the column (HEAD of the t_747b4dd6 branch)
 //!
@@ -57,21 +65,24 @@ pub const CARD_TYPES: &[&str] = &[
     "bio_link",
     "business_card",
     "mini_page",
-    "mini_funnel",
-    "hero",
     "thank_you",
 ];
 
 /// Every non-canonical spelling measured in a client's `type`/`card_type` (left) → canonical id.
-/// The first five are the hyphenated card kinds of the fleet's card APIs and of the theme
-/// catalogue's per-theme `card_type`; the last three are the short aliases the SPA's own card-badge
-/// map used before this card. Matching is case-insensitive and ignores surrounding whitespace.
+/// The first three are the hyphenated card kinds of the fleet's card APIs and of the theme
+/// catalogue's per-theme `card_type`; the `mini-funnel`/`hero-page`/`mini_funnel`/`hero`/`hero_page`
+/// spellings are the RETIRED page types folded into the micro page (kanban t_1175decc), and the last
+/// three are the short aliases the SPA's own card-badge map used before this card. Matching is
+/// case-insensitive and ignores surrounding whitespace.
 pub const CARD_TYPE_ALIASES: &[(&str, &str)] = &[
     ("bio-link", "bio_link"),
     ("business-card", "business_card"),
     ("mini-page", "mini_page"),
-    ("mini-funnel", "mini_funnel"),
-    ("hero-page", "hero"),
+    ("mini-funnel", "mini_page"),
+    ("hero-page", "mini_page"),
+    ("mini_funnel", "mini_page"),
+    ("hero", "mini_page"),
+    ("hero_page", "mini_page"),
     ("bio", "bio_link"),
     ("business", "business_card"),
     ("mini", "mini_page"),
@@ -82,23 +93,22 @@ pub const CARD_TYPE_ALIASES: &[(&str, &str)] = &[
 /// in the canonical space; before this card it was stored as the hyphenated `bio-link`.)
 pub const DEFAULT_CARD_TYPE: &str = "bio_link";
 
-/// The plan-gated card type (`plans.has_mini_funnels`, checked in `create_card`).
-pub const MINI_FUNNEL: &str = "mini_funnel";
+/// The plan-gated card type (`plans.has_mini_funnels`, checked in `create_card`). The column's id is
+/// `mini_page` — the product calls it a **Micro Page** (kanban t_1175decc).
+pub const MICRO_PAGE: &str = "mini_page";
 
 /// The URL prefix a card of this type is published under.
 ///
-/// The public router mounts the same renderer at `/k/:slug`, `/b/:slug`, `/c/:slug`,
-/// `/m/:slug`, `/f/:slug` and `/h/:slug` (`api_router`), and the console labels each type with
-/// that prefix. A QR code has to encode the address a scanner should OPEN, so the prefix must be
-/// the type's own instead of an assumed `/k/` (cron 2026-10-21 — nothing published a scannable
-/// code before, so there was no caller to get it wrong).
+/// The public router mounts the same renderer at `/k/:slug`, `/b/:slug`, `/c/:slug` and `/m/:slug`
+/// (`api_router`), and the console labels each type with that prefix. A QR code has to encode the
+/// address a scanner should OPEN, so the prefix must be the type's own instead of an assumed `/k/`
+/// (cron 2026-10-21 — nothing published a scannable code before, so there was no caller to get it
+/// wrong). The retired `/f/` and `/h/` prefixes are gone: their types read as `/m/` now.
 pub fn url_prefix(template_type: &str) -> &'static str {
     match canonical(template_type).unwrap_or(DEFAULT_CARD_TYPE) {
         "bio_link" => "b",
         "business_card" => "c",
         "mini_page" => "m",
-        "mini_funnel" => "f",
-        "hero" => "h",
         _ => "k",
     }
 }
@@ -204,7 +214,12 @@ mod tests {
         // the two vocabularies measured in the live DB (2026-09-25)
         assert_eq!(canonical("bio-link"), Some("bio_link"));
         assert_eq!(canonical("business_card"), Some("business_card"));
-        assert_eq!(canonical("mini-funnel"), Some("mini_funnel"));
+        // the retired page types all fold into the micro page (kanban t_1175decc)
+        assert_eq!(canonical("mini-funnel"), Some("mini_page"));
+        assert_eq!(canonical("hero-page"), Some("mini_page"));
+        assert_eq!(canonical("mini_funnel"), Some("mini_page"));
+        assert_eq!(canonical("hero"), Some("mini_page"));
+        assert_eq!(canonical("hero_page"), Some("mini_page"));
         // neither canonical nor a known alias -> kept verbatim by `stored`
         assert_eq!(canonical("digital-card"), None);
         assert_eq!(canonical(""), None);
@@ -217,9 +232,29 @@ mod tests {
             "business_card"
         );
         assert_eq!(stored(Some("  "), Some("bio-link")), "bio_link");
-        assert_eq!(stored(None, Some("mini-funnel")), "mini_funnel");
+        assert_eq!(stored(None, Some("mini-funnel")), "mini_page");
+        assert_eq!(stored(None, Some("hero")), "mini_page");
         assert_eq!(stored(None, None), DEFAULT_CARD_TYPE);
         assert_eq!(stored(None, Some("digital-card")), "digital-card");
+    }
+
+    #[test]
+    fn url_prefix_publishes_a_micro_page_at_m() {
+        assert_eq!(url_prefix("bio_link"), "b");
+        assert_eq!(url_prefix("business_card"), "c");
+        assert_eq!(url_prefix("mini_page"), "m");
+        // the retired page types read as a micro page and publish at /m/, never /f/ /h/
+        assert_eq!(url_prefix("mini_funnel"), "m");
+        assert_eq!(url_prefix("hero"), "m");
+        assert_eq!(url_prefix("hero_page"), "m");
+        assert_eq!(url_prefix("mini-funnel"), "m");
+        assert_eq!(url_prefix("hero-page"), "m");
+        // canonical ids with no prefix of their own keep the original /k/ fallback
+        assert_eq!(url_prefix("default"), "k");
+        assert_eq!(url_prefix("thank_you"), "k");
+        // an unknown value falls back to the default card type's prefix (bio_link -> /b/)
+        assert_eq!(url_prefix("digital-card"), "b");
+        assert_eq!(url_prefix(""), "b");
     }
 
     /// The plan matrix's dead `features.card_types` blurb (kanban t_cbd500ca: RETIRED, migration 063).

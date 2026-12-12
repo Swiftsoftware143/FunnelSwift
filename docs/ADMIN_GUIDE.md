@@ -189,9 +189,9 @@ Access at: **https://funnelswift.net/admin/plans** (must be logged in as an admi
 | Custom Colors | `kinetic_custom_colors` | checkbox | Allow custom primary/accent colors |
 | Video Embeds | `kinetic_video` | checkbox | Allow video embeds on cards |
 | Source Tracking | `kinetic_source_tracking` | checkbox | Track click sources via UTM params |
-| Mini-Page Layout | `kinetic_minipage` | checkbox | Enable mini-page (extended layout) |
+| Micro Page Layout | `kinetic_minipage` | checkbox | Enable the Micro Page (extended layout) |
 | Show Tenant Name in Footer | `kinetic_branding` | checkbox | Show tenant name above CTA (free plan locked off) |
-| Mini Funnels | `kinetic_minifunnel` | checkbox | Allow mini-funnel multi-page sequences |
+| Micro Pages | `kinetic_minifunnel` | checkbox | Allow Micro Page offer/hero styles |
 | Custom Domain | `kinetic_custom_domain` | checkbox | Attach a custom domain to kinetic cards |
 | Analytics / Insights | `kinetic_analytics` | checkbox | Show card analytics dashboard |
 | CTA Buttons | `kinetic_cta_buttons_max` | number | Max CTA buttons per card (0=disabled, -1=unlimited) |
@@ -375,8 +375,6 @@ Kinetic Cards are the digital business cards, bio-links, landing pages, and mini
 | `/b/` | Bio Link |
 | `/c/` | Digital Business Card |
 | `/m/` | Micro Page |
-| `/f/` | Mini Funnel |
-| `/h/` | Hero Page |
 
 ### Per-Tenant Card Visibility
 
@@ -391,7 +389,7 @@ Cards are **per-tenant** — each portfolio company has its own set of cards. Th
 | Custom Colors | ❌ | ✅ |
 | Video Embeds | ❌ | ✅ |
 | Source Tracking | ❌ | ✅ |
-| Mini Funnels | ❌ | ✅ |
+| Micro Pages | ❌ | ✅ |
 | Custom Domain | ❌ | ✅ |
 | Analytics | ❌ | ✅ |
 
@@ -412,7 +410,7 @@ raw constraint error). New workspaces start `active`, and every workspace in the
 | `POST /api/v1/auth/forgot-password` | 200 with the usual generic line, but **no reset mail is sent** |
 | `POST /api/v1/auth/reset-password` | **403** — no new credential is written into a retired workspace |
 | Admin → Tenants → 👤 **Login As** (impersonate) | **403** — the session it would mint is refused by the gate above, so handing one out would only look like a console bug |
-| Public cards `/k/ /b/ /c/ /m/ /f/ /h/`, `/card/:id/track`, public card analytics, public lead capture | **unchanged — still served.** This is deliberate: Kinetic cards are physical artifacts whose QR codes are already in customers' hands, and the card is addressed by *their* audience, not by us. Retiring a workspace stops the workspace from being *used*; it must not silently break a live campaign that neither you nor the customer would notice. Take a card down with its own Delete control |
+| Public cards `/k/ /b/ /c/ /m/`, `/card/:id/track`, public card analytics, public lead capture | **unchanged — still served.** This is deliberate: Kinetic cards are physical artifacts whose QR codes are already in customers' hands, and the card is addressed by *their* audience, not by us. Retiring a workspace stops the workspace from being *used*; it must not silently break a live campaign that neither you nor the customer would notice. Take a card down with its own Delete control |
 | A token for a workspace whose row no longer exists (deleted workspace, stale JWT) | **403** `Workspace no longer exists` — fail closed |
 | `role = admin` (platform operator, i.e. this console) | **exempt**, so a workspace retired by mistake can always be switched back from this very screen. Tenant staff (`user`, `company_admin`) are **not** exempt — they are the customer |
 
@@ -483,8 +481,6 @@ This map is authoritative. Defined in `kinetic_handler.rs` (`resolve_canonical_u
 | `/b/` | Bio Link | Claim your free Bio Link → |
 | `/c/` | Digital Business Card | Claim your free Digital Business Card → |
 | `/m/` | Micro Page | Claim your free Micro Page → |
-| `/f/` | Mini Funnel | Claim your free Mini Funnel → |
-| `/h/` | Hero Page | Claim your free Hero Page → |
 
 **How it works:** The Rust handler reads the URL prefix from the request path (`/{prefix}/{slug}`), maps it to a card type label, and injects the correct canonical URL + branded CTA. The branding badge at the bottom of every public card auto-adjusts based on the URL prefix — a `/c/myjones` card shows "Claim your free Digital Business Card →" while `/b/mylinks` shows "Claim your free Bio Link →".
 

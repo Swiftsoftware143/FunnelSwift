@@ -85,7 +85,7 @@ pub enum LayoutBlock {
         #[serde(default)]
         social_links: Vec<SocialLink>,
     },
-    /// Mini funnel — centered card with product image/video, title, big CTA
+    /// Offer section — centered card with product image/video, title, big CTA
     MiniFunnel {
         title: String,
         subtitle: Option<String>,
@@ -277,7 +277,7 @@ pub struct PageTemplate<'a> {
     pub page_password_hash: Option<&'a str>,
     /// Page-level consent requirement
     pub page_consent_required: bool,
-    /// Branding CTA label — "Free Bio Link", "Free Mini Page", etc.
+    /// Branding CTA label — "Free Bio Link", "Free Micro Page", etc.
     pub cta_label: &'a str,
     /// True if bg_color is a dark color (auto-detected)
     pub is_dark: bool,
