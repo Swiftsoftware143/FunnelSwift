@@ -70,27 +70,26 @@ impl BookRow {
     }
 }
 
-/// The two books, named once. The view name is a compile-time literal, never caller text — the only
-/// thing interpolated into these statements is the constant below.
+/// The two books, named once. The name is the value bound as `$3` with the statement below — never
+/// caller text, never interpolated into SQL.
 const BOOKS: [(&str, &str); 2] = [
     ("in_house", "affiliate_commissions_in_house"),
     ("third_party", "affiliate_commissions_third_party"),
 ];
 
+/// The book a commission belongs to is DERIVED from the offer it pays on (`product_id` →
+/// `product_origin`); it is never stored a second time. Both readers below are therefore ONE static
+/// statement with the book bound as `$3`, so a catalogue row moving shelves moves its commission with
+/// it and the two statements can never disagree.
+///
 /// Read ONE book for one affiliate, plus its money grouped by currency and status.
 async fn read_book(
     state: &AppState,
-    view: &str,
+    book: &str,
     affiliate_id: &str,
     limit: i64,
 ) -> AppResult<(Vec<Value>, Vec<Value>)> {
-    let book = if view.contains("third_party") {
-        "third_party"
-    } else {
-        "in_house"
-    };
-    let rows_sql = format!(
-        "SELECT c.id, c.affiliate_id, c.product_id, p.name AS product_name,
+    let rows_sql = "SELECT c.id, c.affiliate_id, c.product_id, p.name AS product_name,
                 COALESCE(p.product_origin, 'in_house') AS product_origin,
                 c.amount::text AS amount,
                 COALESCE(c.metadata->>'currency', 'USD') AS currency,
@@ -104,28 +103,30 @@ async fn read_book(
                 c.paid_at,
                 COALESCE(c.metadata->>'event', c.metadata->>'plan_name') AS event,
                 c.metadata->>'sale_amount' AS sale_amount
-           FROM {view} c
+           FROM affiliate_commissions c
            LEFT JOIN affiliate_products p ON p.id = c.product_id
           WHERE c.affiliate_id = $1
+            AND COALESCE(p.product_origin, 'in_house') = $3
           ORDER BY COALESCE(c.earned_at, c.created_at) DESC
-          LIMIT $2"
-    );
-    let rows: Vec<BookRow> = sqlx::query_as(&rows_sql)
+          LIMIT $2";
+    let rows: Vec<BookRow> = sqlx::query_as(rows_sql)
         .bind(affiliate_id)
         .bind(limit)
+        .bind(book)
         .fetch_all(&state.pool)
         .await?;
     let items: Vec<Value> = rows.iter().map(|r| r.to_json(book)).collect();
 
-    let totals_sql = format!(
-        "SELECT COALESCE(c.metadata->>'currency', 'USD') AS currency, c.status, SUM(c.amount)::text AS total
-           FROM {view} c
+    let totals_sql = "SELECT COALESCE(c.metadata->>'currency', 'USD') AS currency, c.status, SUM(c.amount)::text AS total
+           FROM affiliate_commissions c
+           LEFT JOIN affiliate_products p ON p.id = c.product_id
           WHERE c.affiliate_id = $1
+            AND COALESCE(p.product_origin, 'in_house') = $2
           GROUP BY 1, 2
-          ORDER BY 1, 2"
-    );
-    let totals: Vec<(String, String, String)> = sqlx::query_as(&totals_sql)
+          ORDER BY 1, 2";
+    let totals: Vec<(String, String, String)> = sqlx::query_as(totals_sql)
         .bind(affiliate_id)
+        .bind(book)
         .fetch_all(&state.pool)
         .await?;
     let totals: Vec<Value> = totals
@@ -155,9 +156,9 @@ pub async fn my_ledger(auth: AuthUser, State(state): State<AppState>) -> AppResu
             "message": "This account is not in the affiliate programme yet — join first, and your commissions will appear here.",
         })));
     };
-    let (in_house, in_house_totals) = read_book(&state, BOOKS[0].1, &affiliate_id, 200).await?;
+    let (in_house, in_house_totals) = read_book(&state, BOOKS[0].0, &affiliate_id, 200).await?;
     let (third_party, third_party_totals) =
-        read_book(&state, BOOKS[1].1, &affiliate_id, 200).await?;
+        read_book(&state, BOOKS[1].0, &affiliate_id, 200).await?;
     Ok(Json(json!({
         "is_affiliate": true,
         "affiliate_id": affiliate_id,
@@ -214,27 +215,28 @@ pub async fn admin_ledger(
     let affiliate_filter = q.affiliate_id.clone().unwrap_or_default();
 
     let mut out = serde_json::Map::new();
-    for (name, view) in BOOKS {
+    for (name, _view) in BOOKS {
         if !book.is_empty() && book != name {
             continue;
         }
-        let rows_sql = format!(
+        let rows_sql =
             "SELECT c.id, c.affiliate_id, a.name AS affiliate_name, a.email AS affiliate_email,
                     c.product_id, p.name AS product_name,
                     COALESCE(p.product_origin, 'in_house') AS product_origin,
                     c.amount::text AS amount,
                     COALESCE(c.metadata->>'currency', 'USD') AS currency,
                     c.status, c.earned_at, c.created_at AS recorded_at, c.reversed_at, c.paid_at
-               FROM {view} c
+               FROM affiliate_commissions c
                LEFT JOIN affiliate_products p ON p.id = c.product_id
                LEFT JOIN affiliates a ON a.id = c.affiliate_id
               WHERE ($1 = '' OR c.affiliate_id = $1)
+                AND COALESCE(p.product_origin, 'in_house') = $3
               ORDER BY COALESCE(c.earned_at, c.created_at) DESC
-              LIMIT $2"
-        );
-        let rows: Vec<AdminBookRow> = sqlx::query_as(&rows_sql)
+              LIMIT $2";
+        let rows: Vec<AdminBookRow> = sqlx::query_as(rows_sql)
             .bind(&affiliate_filter)
             .bind(limit)
+            .bind(name)
             .fetch_all(&state.pool)
             .await?;
         let items: Vec<Value> = rows
@@ -260,14 +262,16 @@ pub async fn admin_ledger(
             })
             .collect();
 
-        let totals_sql = format!(
+        let totals_sql =
             "SELECT COALESCE(c.metadata->>'currency', 'USD'), c.status, SUM(c.amount)::text
-               FROM {view} c
+               FROM affiliate_commissions c
+               LEFT JOIN affiliate_products p ON p.id = c.product_id
               WHERE ($1 = '' OR c.affiliate_id = $1)
-              GROUP BY 1, 2 ORDER BY 1, 2"
-        );
-        let totals: Vec<(String, String, String)> = sqlx::query_as(&totals_sql)
+                AND COALESCE(p.product_origin, 'in_house') = $2
+              GROUP BY 1, 2 ORDER BY 1, 2";
+        let totals: Vec<(String, String, String)> = sqlx::query_as(totals_sql)
             .bind(&affiliate_filter)
+            .bind(name)
             .fetch_all(&state.pool)
             .await?;
         let totals: Vec<Value> = totals
