@@ -242,6 +242,14 @@ mod money_door_tests {
 /// anywhere that could grant it — the rule is enforced here, at the door, so a crafted request fails the
 /// same way the missing tab does. An affiliate is its own account with its own email (ARCHITECTURE 4.15),
 /// which is exactly why somebody's teammate must not be able to read commission data or payout details.
+///
+/// WHICH ROLES ARE THE ACCOUNT OWNER (measured live 2026-12-12, kanban t_ef7052c9). The public signup
+/// door writes `users.role = 'user'` for the person who creates the workspace — every real customer
+/// account in this app carries it (`bvpp143@gmail.com`, `xridedrivers@yahoo.com`, …), and an invited
+/// teammate is `member`. A gate that only accepted `owner`/`admin` therefore refused the panel to the
+/// account's own person and showed every self-serve customer the "team member" sentence. `user`,
+/// `account_owner` and `company_admin` are the account's own roles and are accepted; `member` (the
+/// invited teammate) is still refused.
 pub struct OwnerAuth(pub AuthUser);
 
 impl std::ops::Deref for OwnerAuth {
@@ -263,7 +271,10 @@ where
         let auth = AuthUser::from_request_parts(parts, state).await?;
         let owner = auth.is_admin
             || auth.role.eq_ignore_ascii_case("owner")
-            || auth.role.eq_ignore_ascii_case("admin");
+            || auth.role.eq_ignore_ascii_case("account_owner")
+            || auth.role.eq_ignore_ascii_case("admin")
+            || auth.role.eq_ignore_ascii_case("company_admin")
+            || auth.role.eq_ignore_ascii_case("user");
         if owner {
             Ok(OwnerAuth(auth))
         } else {

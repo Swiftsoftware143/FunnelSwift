@@ -256,9 +256,16 @@ pub async fn handle_conversion_webhook(
     // the SELECT above and both insert. The unique index on `idempotency_key` makes the second
     // insert a no-op; a None here means this purchase is already credited and no money moved.
     let purchase_key = crate::commission::purchase_key(&payload);
+    // THE BOOK'S TENANT (measured live 2026-12-12, kanban t_ef7052c9): a partner sale is reported
+    // against the AFFILIATE, with no lead, so `(SELECT tenant_id FROM leads WHERE id = NULL)` was NULL
+    // and the NOT NULL column turned a legitimate partner conversion into a 500. The lead still wins
+    // when there is one (it names the workspace the sale happened in); otherwise the affiliate's own
+    // tenant — the workspace that will be paid — is the only correct book.
     let inserted: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO affiliate_commissions (id, affiliate_id, lead_id, product_id, amount, status, metadata, tenant_id, idempotency_key)
-         VALUES ($1, $2, $3, $4, $5, 'pending', $6, (SELECT tenant_id FROM leads WHERE id = $3), $7)
+         VALUES ($1, $2, $3, $4, $5, 'pending', $6,
+                 COALESCE((SELECT tenant_id FROM leads WHERE id = $3),
+                          (SELECT tenant_id FROM affiliates WHERE id = $2)), $7)
          ON CONFLICT (idempotency_key) DO NOTHING
          RETURNING id",
     )
