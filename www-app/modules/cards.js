@@ -580,7 +580,67 @@ function MFC(data){
     buttons:["items",[["label","Label"],["url","URL"]]],
     link_list:["items",[["label","Label"],["url","URL"],["icon","Icon (optional)"]]]
   };
-  function mcCanon(b){var t=(b&&b.type)||"";return MC_SCHEMA[t]?t:(MC_SCHEMA[MC_ALIAS[t]]?MC_ALIAS[t]:"");}
+  // ── THE BLOCK PALETTE (David, 2026-12-12, kanban t_b89dfb6b) ────────────────────────────────
+  // The list above is only the FALLBACK. The live palette comes from
+  // `GET /api/v1/kinetic/block-palette`, built from the renderer's own type constant, so an owner
+  // can add every block the public page can draw — and the editor can never offer one it cannot.
+  // "Add element" and the per-block type picker share this one source.
+  var MC_PALETTE=null, MC_PALETTE_MAP={};
+  var MC_GROUPS=["Identity","Capture","Content","Offer","Trust","Contact","Extras"];
+  var MC_ANIMATIONS=["pulse","glow","wiggle","bounce"];
+  // A form field or a payment control never moves — the renderer refuses these types even if the
+  // stored block asks, so the editor disables the choice rather than promising it.
+  var MC_ANIM_BLOCKED={lead_form:1,email_capture:1,pricing_table:1,pricing_card:1,payment_strip:1};
+  function mcPaletteApply(resp){
+    if(!resp||!Array.isArray(resp.blocks)||!resp.blocks.length) return;
+    MC_PALETTE=resp.blocks; MC_PALETTE_MAP={};
+    MC_PALETTE.forEach(function(e){ MC_PALETTE_MAP[e.type]=e; });
+    if(Array.isArray(resp.groups)&&resp.groups.length) MC_GROUPS=resp.groups;
+    if(Array.isArray(resp.animations)&&resp.animations.length) MC_ANIMATIONS=resp.animations;
+    var addSel=$("mc-blk-new");
+    if(addSel){
+      var was=addSel.value; addSel.innerHTML="";
+      mcFillTypeSelect(addSel,was);
+    }
+    mcRenderList();
+  }
+  function mcPaletteLabel(t){
+    if(MC_PALETTE_MAP[t]) return MC_PALETTE_MAP[t].label;
+    for(var i=0;i<MC_BLOCK_TYPES.length;i++) if(MC_BLOCK_TYPES[i][0]===t) return MC_BLOCK_TYPES[i][1];
+    return "";
+  }
+  function mcFillTypeSelect(sel,current){
+    if(MC_PALETTE){
+      MC_GROUPS.forEach(function(g){
+        var og=El("optgroup",{label:g}), any=false;
+        MC_PALETTE.forEach(function(e){
+          if(e.group!==g) return;
+          any=true;
+          og.appendChild(El("option",{value:e.type,title:e.description||"",selected:e.type===current?"selected":null},e.label));
+        });
+        if(any) sel.appendChild(og);
+      });
+      if(current && !MC_PALETTE_MAP[current]) sel.appendChild(El("option",{value:current,selected:"selected"},current+" — kept as stored"));
+      return;
+    }
+    MC_BLOCK_TYPES.forEach(function(o){ sel.appendChild(El("option",{value:o[0],selected:o[0]===current?"selected":null},o[1])); });
+    if(current && !MC_BLOCK_TYPES.some(function(o){return o[0]===current;})) sel.appendChild(El("option",{value:current,selected:"selected"},current+" — kept as stored"));
+  }
+  // A new block with the seed its renderer needs: a list block opens with one empty row (so the
+  // warning shows what to fill in) and an image block opens asking for its picture and description.
+  function mcSeedBlock(t){
+    var seed={type:t};
+    if(t==="lead_form"){ seed.form_title="Get in touch"; seed.button_text="Send";
+      seed.fields=[{name:"name",label:"Name",field_type:"text",required:true},
+                   {name:"email",label:"Email",field_type:"email",required:true}]; }
+    if(t==="socials"||t==="buttons") seed.items=[];
+    if(t==="link_list") seed.items=[{label:"",url:"",icon:""}];
+    if(t==="features") seed.items=[{title:"",description:""}];
+    if(t==="image"){ seed.image_url=""; seed.alt_text=""; seed.caption=""; }
+    return seed;
+  }
+  function mcCanon(b){var t=(b&&b.type)||"";return MC_SCHEMA[t]?t:(MC_SCHEMA[MC_ALIAS[t]]?MC_ALIAS[t]:(MC_PALETTE_MAP[t]?t:""));}
+
   // A block the public page cannot draw, or a link row with no usable URL, is EXACTLY the defect
   // this editor must not let through silently (kanban t_fc4d9e05): the owner adds a row, saves, and
   // the row is simply absent from the live card. Returns "" when the block will appear.
@@ -588,6 +648,10 @@ function MFC(data){
     var can=mcCanon(b);
     if(!can){
       return "The public page has no renderer for this block type, so it will be stored but appear NOWHERE on your card.";
+    }
+    if(can==="image"){
+      if(!b.image_url) return "This image has no picture yet, so it will not appear on your page.";
+      if(!String(b.alt_text||"").trim()) return "Add a short description of the picture — an image without one cannot be saved.";
     }
     function rowIssue(it){
       var u=(it&&(it.url||it.href||it.link))||"";
@@ -615,7 +679,8 @@ function MFC(data){
   }
   function mcTypeLabel(b){
     var t=(b&&b.type)||"(no type)";
-    for(var i=0;i<MC_BLOCK_TYPES.length;i++) if(MC_BLOCK_TYPES[i][0]===t) return MC_BLOCK_TYPES[i][1];
+    var lbl=mcPaletteLabel(t);
+    if(lbl) return lbl;
     return t+" (no editor fields — kept exactly as stored)";
   }
   var mcPrevT=null;
@@ -662,23 +727,190 @@ function MFC(data){
     wrap.appendChild(add);
     return wrap;
   }
+  // ── MOVE: drag on a phone, arrows on a keyboard (David, 2026-12-12) ────────────────────────
+  // THE MOVE CONTROL MUST WORK AT 320px. A desktop-only drag handle is not a control a phone can
+  // use, so every block carries BOTH: a 44×44 drag handle driven by Pointer Events (which a finger
+  // and a mouse both fire) AND labelled 44×44 up/down buttons. Dragging moves the row's DOM node
+  // live for feedback and commits the new order on release; the arrows swap and save immediately.
+  function mcDragHandle(row){
+    var h=El("button",{type:"button","class":"btn btn-sm",title:"Drag to move this block",
+      "aria-label":"Drag to move this block",
+      style:"flex:0 0 auto;min-width:44px;min-height:44px;padding:0;font-size:16px;line-height:1;cursor:grab;touch-action:none"}, "\u2630");
+    var dragging=false;
+    h.addEventListener("pointerdown",function(ev){
+      if(ev.pointerType==="mouse"&&ev.button!==0) return;
+      dragging=true;
+      try{ h.setPointerCapture(ev.pointerId); }catch(e){}
+      row.style.opacity=".55";
+      row.style.boxShadow="0 4px 14px rgba(15,23,42,.18)";
+      ev.preventDefault();
+    });
+    h.addEventListener("pointermove",function(ev){
+      if(!dragging) return;
+      var list=row.parentNode; if(!list) return;
+      var y=ev.clientY, kids=Array.prototype.slice.call(list.children);
+      for(var k=0;k<kids.length;k++){
+        var sib=kids[k];
+        if(sib===row) continue;
+        var r=sib.getBoundingClientRect();
+        if(y < r.top + r.height/2){
+          if(sib.previousSibling!==row) list.insertBefore(row,sib);
+          return;
+        }
+      }
+      if(list.lastChild!==row) list.appendChild(row);
+    });
+    function end(ev){
+      if(!dragging) return;
+      dragging=false;
+      row.style.opacity=""; row.style.boxShadow="";
+      try{ h.releasePointerCapture(ev.pointerId); }catch(e){}
+      var list=row.parentNode;
+      if(!list||!row.__blk) return;
+      var to=Array.prototype.indexOf.call(list.children,row);
+      var from=mcBlocks.indexOf(row.__blk);
+      if(to>=0&&from>=0&&to!==from){
+        var moved=mcBlocks.splice(from,1)[0];
+        mcBlocks.splice(to,0,moved);
+      }
+      mcBlocksChanged();
+    }
+    h.addEventListener("pointerup",end);
+    h.addEventListener("pointercancel",end);
+    return h;
+  }
+  // One block's attention animation. At most one or two per page is the guidance (the list warns
+  // past two, never refuses); a form field or a payment control is not offered the choice at all.
+  function mcAnimRow(b,can){
+    var blocked=!!MC_ANIM_BLOCKED[can];
+    var wrap=El("div",{style:"display:flex;align-items:center;gap:6px;margin:5px 0;flex-wrap:wrap"});
+    wrap.appendChild(El("label",{style:"font-size:9px;font-weight:600;color:#64748b"},"Attention animation"));
+    var sel=El("select",{style:"min-height:32px;font-size:11px;border:1px solid #e2e8f0;border-radius:5px;padding:2px 5px;max-width:100%"+(blocked?";opacity:.55":"")});
+    var opts=[["none","None"]];
+    MC_ANIMATIONS.forEach(function(a){ opts.push([a,a.charAt(0).toUpperCase()+a.slice(1)]); });
+    opts.forEach(function(o){ sel.appendChild(El("option",{value:o[0],selected:((b.animation||"none")===o[0])?"selected":null},o[1])); });
+    sel.disabled=blocked;
+    sel.addEventListener("change",function(){
+      if(sel.value==="none") delete b.animation; else b.animation=sel.value;
+      mcBlocksChanged();
+    });
+    wrap.appendChild(sel);
+    if(blocked) wrap.appendChild(El("span",{style:"font-size:9px;color:#94a3b8;flex:1 1 140px;line-height:1.35"},"Forms and payment controls never move — left off on purpose."));
+    return wrap;
+  }
+  // ── IMAGE UPLOAD (David, 2026-12-12) ──────────────────────────────────────────────────────────
+  // The SAME accept-store-serve path as the mini page / profile picture (image_store in Rust): one
+  // upload per image, 2 MB envelope, magic-byte sniff on the server. The browser makes the smaller
+  // widths with a canvas so the page can fetch the size that fits the phone it is on — and the
+  // intrinsic width/height are stored with the block so the space is reserved before the bytes
+  // arrive (no layout shift).
+  function mcPostImage(url, fd){
+    var h={};
+    if(typeof T!=="undefined"&&T) h.Authorization="Bearer "+T;
+    return fetch(url,{method:"POST",headers:h,body:fd}).then(function(r){
+      return r.text().then(function(t){
+        var j={}; try{ j=JSON.parse(t); }catch(e){}
+        if(!r.ok) throw new Error((j&&(j.error||j.message))||("Upload failed ("+r.status+")"));
+        return j;
+      });
+    });
+  }
+  function mcCanvasAt(img,w,type){
+    return new Promise(function(resolve){
+      try{
+        var sc=Math.min(1,w/img.naturalWidth), h=Math.max(1,Math.round(img.naturalHeight*sc));
+        var c=document.createElement("canvas"); c.width=w; c.height=h;
+        c.getContext("2d").drawImage(img,0,0,w,h);
+        var out=(type==="image/png")?"image/png":"image/jpeg";
+        c.toBlob(function(blob){ resolve(blob); }, out, 0.85);
+      }catch(e){ resolve(null); }
+    });
+  }
+  function mcUploadImage(b,file,msg){
+    if(file.size > 2*1024*1024-65536){
+      msg.style.color="#b91c1c";
+      msg.textContent="That picture is too big — 2 MB is the limit. Pick a smaller one.";
+      return;
+    }
+    msg.style.color="#64748b"; msg.textContent="Uploading…";
+    var img=new Image(), objUrl=URL.createObjectURL(file);
+    img.onload=function(){
+      var W=img.naturalWidth||0, H=img.naturalHeight||0;
+      var fd=new FormData(); fd.append("file",file,file.name);
+      mcPostImage("/api/v1/kinetic/block-images?width="+W+"&height="+H,fd).then(function(r){
+        var entries=[], chain=Promise.resolve();
+        [480,960,1440].forEach(function(w){
+          if(!(w<W-40)) return;
+          chain=chain.then(function(){
+            return mcCanvasAt(img,w,file.type).then(function(blob){
+              if(!blob) return;
+              var vfd=new FormData(); vfd.append("file",blob,file.name||"picture.jpg");
+              return mcPostImage("/api/v1/kinetic/block-images/"+r.id+"?w="+w,vfd).then(function(vr){
+                if(vr&&vr.url) entries.push(vr.url+" "+w+"w");
+              });
+            });
+          });
+        });
+        return chain.then(function(){
+          if(W>0) entries.push(r.url+" "+W+"w");
+          b.image_url=r.url;
+          if(W>0){ b.width=W; b.height=H; }
+          if(entries.length) b.srcset=entries.join(", "); else delete b.srcset;
+          URL.revokeObjectURL(objUrl);
+          msg.style.color="#16a34a";
+          msg.textContent="Uploaded \u2713 — now describe the picture below.";
+          mcBlocksChanged();
+        });
+      }).catch(function(e){
+        URL.revokeObjectURL(objUrl);
+        msg.style.color="#b91c1c";
+        msg.textContent=(e&&e.message)||"Upload failed — try again.";
+      });
+    };
+    img.onerror=function(){
+      URL.revokeObjectURL(objUrl);
+      msg.style.color="#b91c1c";
+      msg.textContent="That file is not a picture this page can show (PNG, JPEG, GIF or WebP).";
+    };
+    img.src=objUrl;
+  }
+  function mcImageUpload(b){
+    var wrap=El("div",{style:"margin:6px 0;padding:6px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px"});
+    wrap.appendChild(El("label",{style:"font-size:9px;font-weight:600;color:#64748b;display:block;margin-bottom:3px"},"Upload a picture"));
+    var file=El("input",{type:"file",accept:"image/png,image/jpeg,image/gif,image/webp",style:"font-size:11px;max-width:100%"});
+    file.addEventListener("change",function(){
+      var f=file.files&&file.files[0];
+      if(!f) return;
+      mcUploadImage(b,f,msg);
+    });
+    var msg=El("span",{style:"font-size:10px;color:#64748b;display:block;margin-top:3px;line-height:1.35"});
+    wrap.appendChild(file);
+    wrap.appendChild(msg);
+    if(b.image_url){
+      wrap.appendChild(El("p",{style:"font-size:10px;color:#334155;word-break:break-all;margin:4px 0 0;line-height:1.35"},
+        "Current picture"+(b.width?" ("+b.width+"\u00d7"+(b.height||"?")+")":"")+": "+b.image_url));
+    }
+    return wrap;
+  }
   function mcBlockRow(b,i){
-    var row=El("div",{style:"border:1px solid #e2e8f0;border-radius:8px;margin-bottom:6px;padding:6px 8px"});
-    var head=El("div",{style:"display:flex;align-items:center;gap:4px;margin-bottom:2px"});
-    head.appendChild(El("span",{style:"flex:1;font-size:11px;font-weight:700;color:#334155;word-break:break-word"},(i+1)+". "+mcTypeLabel(b)));
+    var row=El("div",{style:"border:1px solid #e2e8f0;border-radius:8px;margin-bottom:6px;padding:6px 8px;background:#fff"});
+    row.__blk=b;
+    var head=El("div",{style:"display:flex;align-items:center;gap:4px;margin-bottom:2px;flex-wrap:wrap"});
+    head.appendChild(El("span",{style:"flex:1 1 110px;min-width:88px;font-size:11px;font-weight:700;color:#334155;word-break:break-word"},(i+1)+". "+mcTypeLabel(b)));
     function mbtn(label,fn,title){
-      var el=El("button",{"class":"btn btn-sm",type:"button",title:title||"",style:"font-size:10px;padding:2px 5px"},label);
+      var el=El("button",{"class":"btn btn-sm",type:"button",title:title||"","aria-label":title||label,
+        style:"font-size:14px;min-width:44px;min-height:44px;padding:0 6px;line-height:1;touch-action:manipulation"},label);
       el.onclick=fn; return el;
     }
-    head.appendChild(mbtn("\u2191",function(){ if(i>0){ var t=mcBlocks[i-1]; mcBlocks[i-1]=mcBlocks[i]; mcBlocks[i]=t; mcBlocksChanged(); } },"Move up"));
-    head.appendChild(mbtn("\u2193",function(){ if(i<mcBlocks.length-1){ var t=mcBlocks[i+1]; mcBlocks[i+1]=mcBlocks[i]; mcBlocks[i]=t; mcBlocksChanged(); } },"Move down"));
+    head.appendChild(mcDragHandle(row));
+    head.appendChild(mbtn("\u2191",function(){ if(i>0){ var t=mcBlocks[i-1]; mcBlocks[i-1]=mcBlocks[i]; mcBlocks[i]=t; mcBlocksChanged(); } },"Move this block up"));
+    head.appendChild(mbtn("\u2193",function(){ if(i<mcBlocks.length-1){ var t=mcBlocks[i+1]; mcBlocks[i+1]=mcBlocks[i]; mcBlocks[i]=t; mcBlocksChanged(); } },"Move this block down"));
     head.appendChild(mbtn("\u2715",function(){ mcBlocks.splice(i,1); mcBlocksChanged(); },"Remove this block"));
     row.appendChild(head);
-    // Type — every vocabulary value, plus the block's own value when it is one the editor does not
-    // list, so an unknown type can never be silently rewritten just by opening the editor.
-    var sel=El("select",{style:"width:100%;padding:3px 5px;font-size:10px;border:1px solid #e2e8f0;border-radius:4px;box-sizing:border-box;margin-bottom:3px"});
-    MC_BLOCK_TYPES.forEach(function(o){ sel.appendChild(El("option",{value:o[0],selected:o[0]===b.type?"selected":null},o[1])); });
-    if(!MC_BLOCK_TYPES.some(function(o){return o[0]===b.type;})) sel.appendChild(El("option",{value:b.type||"",selected:"selected"},(b.type||"(none)")+" — kept as stored"));
+    // Type — the whole served palette (grouped), plus the block's own value when it is one the
+    // palette does not name, so an unknown type can never be silently rewritten just by opening.
+    var sel=El("select",{style:"width:100%;min-height:36px;padding:3px 5px;font-size:11px;border:1px solid #e2e8f0;border-radius:4px;box-sizing:border-box;margin-bottom:3px"});
+    mcFillTypeSelect(sel,b.type);
     sel.addEventListener("change",function(){ b.type=sel.value; mcBlocksChanged(); });
     row.appendChild(sel);
     var can=mcCanon(b);
@@ -686,6 +918,8 @@ function MFC(data){
       row.appendChild(mcField(b,f[0],f[1],(f[0]==="bio"||f[0]==="biography"||f[0]==="message")));
     });
     if(MC_LISTS[can]) row.appendChild(mcListEditor(b,MC_LISTS[can]));
+    if(can==="image") row.appendChild(mcImageUpload(b));
+    row.appendChild(mcAnimRow(b,can));
     // The live-render check: says out loud what the public page will do with this block.
     var warnEl=El("p",{style:"font-size:10px;color:#b91c1c;margin:4px 0 0;font-weight:600;line-height:1.35;display:none"});
     function updWarn(){var w=mcRenderWarning(b);warnEl.textContent=w?("\u26a0 "+w):"";warnEl.style.display=w?"block":"none";}
@@ -714,6 +948,15 @@ function MFC(data){
     if(!mcBlocks.length){
       list.appendChild(El("p",{style:"font-size:11px;color:#94a3b8;margin:4px 0;line-height:1.4"},"No blocks yet. Everything you add here is stored in the card's layout_blocks and rendered on your public card page, in this order."));
       return;
+    }
+    // At most one or two moving blocks (David, 2026-12-12): more than that and the page competes
+    // with itself. This WARNS and never refuses — the owner's page, the owner's call.
+    var moving=mcBlocks.filter(function(b){
+      return b && b.animation && b.animation!=="none" && !MC_ANIM_BLOCKED[mcCanon(b)];
+    }).length;
+    if(moving>2){
+      list.appendChild(El("p",{style:"font-size:11px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:6px 8px;margin:0 0 6px;line-height:1.35;font-weight:600"},
+        "\u26a0 "+moving+" blocks ask for attention. One or two is enough — more makes the page busy for a visitor. Your choice is kept."));
     }
     mcBlocks.forEach(function(b,i){ list.appendChild(mcBlockRow(b,i)); });
   }
@@ -1102,22 +1345,16 @@ function MFC(data){
 
   // TAB 4: Blocks — author the card's layout_blocks (see the block comment above `mcBlocks`).
   var p4=El("div",{"class":"mc-tab-pane",style:"display:none"});
-  p4.appendChild(El("p",{style:"font-size:10px;color:#64748b;margin:0 0 8px;line-height:1.4"},"Your card's own content blocks, in the order they appear on the public page. Blocks are saved with the card; anything this editor has no fields for is kept exactly as stored."));
+  p4.appendChild(El("p",{style:"font-size:10px;color:#64748b;margin:0 0 8px;line-height:1.4"},"Your card's own content blocks, in the order they appear on the public page. Move a block with \u2630 (drag) or the arrows \u2014 both work on a phone. Blocks are saved with the card; anything this editor has no fields for is kept exactly as stored."));
   p4.appendChild(El("div",{id:"mc-blk-list",style:"margin-bottom:8px"}));
-  var mcAddSel=El("select",{id:"mc-blk-new",style:"width:100%;padding:4px 6px;font-size:11px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box;margin-bottom:4px"});
-  MC_BLOCK_TYPES.forEach(function(o){ mcAddSel.appendChild(El("option",{value:o[0]},o[1])); });
+  var mcAddSel=El("select",{id:"mc-blk-new",style:"width:100%;min-height:36px;padding:4px 6px;font-size:11px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box;margin-bottom:4px"});
+  mcFillTypeSelect(mcAddSel,"hero");
   p4.appendChild(mcAddSel);
   var mcAddMsg=El("span",{style:"font-size:10px;margin-left:8px;color:#64748b"});
-  var mcAddBtn=El("button",{"class":"btn",type:"button",style:"font-size:11px;padding:5px 12px"},"Add Block");
+  var mcAddBtn=El("button",{"class":"btn",type:"button",style:"font-size:11px;padding:7px 14px;min-height:40px"},"Add element");
   mcAddBtn.onclick=function(){
     var t=(($("mc-blk-new")||{}).value)||"hero";
-    var seed={type:t};
-    if(t==="lead_form"){ seed.form_title="Get in touch"; seed.button_text="Send";
-      seed.fields=[{name:"name",label:"Name",field_type:"text",required:true},
-                   {name:"email",label:"Email",field_type:"email",required:true}]; }
-    if(t==="socials"||t==="buttons") seed.items=[];
-    if(t==="link_list") seed.items=[{label:"",url:"",icon:""}];
-    if(t==="features") seed.items=[{title:"",description:""}];
+    var seed=mcSeedBlock(t);
     mcBlocks.push(seed);
     mcAddMsg.style.color="#16a34a"; mcAddMsg.textContent="Block added — Save to publish it.";
     mcBlocksChanged();
@@ -1143,6 +1380,9 @@ function MFC(data){
   // AFTER the append: mcRenderList looks the list up by id, and a node that is not in the document
   // yet is not found — rendering before the append left the tab blank until something else redrew it.
   mcRenderList();
+  // The served palette (one source of truth with the renderer) replaces the fallback list as soon
+  // as it arrives; mcPaletteApply re-fills the Add element picker and redraws the block list.
+  api("/api/v1/kinetic/block-palette").then(mcPaletteApply).catch(function(){ /* fallback list stands */ });
 
   // Live Preview update function
   // Live Preview update function — 4-layer kinetic rendering
@@ -1477,6 +1717,17 @@ function SC2(id){
   };
   if(!d.title.trim()){showMsg("Title is required","me");return;}
   if(!d.slug.trim()){showMsg("Slug is required","me");return;}
+  // An image needs its description (David, 2026-12-12). Refused HERE in words, naming the block
+  // number, so the owner knows exactly which one to fix — the server refuses the same write too.
+  var noAlt=[];
+  mcBlocks.forEach(function(b,i){
+    var ty=String((b&&b.type)||"");
+    if((ty==="image"||ty==="image_block") && b.image_url && !String(b.alt_text||"").trim()) noAlt.push(i+1);
+  });
+  if(noAlt.length){
+    showMsg("Block "+(noAlt.join(", "))+(noAlt.length>1?" need":" needs")+" a short description of the picture, so people using a screen reader know what is there.","me");
+    return;
+  }
   // Refuse an unreadable card BEFORE it is sent (the server re-checks and would refuse it too).
   var readableMsg = window.KCContrast ? window.KCContrast() : null;
   if(readableMsg){ showMsg(readableMsg,"me"); return; }

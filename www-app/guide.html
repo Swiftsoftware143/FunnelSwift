@@ -384,7 +384,8 @@
       </ol>
 
       <h3>Layout Blocks</h3>
-      <p>Each Kinetic card is composed of layout blocks that you arrange yourself. Open a card, go to the <strong>Blocks</strong> tab, pick a block type, fill in its fields, re-order with the arrows and remove the ones you do not want. Blocks are saved with the card (Save), and the <strong>Block preview</strong> beside the editor is drawn by the same code that renders your public page — so you see a block change before it is public.</p>
+      <p>Each Kinetic card is composed of layout blocks that you arrange yourself. Open a card, go to the <strong>Blocks</strong> tab and use <strong>Add element</strong>: it lists every block the page can draw, grouped as <em>Identity, Capture, Content, Offer, Trust, Contact</em> and <em>Extras</em>, each with a one-line description. Adding one appends it with sensible defaults, and its fields appear right on the block. The <strong>Block preview</strong> beside the editor is drawn by the same code that renders your public page — so you see a block change before it is public.</p>
+      <p><strong>Moving a block.</strong> Every block has two ways to move: drag the <strong>☰</strong> handle with a finger or the mouse, or press the <strong>↑</strong> and <strong>↓</strong> buttons. Both work on a phone — the arrows are full-size targets, not tiny desktop controls — and the new order is saved with the card and rendered in that order on your public page.</p>
       <p>Anything the editor has no fields for is kept exactly as it is stored: a block type with no editor form is never deleted or rewritten by a save, and each block's <strong>Advanced (JSON)</strong> box edits the stored block directly.</p>
       <table>
         <thead><tr><th>Block Type</th><th>What It Does</th></tr></thead>
@@ -405,6 +406,17 @@
         </tbody>
       </table>
       <p>A link row with no usable URL is never rendered, so the editor now shows a red warning on that block before you save: every row of a Link list needs a real address (<code>https://…</code>, <code>mailto:…</code>, or a bare domain such as <code>zaarhub.com/palm-bay</code>, which is served as <code>https://</code>).</p>
+
+      <h4>One block can ask for attention</h4>
+      <p>Each block has an <strong>Attention animation</strong> choice: <strong>None</strong> (the default), <strong>Pulse</strong>, <strong>Glow</strong>, <strong>Wiggle</strong> or <strong>Bounce</strong>. Use it on the one link or button you most want a visitor to notice — the rest of the page stays still. One or two moving blocks is enough; past two the editor warns you (it never refuses), because a page where everything moves is a page where nothing stands out.</p>
+      <ul>
+        <li><strong>Forms and payment controls never move.</strong> A lead form, an email capture box, a price table or a pay button is not offered an animation at all, so movement can never distract someone mid-typing or mid-payment.</li>
+        <li><strong>Nothing jumps.</strong> The animations only scale, glow or nudge the block in place; they never change its size or push anything else around, so the page does not shift when one starts.</li>
+        <li><strong>Reduce motion wins.</strong> If a visitor's device asks for less motion, every per-block animation is off for them, whatever you chose.</li>
+      </ul>
+
+      <h4>Pictures on your card</h4>
+      <p>Add an <strong>Image</strong> block and upload a picture straight from your device (PNG, JPEG, GIF or WebP, up to 2&nbsp;MB) — the same upload path your profile picture uses, so it survives every update and is served from your own address. The editor makes smaller copies of the picture for phones and tablets and the page fetches the size that fits the screen it is on, while reserving the picture's space in advance so nothing shifts as it loads. A short description is <strong>required</strong>: it is what a visitor using a screen reader hears, and the card refuses to save an image without one.</p>
       <div class="alert alert-info"><strong>Social links</strong> are the six fields on the card editor's <strong>Social</strong> tab (LinkedIn, X, Instagram, TikTok, YouTube, Facebook). They are stored on the card and rendered as a row of icons on your public card page.</div>
 
       <h3 id="kinetic-motion">Motion — how much your card moves</h3>

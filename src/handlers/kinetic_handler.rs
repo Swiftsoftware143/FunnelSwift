@@ -805,6 +805,11 @@ pub async fn create_card(
             crate::card_blocks::INLINE_FORM_ON_CARD_REFUSAL.to_string(),
         ));
     }
+    // An image without alt text is refused here, on the SAME rule the editor enforces before it
+    // ever sends (David, 2026-12-12: "alt text required").
+    if let Err(sentence) = crate::card_blocks::validate_blocks(&blocks) {
+        return Err(AppError::UnprocessableEntity(sentence));
+    }
     // kanban t_47d24788 — echo the block count, so a caller learns in the SAME round trip whether
     // its payload landed. Measured live: an agent-created page answered "Card created" with no
     // count while the array had been dropped under a key nobody named, and the page came out empty.
@@ -1064,6 +1069,9 @@ pub async fn update_card(
             return Err(AppError::UnprocessableEntity(
                 crate::card_blocks::INLINE_FORM_ON_CARD_REFUSAL.to_string(),
             ));
+        }
+        if let Err(sentence) = crate::card_blocks::validate_blocks(sent_blocks) {
+            return Err(AppError::UnprocessableEntity(sentence));
         }
     }
     let bio = body["bio"]
@@ -1637,6 +1645,25 @@ pub async fn preview_blocks(
         "html": rendered.section,
         "rendered": rendered.rendered,
         "has_lead_form": rendered.has_lead_form,
+        // How many blocks will actually animate. The editor warns past two (warn, never refuse),
+        // and this is the number it warns with — read from the same pass that drew the preview.
+        "animated_blocks": rendered.animated,
+    })))
+}
+
+/// `GET /api/v1/kinetic/block-palette` — every block the renderer can draw, grouped and described
+/// (David, 2026-12-12: "a BLOCK PALETTE, so 'build from scratch' is real").
+///
+/// The list is built from `card_blocks::CATALOGUE_BLOCK_TYPES` — the constant the renderer's own
+/// dispatcher is compiled from — plus the hand-shaped entries in `BLOCK_PALETTE`, so the palette
+/// and the page cannot drift: a block offered here is one `renders_type` answers true for, and the
+/// unit tests refuse both directions. `animations` is the per-block motion vocabulary, served from
+/// the same source the renderer folds against.
+pub async fn block_palette() -> AppResult<Json<Value>> {
+    Ok(Json(json!({
+        "groups": crate::card_blocks::PALETTE_GROUPS,
+        "blocks": crate::card_blocks::block_palette(),
+        "animations": crate::card_blocks::BLOCK_ANIMATIONS,
     })))
 }
 

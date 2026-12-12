@@ -61,6 +61,10 @@ pub struct Rendered {
     pub has_lead_form: bool,
     /// The block types that actually produced markup, in order (evidence for the audit).
     pub rendered: Vec<String>,
+    /// How many blocks asked for attention (`animation` = pulse/glow/wiggle/bounce) AND were
+    /// allowed to animate. The editor warns past 2; this is the number it warns with, read from
+    /// the same pass that drew the page so a warning can never disagree with what shipped.
+    pub animated: usize,
 }
 
 impl Rendered {
@@ -1010,6 +1014,401 @@ pub fn renders_type(ty: &str) -> bool {
             | "logo_mark"
     ) || LINK_LIST_TYPES.contains(&ty.trim())
         || CATALOGUE_BLOCK_TYPES.contains(&ty.trim())
+}
+
+// ── PER-BLOCK ANIMATION (David, 2026-12-12) ────────────────────────────────────────────────────
+//
+// The page-level `motion` setting (color_scheme.rs) moves the WHOLE page. This is the other half:
+// ONE block may ask for attention — the link or button the owner cares about — and every other
+// block stays still. The vocabulary is deliberately tiny and every animation uses only `transform`
+// or `filter`, never width/height/top/left, so starting one moves nothing on the page (no layout
+// shift, no jank on a phone).
+
+/// The animations a single block may carry. `none` is the default and is represented by the key's
+/// absence, so a block that never asked for motion carries no extra wrapper at all.
+pub const BLOCK_ANIMATIONS: [&str; 4] = ["pulse", "glow", "wiggle", "bounce"];
+
+/// Fold a client-sent animation token onto the accepted vocabulary; anything unreadable is `none`.
+/// Unlike the page's own `motion` (which falls back to the look every card already serves), an
+/// unknown ANIMATION must never invent movement the owner did not pick.
+pub fn normalise_block_animation(raw: &str) -> &'static str {
+    let t = raw.trim().to_ascii_lowercase();
+    for a in BLOCK_ANIMATIONS {
+        if t == *a {
+            return a;
+        }
+    }
+    "none"
+}
+
+/// A block that carries a FORM FIELD or a PAYMENT CONTROL is never animated, whatever it asks for
+/// (David, 2026-12-12: "never animates a form field or a payment control"). Movement next to a
+/// field a person is typing into, or a price they are about to pay, is a distraction at best and a
+/// mis-tap at worst.
+fn animatable_block_type(ty: &str) -> bool {
+    !matches!(
+        ty,
+        "lead_form" | "form" | "email_capture" | "pricing_table" | "pricing_card" | "payment_strip"
+    )
+}
+
+/// The animation this block asked for, or `None`. Read from `animation` (the field the editor
+/// writes), accepting `anim` as the hand-written alias.
+fn block_animation(block: &Value) -> Option<&'static str> {
+    let ty = s(block, "type")?;
+    if !animatable_block_type(ty) {
+        return None;
+    }
+    let raw = s(block, "animation")
+        .or_else(|| s(block, "anim"))
+        .unwrap_or("");
+    let a = normalise_block_animation(raw);
+    (a != "none").then_some(a)
+}
+
+// ── IMAGE BLOCK ────────────────────────────────────────────────────────────────────────────────
+
+/// The sentence a card save gets when an image has no alt text (David, 2026-12-12: "alt text
+/// required"). One sentence, no field names: the editor shows the API's own text.
+pub const IMAGE_ALT_REQUIRED: &str =
+    "Every image needs a short description of what it shows, so people using a screen reader know what is there.";
+
+/// An intrinsic dimension from the block, as a positive pixel count. Reads a JSON number or the
+/// string form an API client may send; anything else (0, negative, absurd) is ignored rather than
+/// written into an attribute the browser would have to guess around.
+fn dim(block: &Value, key: &str) -> Option<u64> {
+    let v = block.get(key)?;
+    let n = v
+        .as_u64()
+        .or_else(|| v.as_str().and_then(|x| x.trim().parse::<u64>().ok()))?;
+    (1..=8000).contains(&n).then_some(n)
+}
+
+/// A validated `srcset` value, or `None`.
+///
+/// Every candidate is `URL descriptor` where the descriptor is `<digits>w` or `<digits>x`; each URL
+/// goes through [`safe_url`] exactly like an href, so a stored `javascript:` candidate is dropped
+/// rather than written into the page. Anything that does not parse cleanly drops the WHOLE set: a
+/// half-parsed srcset is a browser guessing which image to fetch.
+pub fn safe_srcset(raw: &str) -> Option<String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in raw.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            return None;
+        }
+        let mut it = part.split_whitespace();
+        let url = it.next()?;
+        let desc = it.next()?;
+        if it.next().is_some() || desc.len() < 2 {
+            return None;
+        }
+        let (num, unit) = desc.split_at(desc.len() - 1);
+        let unit = unit.to_ascii_lowercase();
+        if !(unit == "w" || unit == "x")
+            || num.is_empty()
+            || !num.chars().all(|c| c.is_ascii_digit())
+        {
+            return None;
+        }
+        let u = safe_url(url)?;
+        out.push(format!("{} {num}{unit}", u));
+    }
+    if out.is_empty() || out.len() > 6 {
+        return None;
+    }
+    Some(out.join(", "))
+}
+
+/// An IMAGE block: the picture, its required description, and — when the upload path recorded them
+/// — the intrinsic size and the responsive `srcset`. The width/height attributes give the browser
+/// the aspect ratio BEFORE the bytes arrive, and `height:auto` lets CSS scale it, which is what
+/// keeps the page from shifting as the image loads.
+fn image_block_html(block: &Value) -> Option<String> {
+    let src = safe_url(s(block, "image_url")?)?;
+    let alt = esc(s(block, "alt_text"));
+    let mut img = format!(
+        "<img class=\"kimg\" src=\"{}\" alt=\"{alt}\" loading=\"lazy\" decoding=\"async\"",
+        html_escape(&src)
+    );
+    if let Some(ss) = s(block, "srcset").and_then(safe_srcset) {
+        img.push_str(&format!(
+            " srcset=\"{}\" sizes=\"(max-width: 720px) 100vw, 640px\"",
+            html_escape(&ss)
+        ));
+    }
+    if let (Some(w), Some(h)) = (dim(block, "width"), dim(block, "height")) {
+        img.push_str(&format!(" width=\"{w}\" height=\"{h}\""));
+    }
+    img.push_str(" style=\"height:auto\">");
+    let cap = esc(s(block, "caption"));
+    let cap = if cap.is_empty() {
+        String::new()
+    } else {
+        format!("<p class=\"kcap\">{cap}</p>")
+    };
+    Some(format!("<section class=\"kblock\">{img}{cap}</section>"))
+}
+
+// ── BLOCK PALETTE (David, 2026-12-12) ──────────────────────────────────────────────────────────
+//
+// The editor used to offer a hand-written list of seventeen block types while the renderer drew a
+// much larger vocabulary, so "build from scratch" was not real: everything the renderer supports must
+// be offerable and everything offered must render. This table (plus CATALOGUE_BLOCK_TYPES, which is
+// compiled from the renderer's own dispatcher) is the ONE source of truth; the console reads it
+// from `GET /api/v1/kinetic/block-palette` and the tests below refuse a drift in either direction.
+
+#[derive(Debug, Clone, Copy)]
+pub struct PaletteEntry {
+    pub ty: &'static str,
+    pub label: &'static str,
+    pub group: &'static str,
+    pub description: &'static str,
+}
+
+/// The palette's groups, in the order the editor shows them.
+pub const PALETTE_GROUPS: [&str; 7] = [
+    "Identity", "Capture", "Content", "Offer", "Trust", "Contact", "Extras",
+];
+
+/// The blocks offered with a real editor shape. `link_list` stands for the whole LINK_LIST_TYPES
+/// family (the other spellings are accepted aliases, not distinct blocks).
+pub const BLOCK_PALETTE: &[PaletteEntry] = &[
+    PaletteEntry {
+        ty: "hero",
+        label: "Hero",
+        group: "Identity",
+        description: "A big headline panel with a background gradient and an optional button.",
+    },
+    PaletteEntry {
+        ty: "title_block",
+        label: "Title",
+        group: "Identity",
+        description: "A plain large headline with one line of supporting text.",
+    },
+    PaletteEntry {
+        ty: "avatar",
+        label: "Avatar",
+        group: "Identity",
+        description: "A round photo with a short caption underneath.",
+    },
+    PaletteEntry {
+        ty: "business_card",
+        label: "Business card",
+        group: "Identity",
+        description:
+            "Name, title, company and contact details on one card, with a Save contact button.",
+    },
+    PaletteEntry {
+        ty: "glass_bio",
+        label: "Bio paragraph",
+        group: "Identity",
+        description: "A short paragraph in a soft glass panel.",
+    },
+    PaletteEntry {
+        ty: "bio_link",
+        label: "Micro page button",
+        group: "Content",
+        description: "A single button to your micro page, with a title and description.",
+    },
+    PaletteEntry {
+        ty: "mini_funnel",
+        label: "Micro page panel",
+        group: "Offer",
+        description: "A picture, title, description and button that lead to one micro page.",
+    },
+    PaletteEntry {
+        ty: "features",
+        label: "Feature grid",
+        group: "Content",
+        description: "Two or three short features, each with its own title.",
+    },
+    PaletteEntry {
+        ty: "rich_text",
+        label: "Rich text",
+        group: "Content",
+        description: "A heading and a paragraph of your own words.",
+    },
+    PaletteEntry {
+        ty: "buttons",
+        label: "Button list",
+        group: "Content",
+        description: "One full-width button per row.",
+    },
+    PaletteEntry {
+        ty: "link",
+        label: "Single link",
+        group: "Content",
+        description: "One full-width link button.",
+    },
+    PaletteEntry {
+        ty: "link_list",
+        label: "Link list",
+        group: "Content",
+        description: "A list of links, one full-width row each — the classic bio link.",
+    },
+    PaletteEntry {
+        ty: "image",
+        label: "Image",
+        group: "Content",
+        description:
+            "A picture with a required description for screen readers, and an optional caption.",
+    },
+    PaletteEntry {
+        ty: "video",
+        label: "Video",
+        group: "Content",
+        description: "A short MP4 that plays inside the page.",
+    },
+    PaletteEntry {
+        ty: "thank_you",
+        label: "Thank-you note",
+        group: "Content",
+        description: "A closing message with a heading and a short paragraph.",
+    },
+    PaletteEntry {
+        ty: "lead_form",
+        label: "Lead form",
+        group: "Capture",
+        description: "Collect a name, email and message on the page itself.",
+    },
+    PaletteEntry {
+        ty: "email_capture",
+        label: "Email capture",
+        group: "Capture",
+        description: "A one-field form that only asks for an email address.",
+    },
+    PaletteEntry {
+        ty: "social",
+        label: "Social links",
+        group: "Contact",
+        description: "Your social icons in one row.",
+    },
+    PaletteEntry {
+        ty: "calendar_link",
+        label: "Calendar link",
+        group: "Contact",
+        description: "A button that opens your booking calendar.",
+    },
+    PaletteEntry {
+        ty: "qr",
+        label: "QR code",
+        group: "Extras",
+        description: "A QR image that opens a link when scanned.",
+    },
+];
+
+/// Which palette group a template-catalogue type belongs to. Mirrors `catalogue_block_html`'s
+/// dispatcher families; every type falls back to Extras, so a new catalogue entry can never be
+/// invisible in the palette.
+fn catalogue_palette_group(ty: &str) -> &'static str {
+    match ty {
+        "cta_button" | "cta_button_large" | "cta_row_dual" | "pricing_table" | "pricing_card"
+        | "countdown_timer" | "promo_pill" | "urgency_badge" | "coming_soon_badge"
+        | "hero_badge" | "scarcity_bar" | "referral_counter" | "payment_strip" | "store_badges"
+        | "offer_header" | "booking_card" => "Offer",
+        "trust_bar" | "trust_line" | "trust_strip" | "trust_badges" | "testimonial_slot"
+        | "review_strip" | "client_logos" | "partner_strip" | "sponsor_strip" => "Trust",
+        "social_strip" | "social_row" | "social_share" | "platform_badges" | "hours_badge"
+        | "hours_block" | "office_info" | "location_card" | "location_block"
+        | "agent_contact_card" | "integration_strip" => "Contact",
+        "email_capture" => "Capture",
+        "credentials_header" | "event_header" | "restaurant_header" | "store_header"
+        | "artist_header" | "quiz_header" | "profile_split" | "instructor_card" | "host_card"
+        | "hero_split" => "Identity",
+        _ => "Content",
+    }
+}
+
+/// One line describing a template-catalogue block, by group. Honest: these are layout shapes from
+/// the shipped template set, and they need their fields filled before they show anything.
+fn catalogue_description(group: &str) -> &'static str {
+    match group {
+        "Offer" => "An offer element from the shipped template set — add it, then fill its fields.",
+        "Trust" => "A trust or review element from the shipped template set — fill its fields.",
+        "Contact" => "A contact, hours or location element from the shipped template set.",
+        "Identity" => {
+            "A header layout from the shipped template set — add it, then fill its fields."
+        }
+        "Capture" => "A capture element from the shipped template set — fill its fields.",
+        _ => "A content block from the shipped template set — add it, then fill its fields.",
+    }
+}
+
+/// `hero_split` → `Hero split`, `cta_row_dual` → `CTA row`. The palette label is only a name for a
+/// shape; the TYPE the renderer reads is the untouched `ty`.
+pub fn humanise_block_type(ty: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    for w in ty.split('_') {
+        if w.is_empty() {
+            continue;
+        }
+        if matches!(w, "cta" | "qr") {
+            words.push(w.to_ascii_uppercase());
+        } else if w == "2x2" {
+            words.push("2×2".to_string());
+        } else {
+            let mut c = w.chars();
+            let first = c.next().unwrap_or(' ').to_ascii_uppercase();
+            words.push(format!("{first}{}", c.as_str()));
+        }
+    }
+    if words.is_empty() {
+        ty.to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+/// The whole palette, in group order: the hand-shaped entries first, then every type the renderer
+/// draws from the template catalogue that the list above does not already name.
+pub fn block_palette() -> Vec<Value> {
+    let mut seen: Vec<&'static str> = Vec::new();
+    let mut out: Vec<Value> = Vec::new();
+    let mut push = |ty: &'static str, label: String, group: &'static str, desc: &'static str| {
+        if seen.contains(&ty) {
+            return;
+        }
+        seen.push(ty);
+        out.push(serde_json::json!({
+            "type": ty,
+            "label": label,
+            "group": group,
+            "description": desc,
+            "renders": true,
+        }));
+    };
+    for e in BLOCK_PALETTE {
+        push(e.ty, e.label.to_string(), e.group, e.description);
+    }
+    for ty in CATALOGUE_BLOCK_TYPES {
+        let group = catalogue_palette_group(ty);
+        push(
+            ty,
+            humanise_block_type(ty),
+            group,
+            catalogue_description(group),
+        );
+    }
+    out
+}
+
+/// Refuse a card write that stores an image nobody can hear. Called by BOTH card write routes, so
+/// the console, the API key and MCP cannot disagree about what a save accepts.
+pub fn validate_blocks(blocks: &Value) -> Result<(), String> {
+    let Some(arr) = blocks.as_array() else {
+        return Ok(());
+    };
+    for b in arr {
+        let ty = s(b, "type").unwrap_or("");
+        if matches!(ty, "image" | "image_block")
+            && s(b, "image_url").is_some()
+            && s(b, "alt_text").is_none()
+        {
+            return Err(IMAGE_ALT_REQUIRED.to_string());
+        }
+    }
+    Ok(())
 }
 
 /// A LINK LIST block: one section, one full-width row per link, exactly as the theme catalogue,
@@ -2236,17 +2635,7 @@ fn single_block(block: &Value, opts: &BlockOptions<'_>, form_index: &mut usize) 
                 format!("<section class=\"kblock\"><div class=\"kbuttons\">{a}</div></section>")
             })?
         }
-        "image" | "image_block" => {
-            let u = s(block, "image_url")?;
-            let cap = esc(s(block, "caption"));
-            let img = image_html(u, s(block, "alt_text").unwrap_or(""), "kimg")?;
-            let cap = if cap.is_empty() {
-                String::new()
-            } else {
-                format!("<p class=\"kcap\">{cap}</p>")
-            };
-            format!("<section class=\"kblock\">{img}{cap}</section>")
-        }
+        "image" | "image_block" => image_block_html(block)?,
         "video" | "video_block" => {
             let v = s(block, "video_url").or_else(|| s(block, "url"))?;
             let url = safe_url(v)?;
@@ -2316,7 +2705,7 @@ fn blocks_css(accent: &str) -> String {
 display:flex;flex-direction:column;gap:20px;text-align:left}}\
 .kblock{{background:{a}12;border:1px solid {a}40;border-radius:16px;padding:20px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}}\
 .khero{{text-align:center;background:{a}1f}}\
-.khero-img,.kimg,.kfunnel-img{{width:100%;max-width:420px;display:block;margin:0 auto 14px;border-radius:12px;object-fit:cover}}\
+.khero-img,.kimg,.kfunnel-img{{width:100%;max-width:420px;display:block;margin:0 auto 14px;border-radius:12px;object-fit:cover;height:auto}}\
 .khero-title{{font-size:22px;font-weight:800;margin-bottom:6px}}\
 .khero-sub{{font-size:14px;line-height:1.6;opacity:.85;margin-bottom:12px}}\
 .ksect-title{{font-size:15px;font-weight:700;margin-bottom:12px;letter-spacing:.4px;text-transform:uppercase;color:{a}}}\
@@ -2343,7 +2732,7 @@ display:flex;flex-direction:column;gap:20px;text-align:left}}\
 .kform-msg{{font-size:13px;font-weight:600;min-height:18px;text-align:center}}\
 .kok{{color:#22c55e}}.kerr{{color:#f87171}}\
 .kcap{{font-size:12px;text-align:center;opacity:.75;margin-top:8px}}\
-.kqr{{display:block;margin:0 auto;width:100%;max-width:200px}}\n.kbc-save{{display:block;width:max-content;margin:14px auto 0;padding:11px 22px;border-radius:999px;background:{a};color:#fff;font-size:14px;font-weight:700;text-decoration:none}}\n.klink{{display:flex;flex-wrap:wrap;align-items:center;gap:12px;width:100%;max-width:100%;margin:8px 0;padding:14px 18px;border-radius:14px;background:{a}b3;color:#fff;text-align:left}}\n.klink-ico{{font-size:18px;line-height:1;flex:0 0 1.5em;text-align:center}}\n.klink-label{{font-size:15px;font-weight:700;flex:1 1 auto;word-break:break-word}}\n.klink-desc{{display:block;flex-basis:100%;font-size:12px;font-weight:500;opacity:.85;margin-top:2px}}\n.kavatar{{text-align:center}}\n.kavatar-mono{{width:84px;height:84px;border-radius:50%;margin:0 auto 12px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:800;color:#fff;background:{a};box-shadow:0 0 0 3px {a}55}}\n.ktitle{{text-align:center}}\n.kbadge{{display:inline-block;padding:6px 14px;border-radius:999px;font-size:12px;font-weight:700;background:{a}22;border:1px solid {a}55}}\n.kbtn-ghost{{background:transparent;border:1px solid {a}66;color:inherit}}\n.kdual{{display:flex;flex-direction:column;gap:10px}}\n.kstats{{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}}\n.kstat{{flex:1 1 90px;max-width:180px;text-align:center;padding:12px 8px;background:{a}14;border:1px solid {a}33;border-radius:12px}}\n.kstat-ico{{font-size:18px;display:block;margin-bottom:2px}}\n.kstat-val{{font-size:20px;font-weight:800;display:block}}\n.kstat-label{{font-size:11px;opacity:.8;display:block}}\n.kactiongrid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}}\n.kaction{{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 8px;background:{a}14;border:1px solid {a}33;border-radius:12px}}\n.kaction-ico{{font-size:22px}}\n.kaction-label{{font-size:12px;font-weight:600}}\n.kcardgrid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}}\n.kcard{{background:{a}14;border:1px solid {a}33;border-radius:12px;padding:14px;text-align:left}}\n.kcard-ico{{font-size:22px;display:block;margin-bottom:4px}}\n.kcard-title{{font-size:14px;font-weight:700;margin:0 0 4px}}\n.kcard-desc{{font-size:13px;line-height:1.5;opacity:.85;margin:0}}\n.kcard-price{{display:inline-block;margin-top:8px;font-size:14px;font-weight:800;color:{a}}}\n.kchips{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}}\n.kchip{{font-size:12px;font-weight:600;padding:6px 12px;border-radius:999px;background:{a}1f;border:1px solid {a}40}}\n.ktrust-text{{font-size:12px;text-align:center;opacity:.85;margin:0}}\n.kquote blockquote{{font-size:14px;line-height:1.6;font-style:italic;margin:0;text-align:center}}\n.kreview-head{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;margin-bottom:8px}}\n.kstars{{color:{a};font-weight:800}}\n.kreview-count,.kreview-source{{font-size:12px;opacity:.8}}\n.kreview-quote{{font-size:13px;line-height:1.5;opacity:.85;margin:4px 0;text-align:center}}\n.klist{{display:flex;flex-direction:column;gap:8px}}\n.kitem{{display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.5}}\n.kitem-ico{{flex:0 0 1.2em;text-align:center;color:{a}}}\n.kcountdown{{text-align:center}}\n.kcountdown-label{{font-size:12px;text-transform:uppercase;letter-spacing:.5px;opacity:.8;margin:0 0 4px}}\n.kcountdown-date{{font-size:24px;font-weight:800;margin:0}}\n.kinfo{{text-align:center}}\n.kinfo-title{{font-size:15px;font-weight:700;margin:0 0 10px}}\n.kinfo-row{{display:flex;justify-content:center;gap:10px;font-size:13px;margin:4px 0}}\n.kinfo-key{{opacity:.7;font-weight:600}}\n.kinfo-val{{font-weight:600}}\n.kmedia{{text-align:center}}\n.kmedia-ph{{width:100%;max-width:320px;margin:0 auto 10px;padding:28px;border-radius:12px;background:{a}14;border:1px dashed {a}55;font-size:28px}}\n.kmedia-title{{font-size:15px;font-weight:700;margin:0 0 4px}}\n.kmedia-sub{{font-size:13px;opacity:.85;margin:0}}\n.kmosaic{{display:flex;justify-content:center;margin-bottom:8px}}\n.kmosaic-dot{{width:26px;height:26px;border-radius:50%;background:{a};margin-left:-8px;border:2px solid {a}55}}\n.kpricing{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}}\n.ktier{{background:{a}14;border:1px solid {a}33;border-radius:12px;padding:14px}}\n.kprice-big{{font-size:26px}}\n.kprogress-bar{{width:100%;max-width:420px;height:10px;border-radius:999px;background:{a}22;margin:0 auto 8px;overflow:hidden}}\n.kprogress-fill{{height:100%;background:{a};border-radius:999px}}\n.kprogress-meta{{font-size:12px;opacity:.85;margin:0;text-align:center}}\n"
+.kqr{{display:block;margin:0 auto;width:100%;max-width:200px}}\n.kbc-save{{display:block;width:max-content;margin:14px auto 0;padding:11px 22px;border-radius:999px;background:{a};color:#fff;font-size:14px;font-weight:700;text-decoration:none}}\n.klink{{display:flex;flex-wrap:wrap;align-items:center;gap:12px;width:100%;max-width:100%;margin:8px 0;padding:14px 18px;border-radius:14px;background:{a}b3;color:#fff;text-align:left}}\n.klink-ico{{font-size:18px;line-height:1;flex:0 0 1.5em;text-align:center}}\n.klink-label{{font-size:15px;font-weight:700;flex:1 1 auto;word-break:break-word}}\n.klink-desc{{display:block;flex-basis:100%;font-size:12px;font-weight:500;opacity:.85;margin-top:2px}}\n.kavatar{{text-align:center}}\n.kavatar-mono{{width:84px;height:84px;border-radius:50%;margin:0 auto 12px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:800;color:#fff;background:{a};box-shadow:0 0 0 3px {a}55}}\n.ktitle{{text-align:center}}\n.kbadge{{display:inline-block;padding:6px 14px;border-radius:999px;font-size:12px;font-weight:700;background:{a}22;border:1px solid {a}55}}\n.kbtn-ghost{{background:transparent;border:1px solid {a}66;color:inherit}}\n.kdual{{display:flex;flex-direction:column;gap:10px}}\n.kstats{{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}}\n.kstat{{flex:1 1 90px;max-width:180px;text-align:center;padding:12px 8px;background:{a}14;border:1px solid {a}33;border-radius:12px}}\n.kstat-ico{{font-size:18px;display:block;margin-bottom:2px}}\n.kstat-val{{font-size:20px;font-weight:800;display:block}}\n.kstat-label{{font-size:11px;opacity:.8;display:block}}\n.kactiongrid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}}\n.kaction{{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 8px;background:{a}14;border:1px solid {a}33;border-radius:12px}}\n.kaction-ico{{font-size:22px}}\n.kaction-label{{font-size:12px;font-weight:600}}\n.kcardgrid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}}\n.kcard{{background:{a}14;border:1px solid {a}33;border-radius:12px;padding:14px;text-align:left}}\n.kcard-ico{{font-size:22px;display:block;margin-bottom:4px}}\n.kcard-title{{font-size:14px;font-weight:700;margin:0 0 4px}}\n.kcard-desc{{font-size:13px;line-height:1.5;opacity:.85;margin:0}}\n.kcard-price{{display:inline-block;margin-top:8px;font-size:14px;font-weight:800;color:{a}}}\n.kchips{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}}\n.kchip{{font-size:12px;font-weight:600;padding:6px 12px;border-radius:999px;background:{a}1f;border:1px solid {a}40}}\n.ktrust-text{{font-size:12px;text-align:center;opacity:.85;margin:0}}\n.kquote blockquote{{font-size:14px;line-height:1.6;font-style:italic;margin:0;text-align:center}}\n.kreview-head{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;margin-bottom:8px}}\n.kstars{{color:{a};font-weight:800}}\n.kreview-count,.kreview-source{{font-size:12px;opacity:.8}}\n.kreview-quote{{font-size:13px;line-height:1.5;opacity:.85;margin:4px 0;text-align:center}}\n.klist{{display:flex;flex-direction:column;gap:8px}}\n.kitem{{display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.5}}\n.kitem-ico{{flex:0 0 1.2em;text-align:center;color:{a}}}\n.kcountdown{{text-align:center}}\n.kcountdown-label{{font-size:12px;text-transform:uppercase;letter-spacing:.5px;opacity:.8;margin:0 0 4px}}\n.kcountdown-date{{font-size:24px;font-weight:800;margin:0}}\n.kinfo{{text-align:center}}\n.kinfo-title{{font-size:15px;font-weight:700;margin:0 0 10px}}\n.kinfo-row{{display:flex;justify-content:center;gap:10px;font-size:13px;margin:4px 0}}\n.kinfo-key{{opacity:.7;font-weight:600}}\n.kinfo-val{{font-weight:600}}\n.kmedia{{text-align:center}}\n.kmedia-ph{{width:100%;max-width:320px;margin:0 auto 10px;padding:28px;border-radius:12px;background:{a}14;border:1px dashed {a}55;font-size:28px}}\n.kmedia-title{{font-size:15px;font-weight:700;margin:0 0 4px}}\n.kmedia-sub{{font-size:13px;opacity:.85;margin:0}}\n.kmosaic{{display:flex;justify-content:center;margin-bottom:8px}}\n.kmosaic-dot{{width:26px;height:26px;border-radius:50%;background:{a};margin-left:-8px;border:2px solid {a}55}}\n.kpricing{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}}\n.ktier{{background:{a}14;border:1px solid {a}33;border-radius:12px;padding:14px}}\n.kprice-big{{font-size:26px}}\n.kprogress-bar{{width:100%;max-width:420px;height:10px;border-radius:999px;background:{a}22;margin:0 auto 8px;overflow:hidden}}\n.kprogress-fill{{height:100%;background:{a};border-radius:999px}}\n.kprogress-meta{{font-size:12px;opacity:.85;margin:0;text-align:center}}\n.kbanim{{display:block;min-width:0;transform-origin:50% 50%}}\n@keyframes kbPulse{{0%,100%{{transform:scale(1)}}50%{{transform:scale(1.02)}}}}\n@keyframes kbGlow{{0%,100%{{filter:drop-shadow(0 0 0 rgba(0,0,0,0))}}50%{{filter:drop-shadow(0 0 12px {a})}}}}\n@keyframes kbWiggle{{0%,100%{{transform:rotate(0)}}25%{{transform:rotate(-1.2deg)}}75%{{transform:rotate(1.2deg)}}}}\n@keyframes kbBounce{{0%,100%{{transform:translateY(0)}}50%{{transform:translateY(-6px)}}}}\n.kbanim-pulse{{animation:kbPulse 2.4s ease-in-out infinite}}\n.kbanim-glow{{animation:kbGlow 2.8s ease-in-out infinite}}\n.kbanim-wiggle{{animation:kbWiggle 1.8s ease-in-out infinite}}\n.kbanim-bounce{{animation:kbBounce 1.6s ease-in-out infinite}}\n@media (prefers-reduced-motion:reduce){{.kbanim{{animation:none!important}}}}\n"
     )
 }
 
@@ -2361,13 +2750,25 @@ pub fn render(blocks: &Value, buttons: &[CardButton], opts: &BlockOptions<'_>) -
     let mut rendered = Vec::new();
     let mut inner = String::new();
     let mut form_index = 0usize;
+    let mut animated = 0usize;
     if let Some(arr) = blocks.as_array() {
         for block in arr {
             if let Some(html) = single_block(block, opts, &mut form_index) {
                 if let Some(ty) = s(block, "type") {
                     rendered.push(ty.to_string());
                 }
-                inner.push_str(&html);
+                // One attention-seeking block gets ONE wrapper; every other block is byte-identical
+                // to before. The wrapper is layout-neutral (display:block, no margin of its own) and
+                // its animation only touches transform/filter, so the page cannot shift when it runs.
+                match block_animation(block) {
+                    Some(anim) => {
+                        animated += 1;
+                        inner.push_str(&format!(
+                            "<div class=\"kbanim kbanim-{anim}\" data-anim=\"{anim}\">{html}</div>"
+                        ));
+                    }
+                    None => inner.push_str(&html),
+                }
             }
         }
     }
@@ -2390,6 +2791,7 @@ pub fn render(blocks: &Value, buttons: &[CardButton], opts: &BlockOptions<'_>) -
         },
         has_lead_form,
         rendered,
+        animated,
     }
 }
 
@@ -2404,6 +2806,145 @@ mod tests {
             lead_action: "/k/swiftsoftware/lead",
             vcard_href: "/k/swiftsoftware/vcard",
             business_card: false,
+        }
+    }
+
+    // ── per-block animation (kanban t_b89dfb6b) ───────────────────────────────────────────────
+
+    #[test]
+    fn a_block_that_asks_for_attention_is_wrapped_and_nothing_else_is() {
+        let blocks = json!([
+            {"type":"link_list","animation":"pulse","items":[{"label":"Book","url":"https://example.com/book"}]},
+            {"type":"link_list","items":[{"label":"Site","url":"https://example.com"}]}
+        ]);
+        let out = render(&blocks, &[], &opts());
+        assert_eq!(out.animated, 1, "{}", out.section);
+        assert!(out.section.contains("kbanim-pulse"), "{}", out.section);
+        assert!(out.section.contains("data-anim=\"pulse\""));
+        assert!(out.css.contains("@keyframes kbPulse"));
+        assert!(out.css.contains("prefers-reduced-motion:reduce"));
+        assert_eq!(out.section.matches("class=\"kbanim ").count(), 1);
+    }
+
+    #[test]
+    fn a_form_or_a_price_never_animates_however_it_asks() {
+        let blocks = json!([
+            {"type":"lead_form","animation":"bounce","title":"Write to us","fields":[{"name":"email","label":"Email"}]},
+            {"type":"pricing_table","animation":"glow","tiers":[{"name":"Pro","price":"10"}]},
+            {"type":"image","animation":"wiggle","image_url":"https://example.com/a.png","alt_text":"A"}
+        ]);
+        let out = render(&blocks, &[], &opts());
+        assert_eq!(out.animated, 1, "only the image may move: {}", out.section);
+        assert!(!out.section.contains("kbanim-bounce"));
+        assert!(!out.section.contains("kbanim-glow"));
+        assert!(out.section.contains("kbanim-wiggle"));
+    }
+
+    #[test]
+    fn an_unknown_animation_is_still() {
+        assert_eq!(normalise_block_animation("explode"), "none");
+        assert_eq!(normalise_block_animation(" PULSE "), "pulse");
+        let out = render(
+            &json!([{"type":"link","label":"A","url":"https://example.com","animation":"explode"}]),
+            &[],
+            &opts(),
+        );
+        assert_eq!(out.animated, 0);
+        assert!(!out.section.contains("kbanim"));
+    }
+
+    // ── image block (kanban t_b89dfb6b) ────────────────────────────────────────────────────────
+
+    #[test]
+    fn an_image_block_is_responsive_and_cannot_shift() {
+        let out = render(
+            &json!([{
+                "type":"image",
+                "image_url":"/api/v1/public/block-image/2f1c4f9e-0000-4000-8000-000000000000",
+                "alt_text":"Our shop front",
+                "width":1200,"height":800,
+                "srcset":"/api/v1/public/block-image/x?w=480 480w, /api/v1/public/block-image/x 1200w"
+            }]),
+            &[],
+            &opts(),
+        );
+        assert!(
+            out.section.contains("width=\"1200\" height=\"800\""),
+            "{}",
+            out.section
+        );
+        assert!(out.section.contains("srcset=\""), "{}", out.section);
+        assert!(out.section.contains("480w"));
+        assert!(out.section.contains("sizes=\""), "{}", out.section);
+        assert!(out.section.contains("alt=\"Our shop front\""));
+        assert!(out.section.contains("height:auto"));
+        assert!(out.css.contains("object-fit:cover;height:auto"));
+    }
+
+    #[test]
+    fn a_srcset_with_a_script_url_or_a_bad_rule_is_dropped_whole() {
+        assert!(safe_srcset("javascript:alert(1) 480w").is_none());
+        assert!(safe_srcset("/a.png 480w, /b.png").is_none());
+        assert!(safe_srcset("/a.png 480w, /b.png 960w").is_some());
+        let out = render(
+            &json!([{"type":"image","image_url":"/a.png","alt_text":"A",
+                "srcset":"javascript:alert(1) 480w"}]),
+            &[],
+            &opts(),
+        );
+        assert!(!out.section.contains("srcset"));
+    }
+
+    #[test]
+    fn an_image_without_a_description_is_refused() {
+        assert!(validate_blocks(&json!([{"type":"image","image_url":"/a.png"}])).is_err());
+        assert!(
+            validate_blocks(&json!([{"type":"image","image_url":"/a.png","alt_text":"A"}])).is_ok()
+        );
+        // an image that cannot render (no url) is not a save stopper
+        assert!(validate_blocks(&json!([{"type":"image"}])).is_ok());
+    }
+
+    // ── block palette (kanban t_b89dfb6b) ──────────────────────────────────────────────────────
+
+    #[test]
+    fn the_palette_offers_exactly_what_the_renderer_draws() {
+        let palette = block_palette();
+        assert!(palette.len() > CATALOGUE_BLOCK_TYPES.len());
+        for item in &palette {
+            let ty = item["type"].as_str().unwrap();
+            assert!(renders_type(ty), "{ty} is offered but does not render");
+            assert!(
+                !item["label"].as_str().unwrap().trim().is_empty(),
+                "{ty} has no label"
+            );
+            assert!(
+                !item["description"].as_str().unwrap().trim().is_empty(),
+                "{ty} has no description"
+            );
+            assert!(
+                PALETTE_GROUPS.contains(&item["group"].as_str().unwrap()),
+                "{ty} has an unknown group"
+            );
+        }
+        for ty in CATALOGUE_BLOCK_TYPES {
+            assert!(
+                palette.iter().any(|i| i["type"] == *ty),
+                "{ty} renders but is not offered"
+            );
+        }
+        for e in BLOCK_PALETTE {
+            assert!(
+                renders_type(e.ty),
+                "{} is offered but does not render",
+                e.ty
+            );
+        }
+        let mut seen: Vec<&str> = Vec::new();
+        for i in &palette {
+            let ty = i["type"].as_str().unwrap();
+            assert!(!seen.contains(&ty), "duplicate palette entry {ty}");
+            seen.push(ty);
         }
     }
 

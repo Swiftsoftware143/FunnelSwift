@@ -303,6 +303,10 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // on a hostname that already claims a workspace, with that workspace's opaque random token, and
     // it is the proof a custom-domain verification compares against. No card data, no ids, no PII.
     "/api/v1/public/address-token",
+    // A card's image-block picture (David, 2026-12-12). Public for the same reason the profile
+    // picture read is: an `<img src>` cannot carry a bearer token, the id is an unguessable uuid,
+    // and the route returns only a picture its owner already published on a public page.
+    "/api/v1/public/block-image/:id",
     // --- inbound webhooks (their own signature / shared key is the credential) --
     // The fleet's sibling apps (WorkflowSwift, ADASwift, missedcallrespondr) post conversions here
     // and carry no JWT; the handler gates itself on `x-internal-key`.
@@ -738,7 +742,13 @@ mod tests {
             // both PRIVATE — `GET /api/v1/affiliate/ledger` (the signed-in affiliate's own two
             // books) and `GET /api/v1/admin/affiliate-ledger` (the operator's, admin-gated). Each
             // takes its identity from the session or the admin flag, never from a body argument.
-            (283, 283, 258, 29, 3, 226, 25),
+            // 2026-12-12 (kanban t_b89dfb6b, the kinetic builder): +4 mounted API routes — three
+            // PRIVATE (`GET /api/v1/kinetic/block-palette`, `POST /api/v1/kinetic/block-images`,
+            // `POST /api/v1/kinetic/block-images/:id`: the palette read and the two upload arms,
+            // every one scoped by the caller's own workspace) and one PUBLIC
+            // (`GET /api/v1/public/block-image/:id`, the `<img src>` on a public card page: an
+            // unguessable uuid and a picture its owner published).
+            (287, 287, 262, 30, 3, 229, 25),
             "the census in the module docs no longer matches the router"
         );
     }

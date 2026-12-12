@@ -16,6 +16,7 @@ pub mod affiliate_rate_band_handler;
 pub mod affiliate_referral_handler;
 pub mod affiliate_tracking_handler;
 pub mod api_keys;
+pub mod block_image_handler;
 // Per-tenant email branding: the logo upload/remove/serve arms (kanban t_c06a32eb).
 pub mod branding_handler;
 pub mod bulk_handler;

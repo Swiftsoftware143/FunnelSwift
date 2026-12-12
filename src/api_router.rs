@@ -17,11 +17,11 @@ use crate::handlers::{
     affiliate_handler, affiliate_lead_handler, affiliate_ledger_handler,
     affiliate_onboarding_handler, affiliate_payout_handler, affiliate_portal_handler,
     affiliate_product_handler, affiliate_rate_band_handler, affiliate_referral_handler,
-    affiliate_tracking_handler, api_keys, branding_handler, bulk_handler, campaigns_handler,
-    checkout_handler, coreswift_integration_handler, coreswift_push, cross_app_webhook_handler,
-    dashboard_handler, destinations_handler, email_template_handler, funnel_handler,
-    incentiveswift_handler, insight_handler, invoice_handler, kinetic_handler, lead_handler,
-    linkedin, mobile_notify_handler, ocr, plan_handler, plan_request_handler,
+    affiliate_tracking_handler, api_keys, block_image_handler, branding_handler, bulk_handler,
+    campaigns_handler, checkout_handler, coreswift_integration_handler, coreswift_push,
+    cross_app_webhook_handler, dashboard_handler, destinations_handler, email_template_handler,
+    funnel_handler, incentiveswift_handler, insight_handler, invoice_handler, kinetic_handler,
+    lead_handler, linkedin, mobile_notify_handler, ocr, plan_handler, plan_request_handler,
     platform_settings_handler, playbook_handler, portfolio_handler, product_category_handler,
     provider_keys_handler, public_signup_handler, qr_handler, seo_handler, settings_handler,
     site_handler, site_settings_handler, support_request_handler, tag_group_handler, tag_handler,
@@ -196,6 +196,13 @@ pub fn create_router(
         .route(
             "/api/v1/public/address-token",
             get(kinetic_handler::address_token),
+        )
+        // A card's image-block picture (David, 2026-12-12). Public for the same reason the avatar
+        // read is: an HTML `<img src>` cannot carry a bearer token, the id is an unguessable uuid,
+        // and the only thing it returns is a picture its owner published on a page.
+        .route(
+            "/api/v1/public/block-image/:id",
+            get(block_image_handler::serve),
         )
         .route("/funnel/:slug", get(funnel_handler::render_funnel))
         // The public opt-in form ON that page. A served surface like `/k/:slug/lead`, so it sits
@@ -1532,6 +1539,20 @@ pub fn create_router(
             get(kinetic_handler::get_site_meta).put(kinetic_handler::set_site_meta),
         )
         .route("/api/v1/kinetic/themes", get(theme_endpoint::list_themes))
+        // The block palette the card editor's "Add element" box reads, and the image-block
+        // upload pair (David, 2026-12-12). Every one takes the workspace from the credential.
+        .route(
+            "/api/v1/kinetic/block-palette",
+            get(kinetic_handler::block_palette),
+        )
+        .route(
+            "/api/v1/kinetic/block-images",
+            post(block_image_handler::upload),
+        )
+        .route(
+            "/api/v1/kinetic/block-images/:id",
+            post(block_image_handler::upload_variant),
+        )
         .route(
             "/api/v1/kinetic/templates",
             get(theme_endpoint::list_templates),
