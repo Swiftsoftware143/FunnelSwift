@@ -124,15 +124,16 @@ function LMA(){
           +'</div></div>';
       }
       h+='<div class="card" style="margin-top:14px"><h3>What you promote</h3>'
-        +'<p style="opacity:.8">Tick the products you want to promote. Each one is tied to its tag, which is what credits you when someone signs up through it.</p>'
-        +'<table class="tbl"><thead><tr><th></th><th>Product</th><th>Customer gets</th><th>Your rate</th><th>Tag</th><th></th></tr></thead><tbody>';
-      if(!ps.length){h+='<tr><td colspan="5" style="opacity:.7">No products are available to promote yet.</td></tr>';}
+        +'<p style="opacity:.8">Tick the products you want to promote. The badge tells you who pays you: our own software, or a <strong>verified partner</strong> whose sale we record.</p>'
+        +'<table class="tbl"><thead><tr><th></th><th>Product</th><th>Who pays</th><th>Customer gets</th><th>Your rate</th><th>Tag</th><th></th></tr></thead><tbody>';
+      if(!ps.length){h+='<tr><td colspan="7" style="opacity:.7">No products are available to promote yet.</td></tr>';}
       ps.forEach(function(p){
         var plan=(p.plan_name||p.plan_slug||"\u2014");
         h+='<tr><td><input type="checkbox" class="aff-pick" value="'+X(p.id)+'"'+(p.selected?" checked":"")+'></td>'
           +'<td>'+X(p.name)+'</td>'
+          +'<td>'+shelfBadge(p)+'</td>'
           +'<td>'+X(plan)+(p.connected_to_plan?' <span class="badge bb">free</span>':' <span class="badge" style="background:#7f1d1d;color:#fff">no plan</span>')+'</td>'
-          +'<td>'+(p.commission_rate!=null?X(p.commission_rate)+"%":"\u2014")+'</td>'
+          +'<td>'+commissionText(p)+'</td>'
           +'<td>'+(p.has_tag?X(p.tag_name||""):'<em>no tag \u2014 cannot be credited</em>')+'</td>'
           +'<td class="aff-rm" style="text-align:right">'+(p.selected?'<button type="button" class="btn" data-aff-remove="'+X(p.id)+'">Remove</button>':'')+'</td></tr>';
       });
@@ -147,9 +148,15 @@ function LMA(){
         +'</div>';
       h+='<div class="card" style="margin-top:14px"><h3>Payout account</h3><p style="font-size:12px;color:#94a3b8">Programme rules: <a href="/affiliate-terms" target="_blank" rel="noopener">Affiliate Terms</a></p><div id="aff-connect" class="loading">Loading...</div></div>';
       h+='<div class="card" style="margin-top:14px"><h3>Earnings</h3><div id="aff-earn" class="loading">Loading...</div></div>';
+      // TWO LEDGERS (kanban t_ef7052c9): our own software settles differently from a partner offer, so
+      // the money is shown in two books and never added into one number.
+      h+='<div class="card" style="margin-top:14px"><h3>Your commissions &mdash; two ledgers</h3>'
+        +'<p style="opacity:.8;font-size:13px">Commissions on our own software and commissions on verified partner offers are kept in separate books, because they settle differently.</p>'
+        +'<div id="aff-books" class="loading">Loading...</div></div>';
       h+=affGuideLink();
       c.innerHTML=h;
       affEarn();
+      affBooks();
       affLinks();
       affConnect();
       // The deselect route had no caller: a promoted product could only be dropped by unticking
@@ -293,6 +300,53 @@ function affEarn(){
    that records which product a signup came for, and could not see the codes they already owned.
    The handler resolves the affiliate from the SESSION (never a body affiliate_id), so this screen
    can only ever write the caller's own links. */
+/* ── TWO LEDGERS (kanban t_ef7052c9) ─────────────────────────────────────────────────────────────
+   Our own software and a verified partner offer are paid on different terms and settle differently, so
+   the money is shown in two separate books and is never added together into one figure. The server
+   derives which book a commission belongs to from the OFFER it pays on (migration 176's views), so the
+   split here is a read model, not a second rule. */
+function affBooks(){
+  var box=$("aff-books"); if(!box) return;
+  api("/api/v1/affiliate/ledger").then(function(d){
+    box=$("aff-books"); if(!box||!box.parentNode) return;
+    box.className="";
+    if(!d||!d.is_affiliate){
+      box.innerHTML='<p style="opacity:.75">'+X((d&&d.message)||"Join the programme to see your commissions.")+'</p>';
+      return;
+    }
+    var h="";
+    [["third_party",d.third_party],["in_house",d.in_house]].forEach(function(pair){
+      var key=pair[0], b=pair[1]||{}, rows=(b.rows||[]), totals=(b.totals||[]);
+      var label=b.label || (key==="third_party"?"Verified partner offers":"Official in-house software");
+      h+='<div style="margin-bottom:16px"><h4 style="margin:0 0 6px;font-size:14px">'+X(label)
+        +' <span style="font-weight:400;color:#64748b;font-size:12px">('+rows.length+' commission'+(rows.length===1?"":"s")+')</span></h4>';
+      if(totals.length){
+        h+='<div style="font-size:12px;color:#475569;margin-bottom:6px">'+totals.map(function(t){
+          return X(t.status)+': <strong>'+X(t.currency)+' '+X(t.total)+'</strong>';
+        }).join(" &middot; ")+'</div>';
+      } else {
+        h+='<p style="font-size:12px;color:#64748b">Nothing in this book yet.</p>';
+      }
+      if(rows.length){
+        h+='<table class="tbl"><thead><tr><th>Offer</th><th>Amount</th><th>Status</th><th>Recorded</th><th>Clears</th></tr></thead><tbody>';
+        rows.slice(0,10).forEach(function(r){
+          h+='<tr><td>'+X(r.product_name||"Unattributed")+'</td>'
+            +'<td>'+X(r.currency||"USD")+' '+X(r.amount)+'</td>'
+            +'<td>'+X(r.status)+'</td>'
+            +'<td>'+(r.earned_at||r.recorded_at?X(String(r.earned_at||r.recorded_at).slice(0,10)):"\u2014")+'</td>'
+            +'<td>'+(r.clears_at?X(String(r.clears_at).slice(0,10)):"\u2014")+'</td></tr>';
+        });
+        h+='</tbody></table>';
+      }
+      h+='</div>';
+    });
+    box.innerHTML=h;
+  }).catch(function(e){
+    box=$("aff-books"); if(!box||!box.parentNode) return;
+    box.className=""; box.innerHTML='<p style="opacity:.8">Could not load your commissions: '+X((e&&e.message)||"unknown")+'</p>';
+  });
+}
+
 var AFF_PRODUCTS=[];
 function affLinks(){
   var box=$("aff-links"); if(!box) return;
@@ -306,8 +360,10 @@ function affLinks(){
     } else {
       h='<table class="tbl"><thead><tr><th>Product</th><th>Code</th><th>Share link</th><th>Created</th><th></th></tr></thead><tbody>';
       rows.forEach(function(l){
-        var url=base?(base+"?ref="+l.tracking_code):("?ref="+l.tracking_code);
-        h+='<tr data-aff-link="'+X(l.id||"")+'"><td>'+X(l.target_software||"\u2014")+'</td>'
+        // A partner offer's link is the partner's OWN destination (server-built from the offer's
+        // tracking template); an in-house link is this app's own signup door (kanban t_ef7052c9).
+        var url = l.share_url || (base?(base+"?ref="+l.tracking_code):("?ref="+l.tracking_code));
+        h+='<tr data-aff-link="'+X(l.id||"")+'"><td>'+X(l.target_software||"\u2014")+(l.product_origin==="third_party"?' <span class="badge" style="background:#7c3aed;color:#fff">Verified partner offer</span>':'')+'</td>'
           +'<td><code>'+X(l.tracking_code||"")+'</code></td>'
           +'<td style="word-break:break-all;font-size:12px">'+X(url)+'</td>'
           +'<td>'+(l.created_at?TSFMT(l.created_at,0):"\u2014")+'</td>'
@@ -322,7 +378,12 @@ function affLinks(){
     var sel=$("aff-link-product");
     if(sel){
       var ps=AFF_PRODUCTS||[];
-      sel.innerHTML=ps.length?ps.map(function(p){return '<option value="'+X(p.name)+'">'+X(p.name)+'</option>';}).join(""):'<option value="">No products available</option>';
+      // The OPTION VALUE is the product id: a link records WHICH offer it sells (`product_id`), and a
+      // name is only a label (kanban t_ef7052c9). Three offers could one day share a name.
+      sel.innerHTML=ps.length?ps.map(function(p){
+        var who=(p.product_origin==="third_party")?" — verified partner":"";
+        return '<option value="'+X(p.id)+'" data-name="'+X(p.name)+'">'+X(p.name)+who+'</option>';
+      }).join(""):'<option value="">No products available</option>';
     }
   }).catch(function(e){
     box=$("aff-links"); if(!box||!box.parentNode) return;
@@ -339,12 +400,16 @@ function affCopyText(b){
 }
 function affCreateLink(){
   var sel=$("aff-link-product"), msg=$("aff-link-msg");
-  var prod=sel?String(sel.value||""):"";
-  if(!prod){ if(msg) msg.textContent="Pick a product first."; return; }
+  var pid=sel?String(sel.value||""):"";
+  if(!pid){ if(msg) msg.textContent="Pick a product first."; return; }
+  var opt=sel.options[sel.selectedIndex];
+  var name=opt?String(opt.getAttribute("data-name")||opt.textContent||""):"";
   if(msg) msg.textContent="Creating...";
-  api("/api/v1/affiliate-links",{method:"POST",body:JSON.stringify({target_software:prod})})
+  // The id is the handle; the name travels too so an older binary (and the operator's list) still
+  // reads what the link sells.
+  api("/api/v1/affiliate-links",{method:"POST",body:JSON.stringify({product_id:pid,target_software:name})})
     .then(function(r){
-      if(msg) msg.textContent="Created"+(r&&r.tracking_code?" "+r.tracking_code:"")+" \u2014 it is in the list above.";
+      if(msg) msg.textContent="Created"+(r&&r.tracking_code?" "+r.tracking_code:"")+" — it is in the list above.";
       affLinks();
     })
     .catch(function(e){ if(msg) msg.textContent="Could not create: "+((e&&e.message)||"unknown"); });
@@ -574,10 +639,39 @@ function LPAFS(p){
     mb.appendChild(cr);
     mb.appendChild(ff("URL", El("input",{id:"fau",value:p.url||"",placeholder:"Product page URL"})));
     mb.appendChild(ff("Description", El("textarea",{id:"fad",value:p.description||"",style:"height:60px"})));
-    var ac=ff("Active", El("input",{id:"faa",type:"checkbox",checked:p.is_active?"checked":null}));
-    ac.querySelector("label").style.display="inline-flex";ac.querySelector("label").style.gap="6px";
-    ac.querySelector("input").style.width="auto";
-    mb.appendChild(ac);
+    /* ── THE OFFER (kanban t_ef7052c9) ───────────────────────────────────────────────────────────
+       One lifecycle (Status), one classification (Shelf), and the terms a partner offer is sold on.
+       The shelf is DATA — it decides the shelf the affiliate sees AND the commission ledger — and it
+       is the same `product_origin` word the operator console and the API use. */
+    var fast=El("select",{id:"fast"});
+    ["draft","live","paused","ended"].forEach(function(st){
+      var o=El("option",{value:st},st); if((p.status||"draft")===st) o.selected=true; fast.appendChild(o);
+    });
+    mb.appendChild(ff("Status", fast));
+    var faorig=El("select",{id:"faorig"});
+    [["in_house","Official in-house software"],["third_party","Verified partner offer"]].forEach(function(pair){
+      var o=El("option",{value:pair[0]},pair[1]); if((pair[0]==="third_party")===!!p.is_third_party) o.selected=true; faorig.appendChild(o);
+    });
+    mb.appendChild(ff("Shelf (who sells it)", faorig));
+    mb.appendChild(ff("Business name", El("input",{id:"faown",value:p.owner_name||"",placeholder:"SwiftSoftware or the partner company"})));
+    var faptype=El("select",{id:"faptype"});
+    ["software","saas","course","service","physical","other"].forEach(function(t){
+      var o=El("option",{value:t},t); if((p.product_type||"software")===t) o.selected=true; faptype.appendChild(o);
+    });
+    mb.appendChild(ff("Product type", faptype));
+    var factp=El("select",{id:"factp"});
+    [["percentage","percentage of the sale"],["flat","flat amount"]].forEach(function(pair){
+      var o=El("option",{value:pair[0]},pair[1]); if((p.commission_type||"percentage")===pair[0]) o.selected=true; factp.appendChild(o);
+    });
+    mb.appendChild(ff("Commission type", factp));
+    mb.appendChild(ff("Flat amount", El("input",{id:"faf",inputmode:"decimal",value:p.flat_commission_amount!=null?p.flat_commission_amount:"",placeholder:"Used when the type is flat"})));
+    mb.appendChild(ff("Currency", El("input",{id:"facur",value:p.currency||"USD",maxlength:"3"})));
+    mb.appendChild(ff("Hold (days)", El("input",{id:"fahold",type:"number",min:"0",step:"1",value:p.hold_days!=null?p.hold_days:30})));
+    mb.appendChild(ff("Attribution window (months)", El("input",{id:"faw",type:"number",min:"0",step:"1",value:p.attribution_window_months!=null?p.attribution_window_months:"",placeholder:"Blank = lifetime"})));
+    mb.appendChild(ff("Payout method note", El("input",{id:"fapay",value:p.payout_method_note||""})));
+    mb.appendChild(ff("Partner contact", El("input",{id:"fapc",value:p.partner_contact||""})));
+    mb.appendChild(ff("Tracking template", El("input",{id:"fatt",value:p.tracking_template||"",placeholder:"https://partner.com/?ref={code} (optional)"})));
+    mb.appendChild(ff("Instructions for affiliates", El("textarea",{id:"fainstr",value:p.instructions_md||"",style:"height:70px"})));
     $("mf").appendChild(El("button",{"class":"btn btn-o",onclick:C},"Cancel"));
     $("mf").appendChild(El("button",{"class":"btn",onclick:function(){
       /* `category_id`, never `category_name` (kanban t_a0214025): the select's empty value must go out
@@ -591,7 +685,31 @@ function LPAFS(p){
       var rateText=String($("far").value||"").trim();
       if(!/^\d+(\.\d{1,4})?$/.test(priceText||"0")){showMsg("Price must be a number with up to 4 decimal places, for example 1234.5678","me");return;}
       if(!/^\d+(\.\d{1,4})?$/.test(rateText||"0")){showMsg("Commission % must be a number with up to 4 decimal places","me");return;}
-      var d={name:$("fan").value,category_id:($("fac").value||null),price:priceText||"0",url:$("fau").value,description:$("fad").value,is_active:$("faa").checked,system_tag_id:stsp||null};
+      var d={name:$("fan").value,category_id:($("fac").value||null),price:priceText||"0",url:$("fau").value,description:$("fad").value,system_tag_id:stsp||null,
+        /* ONE lifecycle + the offer's terms (kanban t_ef7052c9). `status` decides is_active on the
+           server, so no separate Active key is sent; `product_origin` is the shelf and the server
+           derives is_third_party from it. Empty text boxes CLEAR those notes (the API's own rule). */
+        status:$("fast").value,
+        product_origin:$("faorig").value,
+        owner_name:$("faown").value,
+        product_type:$("faptype").value,
+        commission_type:$("factp").value,
+        currency:String($("facur").value||"USD").toUpperCase(),
+        payout_method_note:$("fapay").value,
+        partner_contact:$("fapc").value,
+        tracking_template:$("fatt").value,
+        instructions_md:$("fainstr").value};
+      /* Numbers go out as JSON numbers, never numeric strings: serde refuses a string for i32. A blank
+         box is DROPPED (PUT keeps the stored value); a typed 0 on the window means lifetime. */
+      var holdVal=String($("fahold").value||"").trim();
+      if(holdVal!==""){ var hn=parseInt(holdVal,10); if(!isNaN(hn)) d.hold_days=hn; }
+      var winVal=String($("faw").value||"").trim();
+      if(winVal!==""){ var wn=parseInt(winVal,10); if(!isNaN(wn)) d.attribution_window_months=wn; }
+      var flatText=String($("faf").value||"").trim();
+      if(flatText){
+        if(!/^\d+(\.\d{1,4})?$/.test(flatText)){showMsg("Flat amount must be a number with up to 4 decimal places","me");return;}
+        d.flat_commission_amount=flatText;
+      }
       d.default_commission_rate=rateText||"0";
       /* kanban t_5c2a9bde: a plan-derived product's rate is its plan's, so the payload never carries the
          key for one — the route writes the plan's rate back and refuses anything else (409). */
@@ -609,7 +727,51 @@ function LPAFS(p){
   });
 }
 
-/* Affiliate Products (User — read-only catalog) */
+/* ── THE TWO SHELVES (kanban t_ef7052c9, David 2026-12-11) ───────────────────────────────────────
+   The affiliate catalogue is TWO shelves because they are two different deals, and an affiliate must
+   never be confused about WHO PAYS THEM:
+     · Official in-house software — SwiftSoftware sells it. The customer starts on our free plan and
+       upgrading in app is what pays the affiliate.
+     · Verified partner offers — another company we verified sells it (ADASwift is SwiftImpact
+       Solutions'). The partner records the sale and the offer's own terms apply.
+   The badge STRINGS come from the server (`shelf_badge`) so the wording cannot drift between screens;
+   the classification itself is DATA on the product row (`product_origin`), never a list in this file. */
+function shelfBadge(p){
+  var tp = !!(p && p.product_origin==="third_party");
+  var label = (p && p.shelf_badge) ? p.shelf_badge : (tp ? "Verified partner offer" : "Official in-house software");
+  var bg = tp ? "#7c3aed" : "#0369a1";
+  return '<span class="badge" style="background:'+bg+';color:#fff;white-space:nowrap">'+X(label)+'</span>';
+}
+/* How an offer pays, in the language the panel uses: a percentage of the recorded sale, or a flat
+   amount in its own currency — never one dressed up as the other. */
+function commissionText(p){
+  if(!p) return "\u2014";
+  var cur = p.currency || "USD";
+  var hold = (p.hold_days!=null) ? '<br><span style="font-size:11px;color:#64748b">held '+X(p.hold_days)+' days</span>' : '';
+  if(p.commission_type==="flat" && p.flat_commission_amount!=null && p.flat_commission_amount!==""){
+    return '<strong>'+X(cur)+' '+X(p.flat_commission_amount)+'</strong> flat'+hold;
+  }
+  var rate = (p.commission_rate!=null ? p.commission_rate : p.default_commission_rate);
+  if(rate==null || rate==="") return "\u2014";
+  return '<strong>'+X(rate)+'%</strong>'+hold;
+}
+/* Mint (or re-read) this offer's link and copy it. The SERVER builds the URL — a partner offer's link
+   is the partner's own destination, an in-house link is our signup door — so the screen can never
+   offer a different link from the API. */
+function affCopyOfferLink(id, btn){
+  if(!id){ return; }
+  api("/api/v1/affiliate-links",{method:"POST",body:JSON.stringify({product_id:id})}).then(function(r){
+    var url=(r&&r.share_url)||((window.location.origin||"")+"/ref/"+((r&&r.tracking_code)||""));
+    var cell=(btn&&btn.parentNode)?btn.parentNode.querySelector(".aff-offer-url"):null;
+    if(cell) cell.textContent=url;
+    function done(){ if(btn){ var was=btn.textContent; btn.textContent="Copied"; setTimeout(function(){btn.textContent=was;},1500); } }
+    try{
+      if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(url).then(done,function(){ prompt("Copy this link:",url); }); }
+      else { prompt("Copy this link:",url); }
+    }catch(e){ prompt("Copy this link:",url); }
+  }).catch(function(e){ alert((e&&e.message)||"Could not create that link."); });
+}
+/* Affiliate Products (user — the two-shelf catalogue) */
 function LPR(){
   /* is_active=true: the affiliate-facing catalog offers only products that are still the thing being
      promoted and attributed. Both attribution readers resolve a product WHERE is_active = true only
@@ -620,17 +782,51 @@ function LPR(){
      inactive rows there would make the checkbox one-way. */
   api("/api/v1/affiliate-products?is_active=true").then(function(d){
     var all=Array.isArray(d)?d:(d&&d.data?d.data:[]);
-    $("ct").innerHTML='<div class="cc"><h3>Products to Promote ('+all.length+')</h3><p style="color:#64748b;font-size:12px;margin-bottom:12px">Products you can promote as an affiliate. Contact admin about adding new products.</p><div id="lpr-list"></div></div>';
-    if(!all.length){$("lpr-list").innerHTML='<p style="color:#64748b;padding:20px;text-align:center">No products available yet.</p>';return;}
-    var tbl=El("table");
-    tbl.innerHTML='<tr><th>Product</th><th>Category</th><th>Price</th><th>Commission</th></tr>';
-    all.forEach(function(p){
-      var tr=El("tr");
-      tr.innerHTML='<td><strong>'+X(p.name||"Product")+'</strong>'+ (p.description?'<br><span style="font-size:10px;color:#94a3b8">'+X(p.description)+'</span>':'') +'</td><td>'+X(p.category_name||"-")+'</td><td>$'+(p.price||"0")+'</td><td>'+(p.default_commission_rate?p.default_commission_rate+"%":"-")+'</td>';
-      tbl.appendChild(tr);
+    var by={in_house:[],third_party:[]};
+    all.forEach(function(p){ by[(p&&p.product_origin==="third_party")?"third_party":"in_house"].push(p); });
+    var ct=$("ct"); if(!ct) return;
+    ct.innerHTML='<div class="cc"><h3>Products to Promote ('+all.length+')</h3>'
+      +'<p style="color:#64748b;font-size:12px;margin-bottom:12px">Two shelves, because they are two different deals. '
+      +'<strong>Official in-house software</strong> is sold by SwiftSoftware &mdash; the customer starts on our free plan and upgrading is what pays you. '
+      +'<strong>Verified partner offers</strong> are sold by another company we have verified &mdash; they record the sale and the offer\'s own terms apply. '
+      +'Copy an offer\'s link to promote it.</p><div id="lpr-list"></div></div>';
+    var box=$("lpr-list");
+    if(!all.length){ box.innerHTML='<p style="color:#64748b;padding:20px;text-align:center">No products available yet.</p>'; return; }
+    ["in_house","third_party"].forEach(function(key){
+      var rows=by[key]; if(!rows.length) return;
+      var title = key==="third_party" ? "Verified partner offers" : "Official in-house software";
+      if(rows[0].catalogue_group_name) title=rows[0].catalogue_group_name;
+      var wrap=El("div",{style:"margin-bottom:22px"});
+      wrap.innerHTML='<h4 style="margin:0 0 8px;font-size:15px">'+X(title)
+        +' <span style="font-weight:400;color:#64748b;font-size:12px">('+rows.length+')</span></h4>';
+      var tbl=El("table");
+      tbl.innerHTML='<tr><th>Offer</th><th>Who pays</th><th>Type</th><th>Commission</th><th>Link</th></tr>';
+      rows.forEach(function(p){
+        var tr=El("tr");
+        var desc = p.description ? '<br><span style="font-size:11px;color:#94a3b8">'+X(p.description)+'</span>' : '';
+        var instr = "";
+        if(p.instructions_md||p.payout_method_note||p.partner_contact){
+          instr='<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:#0369a1">Read before you promote</summary>'
+            +(p.instructions_md?'<div style="font-size:12px;color:#475569;white-space:pre-wrap;margin-top:4px">'+X(p.instructions_md)+'</div>':'')
+            +(p.payout_method_note?'<div style="font-size:11px;color:#64748b;margin-top:4px">Payout: '+X(p.payout_method_note)+'</div>':'')
+            +(p.partner_contact?'<div style="font-size:11px;color:#64748b">Partner contact: '+X(p.partner_contact)+'</div>':'')
+            +'</details>';
+        }
+        tr.innerHTML='<td><strong>'+X(p.name||"Product")+'</strong>'+desc+instr+'</td>'
+          +'<td>'+shelfBadge(p)+'</td>'
+          +'<td>'+X(p.product_type||"software")+'</td>'
+          +'<td>'+commissionText(p)+'</td>'
+          +'<td style="white-space:nowrap"><button type="button" class="btn" data-aff-offer-link="'+X(p.id)+'">Copy link</button>'
+          +'<div class="aff-offer-url" style="font-size:11px;color:#64748b;margin-top:4px;word-break:break-all;max-width:220px"></div></td>';
+        tbl.appendChild(tr);
+      });
+      wrap.appendChild(tbl);
+      box.appendChild(wrap);
     });
-    $("lpr-list").appendChild(tbl);
-  });
+    box.querySelectorAll("[data-aff-offer-link]").forEach(function(b){
+      b.onclick=function(){ affCopyOfferLink(b.getAttribute("data-aff-offer-link"), b); };
+    });
+  }).catch(function(e){ var ct=$("ct"); if(ct) ct.innerHTML='<div class="card"><p>Could not load products: '+X((e&&e.message)||"unknown")+'</p></div>'; });
 }
 /* kanban t_dc79fb2a: LDM()/SD() ("Domain Settings") were RETIRED with the tab. Their only write was
    PUT /api/v1/settings {key:"custom_domain"} - the same key the visible Settings screen writes, from

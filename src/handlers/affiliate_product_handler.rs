@@ -47,6 +47,29 @@ pub struct CreateProductRequest {
     pub owner_name: Option<String>,
     pub system_tag_id: Option<Uuid>,
     pub is_active: Option<Value>,
+    // ── THE OFFER (kanban t_ef7052c9) ───────────────────────────────────────────────────────────
+    // A catalogue row is a real offer: who sells it (product_origin, the admin's shelf choice), how it
+    // pays (percentage OR flat, in a currency), how long the money is held, and the window in which a
+    // signup still counts. `status` is the lifecycle the panel shows; `is_active` stays the machine
+    // flag the attribution readers resolve (see `lifecycle_flags`).
+    pub product_origin: Option<String>,
+    pub status: Option<String>,
+    pub commission_type: Option<String>,
+    pub currency: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
+    pub flat_commission_amount: Option<Decimal>,
+    pub hold_days: Option<i32>,
+    /// 0 or absent = lifetime. Read as months from the referral's capture to the sale.
+    pub attribution_window_months: Option<i32>,
+    pub payout_method_note: Option<String>,
+    pub partner_contact: Option<String>,
+    pub tracking_template: Option<String>,
+    pub instructions_md: Option<String>,
+    pub owed_by: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -81,6 +104,168 @@ pub struct UpdateProductRequest {
     /// only ever add a tag). Additive on purpose: with this absent/false every existing caller keeps
     /// today's behaviour byte for byte; `true` with no `system_tag_id` clears the column.
     pub clear_system_tag: Option<bool>,
+    // ── THE OFFER (kanban t_ef7052c9) — same fields as create; absent = keep the stored value. ────
+    pub product_origin: Option<String>,
+    pub status: Option<String>,
+    pub commission_type: Option<String>,
+    pub currency: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::exact_decimal::de_opt_decimal",
+        serialize_with = "crate::exact_decimal::ser_opt_decimal"
+    )]
+    pub flat_commission_amount: Option<Decimal>,
+    pub hold_days: Option<i32>,
+    /// 0 or an explicit null-equivalent (`0`) = lifetime; a positive number is the window.
+    pub attribution_window_months: Option<i32>,
+    /// A text field sent as an EMPTY string clears it; absent keeps it (see `clearable_text`).
+    pub payout_method_note: Option<String>,
+    pub partner_contact: Option<String>,
+    pub tracking_template: Option<String>,
+    pub instructions_md: Option<String>,
+    pub owed_by: Option<String>,
+}
+
+/// The ONE sentence a live-gate refusal uses. The handler answers with it BEFORE the write and
+/// migration 176's `affiliate_products_live_offer_check` makes it true for every other door, so the
+/// panel never has to explain a database error.
+const LIVE_OFFER_SENTENCE: &str =
+    "This offer cannot go live yet: a partner offer needs a destination \
+URL that starts with http:// or https://, and every live offer needs a commission — either a \
+percentage above zero or a flat amount.";
+
+/// The admin's shelf choice, in the exact vocabulary David gave it. `is_third_party` stays the stored
+/// column (migration 176 derives `product_origin` from it), so this only translates the API's word.
+fn parse_origin(raw: Option<&str>) -> AppResult<Option<bool>> {
+    match raw.map(|s| s.trim().to_ascii_lowercase()) {
+        None => Ok(None),
+        Some(s) if s.is_empty() => Ok(None),
+        Some(s) if s == "in_house" || s == "in-house" || s == "inhouse" => Ok(Some(false)),
+        Some(s) if s == "third_party" || s == "third-party" || s == "partner" => Ok(Some(true)),
+        Some(other) => Err(AppError::Validation(format!(
+            "Unknown shelf '{other}': choose in_house or third_party."
+        ))),
+    }
+}
+
+/// A free-text offer field: absent or null keeps the stored value, and an EMPTY string clears it.
+/// (Without the empty-string arm an admin could set a payout note or a partner contact but never take
+/// one back — the same one-way defect `clear_system_tag` fixed for the tag.)
+fn clearable_text(sent: Option<String>, stored: Option<String>) -> Option<String> {
+    match sent {
+        None => stored,
+        Some(s) if s.trim().is_empty() => None,
+        Some(s) => Some(s),
+    }
+}
+
+/// The effective offer terms a write is about to store. Both writers build one and validate it before
+/// touching the database, so the sentence an admin reads is the plugin's own 422 and never a raw
+/// constraint violation.
+#[derive(Debug, Clone)]
+struct OfferFields {
+    status: String,
+    commission_type: String,
+    currency: String,
+    default_commission_rate: Option<Decimal>,
+    flat_commission_amount: Option<Decimal>,
+    url: Option<String>,
+    is_third_party: bool,
+    hold_days: i32,
+    attribution_window_months: Option<i32>,
+}
+
+impl OfferFields {
+    fn validate(&self) -> AppResult<()> {
+        if !matches!(self.status.as_str(), "draft" | "live" | "paused" | "ended") {
+            return Err(AppError::Validation(format!(
+                "Unknown status '{}': choose draft, live, paused or ended.",
+                self.status
+            )));
+        }
+        if !matches!(self.commission_type.as_str(), "percentage" | "flat") {
+            return Err(AppError::Validation(format!(
+                "Unknown commission type '{}': choose percentage or flat.",
+                self.commission_type
+            )));
+        }
+        let currency = self.currency.trim();
+        if currency.len() != 3 || !currency.chars().all(|c| c.is_ascii_uppercase()) {
+            return Err(AppError::Validation(format!(
+                "Currency '{currency}' is not a three-letter code (for example USD)."
+            )));
+        }
+        if self.hold_days < 0 {
+            return Err(AppError::Validation("Hold days cannot be negative.".into()));
+        }
+        if matches!(self.attribution_window_months, Some(w) if w < 0) {
+            return Err(AppError::Validation(
+                "The attribution window cannot be negative — leave it empty for lifetime.".into(),
+            ));
+        }
+        if self.status == "live" {
+            if self.is_third_party {
+                let destination_ok = self
+                    .url
+                    .as_deref()
+                    .map(str::trim)
+                    .map(|u| u.starts_with("http://") || u.starts_with("https://"))
+                    .unwrap_or(false);
+                if !destination_ok {
+                    return Err(AppError::Validation(LIVE_OFFER_SENTENCE.into()));
+                }
+            }
+            let pays = match self.commission_type.as_str() {
+                "flat" => self
+                    .flat_commission_amount
+                    .map(|d| d > Decimal::ZERO)
+                    .unwrap_or(false),
+                _ => self
+                    .default_commission_rate
+                    .map(|d| d > Decimal::ZERO)
+                    .unwrap_or(false),
+            };
+            if !pays {
+                return Err(AppError::Validation(LIVE_OFFER_SENTENCE.into()));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// ONE lifecycle. The panel's status select and the older Active toggle write the same two columns
+/// (`status` for humans, `is_active` for the attribution readers), so the caller's own word decides
+/// both and they can never disagree. A save that sends neither keeps the stored pair.
+fn lifecycle_flags(
+    status_req: Option<&str>,
+    is_active_req: Option<bool>,
+    stored_status: &str,
+    stored_active: bool,
+) -> AppResult<(String, bool)> {
+    if let Some(raw) = status_req.map(str::trim).filter(|s| !s.is_empty()) {
+        let status = raw.to_ascii_lowercase();
+        if !matches!(status.as_str(), "draft" | "live" | "paused" | "ended") {
+            return Err(AppError::Validation(format!(
+                "Unknown status '{raw}': choose draft, live, paused or ended."
+            )));
+        }
+        let active = status == "live";
+        return Ok((status, active));
+    }
+    if let Some(active) = is_active_req {
+        if active {
+            return Ok(("live".to_string(), true));
+        }
+        // The old toggle can only say "not active". A live offer becomes paused; a draft or an ended
+        // one keeps its own word instead of being silently re-labelled.
+        let status = if stored_status == "live" {
+            "paused".to_string()
+        } else {
+            stored_status.to_string()
+        };
+        return Ok((status, false));
+    }
+    Ok((stored_status.to_string(), stored_active))
 }
 
 /// Optional list filter on the product's own lifecycle flag (kanban t_db6fa3c0).
@@ -454,8 +639,44 @@ async fn map_product_write_error(
                 ),
             };
         }
+        // The live gate's backstop (kanban t_ef7052c9): the pre-write `OfferFields::validate` answers
+        // the sentence, but another writer can make a row invalid between that read and this write.
+        // The database's own CHECK then fires; the admin still gets the app's 422 sentence rather than
+        // a 500 with a constraint name in it.
+        if code == Some("23514") && db.constraint() == Some("affiliate_products_live_offer_check") {
+            return AppError::Validation(LIVE_OFFER_SENTENCE.into());
+        }
     }
     category_fk_error(e)
+}
+
+/// The stored row `update_affiliate_product` merges a request onto. One struct rather than an
+/// eleven-item tuple because the offer card added ten more columns (kanban t_ef7052c9), and sqlx only
+/// implements `FromRow` for tuples up to sixteen.
+#[derive(Debug, sqlx::FromRow)]
+struct ExistingProductRow {
+    name: Option<String>,
+    description: Option<String>,
+    price: Decimal,
+    default_commission_rate: Decimal,
+    is_third_party: bool,
+    url: Option<String>,
+    category_id: Option<Uuid>,
+    product_type: Option<String>,
+    owner_name: Option<String>,
+    system_tag_id: Option<Uuid>,
+    is_active: bool,
+    status: String,
+    commission_type: String,
+    currency: String,
+    flat_commission_amount: Option<Decimal>,
+    hold_days: i32,
+    attribution_window_months: Option<i32>,
+    payout_method_note: Option<String>,
+    partner_contact: Option<String>,
+    tracking_template: Option<String>,
+    instructions_md: Option<String>,
+    owed_by: Option<String>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -507,6 +728,25 @@ struct AffiliateProductRow {
     pub plan_slug: Option<String>,
     pub plan_name: Option<String>,
     pub plan_price: Option<f64>,
+    // ── THE OFFER (kanban t_ef7052c9) ───────────────────────────────────────────────────────────
+    // `product_origin` is the generated classification and `catalogue_group_*` the shelf heading it
+    // resolves to; both are read-only here because migration 176 derives the shelf from the flag.
+    pub product_origin: String,
+    pub status: String,
+    pub commission_type: String,
+    pub currency: String,
+    /// EXACT (::text), not a float: the admin form round-trips this box, and a flat amount typed as
+    /// 12.34 must come back as 12.34 or the next save would quietly rewrite it.
+    pub flat_commission_amount: Option<String>,
+    pub hold_days: i32,
+    pub attribution_window_months: Option<i32>,
+    pub payout_method_note: Option<String>,
+    pub partner_contact: Option<String>,
+    pub tracking_template: Option<String>,
+    pub instructions_md: Option<String>,
+    pub owed_by: Option<String>,
+    pub catalogue_group_slug: Option<String>,
+    pub catalogue_group_name: Option<String>,
 }
 
 pub async fn list_affiliate_products(
@@ -524,11 +764,22 @@ pub async fn list_affiliate_products(
                 t.name AS system_tag_name, pc.name AS category_name,
                 ap.created_at::timestamp, ap.updated_at::timestamp,
                 ap.plan_id, pl.slug AS plan_slug, pl.name AS plan_name,
-                COALESCE(pl.price, 0)::float8 AS plan_price
+                COALESCE(pl.price, 0)::float8 AS plan_price,
+                ap.product_origin,
+                COALESCE(ap.status, 'draft') AS status,
+                COALESCE(ap.commission_type, 'percentage') AS commission_type,
+                COALESCE(ap.currency, 'USD') AS currency,
+                ap.flat_commission_amount::text AS flat_commission_amount,
+                COALESCE(ap.hold_days, 30) AS hold_days,
+                ap.attribution_window_months,
+                ap.payout_method_note, ap.partner_contact, ap.tracking_template,
+                ap.instructions_md, ap.owed_by,
+                g.slug AS catalogue_group_slug, g.name AS catalogue_group_name
          FROM affiliate_products ap
          LEFT JOIN tags t ON t.id = ap.system_tag_id
          LEFT JOIN product_categories pc ON pc.id = ap.category_id
          LEFT JOIN plans pl ON pl.id = ap.plan_id
+         LEFT JOIN affiliate_catalogue_groups g ON g.id = ap.catalogue_group_id
          WHERE (ap.tenant_id = $1 OR ap.tenant_id = $3)
            AND ($2::boolean IS NULL OR COALESCE(ap.is_active, true) = $2)
          ORDER BY ap.created_at DESC",
@@ -575,6 +826,29 @@ pub async fn list_affiliate_products(
                 // flagging rather than hiding: an unstated plan is exactly where a paid giveaway
                 // could hide if it were ever misused.
                 "plan_stated": p.plan_id.is_some(),
+                // ── THE OFFER (kanban t_ef7052c9) ───────────────────────────────────────────────
+                // `product_origin` decides BOTH the shelf the affiliate sees and the ledger the
+                // commission is booked in; the group name is the shelf heading and is data.
+                "product_origin": p.product_origin,
+                "status": p.status,
+                "commission_type": p.commission_type,
+                "currency": p.currency,
+                "flat_commission_amount": p.flat_commission_amount,
+                "hold_days": p.hold_days,
+                "attribution_window_months": p.attribution_window_months,
+                "payout_method_note": p.payout_method_note,
+                "partner_contact": p.partner_contact,
+                "tracking_template": p.tracking_template,
+                "instructions_md": p.instructions_md,
+                "owed_by": p.owed_by,
+                "catalogue_group_slug": p.catalogue_group_slug,
+                "catalogue_group_name": p.catalogue_group_name,
+                // The badge the affiliate reads, decided by the classification and never by hand.
+                "shelf_badge": if p.product_origin == "third_party" {
+                    "Verified partner offer"
+                } else {
+                    "Official in-house software"
+                },
             })
         })
         .collect();
@@ -624,8 +898,49 @@ pub async fn create_affiliate_product(
     let id = Uuid::new_v4();
     let tenant_id = Uuid::parse_str(&auth.tenant_id)
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
-    // Absent / null keeps the column default (true) exactly as before this change.
-    let is_active = parse_is_active(req.is_active.as_ref(), true)?;
+    // THE OFFER'S CLASSIFICATION (kanban t_ef7052c9): `product_origin` is the admin's shelf choice;
+    // `is_third_party` is the column migration 176 derives it from. Either word sets the same flag.
+    let origin = parse_origin(req.product_origin.as_deref())?;
+    let is_third_party = origin.or(req.is_third_party).unwrap_or(false);
+    // ONE lifecycle: status decides `is_active` (and vice versa) so the two cannot disagree. A row
+    // created without either word starts as a DRAFT — nothing goes on a shelf un-announced.
+    let (status, is_active) = lifecycle_flags(
+        req.status.as_deref(),
+        match req.is_active.as_ref() {
+            Some(v) if !v.is_null() => Some(parse_is_active(Some(v), false)?),
+            _ => None,
+        },
+        "draft",
+        false,
+    )?;
+    let commission_type = req
+        .commission_type
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "percentage".to_string());
+    let currency = req
+        .currency
+        .as_deref()
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "USD".to_string());
+    let url = req
+        .url
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty());
+    let offer = OfferFields {
+        status: status.clone(),
+        commission_type: commission_type.clone(),
+        currency: currency.clone(),
+        default_commission_rate: req.default_commission_rate,
+        flat_commission_amount: req.flat_commission_amount,
+        url: url.clone(),
+        is_third_party,
+        hold_days: req.hold_days.unwrap_or(30),
+        attribution_window_months: req.attribution_window_months.filter(|w| *w > 0),
+    };
+    offer.validate()?;
     // Only a caller-SUPPLIED pointer is checked, and against the select's own row set.
     if let Some(category_id) = req.category_id {
         ensure_category_offered(&state, tenant_id, category_id).await?;
@@ -637,8 +952,9 @@ pub async fn create_affiliate_product(
     ensure_tag_route_free(&state, req.system_tag_id, id, None, false, is_active).await?;
 
     let written = sqlx::query(
-        "INSERT INTO affiliate_products (id, tenant_id, name, description, price, default_commission_rate, is_active, is_third_party, url, category_id, product_type, owner_name, system_tag_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)"
+        "INSERT INTO affiliate_products (id, tenant_id, name, description, price, default_commission_rate, is_active, is_third_party, url, category_id, product_type, owner_name, system_tag_id,
+                                         status, commission_type, currency, flat_commission_amount, hold_days, attribution_window_months, payout_method_note, partner_contact, tracking_template, instructions_md, owed_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)"
     )
     .bind(id)
     .bind(tenant_id)
@@ -647,12 +963,23 @@ pub async fn create_affiliate_product(
     .bind(req.price.unwrap_or(Decimal::ZERO))
     .bind(req.default_commission_rate.unwrap_or(Decimal::ZERO))
     .bind(is_active)
-    .bind(req.is_third_party.unwrap_or(false))
-    .bind(&req.url)
+    .bind(is_third_party)
+    .bind(&url)
     .bind(req.category_id)
     .bind(req.product_type.unwrap_or_else(|| "software".to_string()))
     .bind(req.owner_name.unwrap_or_else(|| "SwiftSoftware".to_string()))
     .bind(req.system_tag_id)
+    .bind(&status)
+    .bind(&commission_type)
+    .bind(&currency)
+    .bind(req.flat_commission_amount)
+    .bind(req.hold_days.unwrap_or(30))
+    .bind(req.attribution_window_months.filter(|w| *w > 0))
+    .bind(&req.payout_method_note)
+    .bind(&req.partner_contact)
+    .bind(&req.tracking_template)
+    .bind(&req.instructions_md)
+    .bind(&req.owed_by)
     .execute(&state.pool)
     .await;
     // ARM (a): the trigger is the backstop for a tag taken between the read above and this write.
@@ -679,14 +1006,24 @@ pub async fn update_affiliate_product(
     // affiliate_products.name is NULLABLE with no default: decoding it as String
     // 500'd the whole update on any row that had none. Option + `.or()` keeps the
     // stored value (NULL included) when the request does not supply one.
-    // `is_active` is read back too (COALESCE, because the column is NULLABLE with DEFAULT true) so a
-    // save that does not carry the key keeps the stored flag instead of re-ticking the row.
-    let existing = sqlx::query_as::<_, (Option<String>, Option<String>, Decimal, Decimal, bool, Option<String>, Option<Uuid>, Option<String>, Option<String>, Option<Uuid>, bool)>(
+    // The offer columns are read back too (kanban t_ef7052c9) so a save that carries only the fields
+    // the form happened to touch keeps the terms already stored — an absent key is "keep", never
+    // "reset to the default".
+    let existing = sqlx::query_as::<_, ExistingProductRow>(
         // The two money columns are read WITHOUT a ::float8 cast (kanban t_72e1fae7): they decode
         // into Decimal exactly as stored, so an update that keeps the stored price/rate keeps the
         // digits, not a float approximation of them.
-        "SELECT name, description, COALESCE(price,0), COALESCE(default_commission_rate,0), COALESCE(is_third_party,false), url, category_id, product_type, owner_name, system_tag_id, COALESCE(is_active,true)
-         FROM affiliate_products WHERE id = $1 AND tenant_id = $2"
+        "SELECT name, description, COALESCE(price,0) AS price,
+                COALESCE(default_commission_rate,0) AS default_commission_rate,
+                COALESCE(is_third_party,false) AS is_third_party, url, category_id, product_type,
+                owner_name, system_tag_id, COALESCE(is_active,true) AS is_active,
+                COALESCE(status,'draft') AS status,
+                COALESCE(commission_type,'percentage') AS commission_type,
+                COALESCE(currency,'USD') AS currency,
+                flat_commission_amount, COALESCE(hold_days,30) AS hold_days,
+                attribution_window_months, payout_method_note, partner_contact, tracking_template,
+                instructions_md, owed_by
+         FROM affiliate_products WHERE id = $1 AND tenant_id = $2",
     )
     .bind(id)
     .bind(tenant_id)
@@ -694,12 +1031,12 @@ pub async fn update_affiliate_product(
     .await?
     .ok_or_else(|| AppError::NotFound("Product not found".into()))?;
 
-    let name = req.name.or(existing.0);
+    let name = req.name.or(existing.name);
     let description = req
         .description
         .map(|d| crate::security::lead_fields::strip_nul(&d))
-        .or(existing.1);
-    let price = req.price.unwrap_or(existing.2);
+        .or(existing.description);
+    let price = req.price.unwrap_or(existing.price);
     // The t_92bd5eb6 rule (kanban t_5c2a9bde). `plan_rate_source` answers `Some` only for a
     // plan-derived row (`plan_id IS NOT NULL`), and for one the PLAN's rate is what gets written
     // whatever the caller asked: a different number is refused with a 409 naming the plan, and no
@@ -707,23 +1044,38 @@ pub async fn update_affiliate_product(
     let plan_source = plan_rate_source(&state, id).await?;
     let commission = match &plan_source {
         Some(src) => resolve_plan_derived_rate(src, req.default_commission_rate)?,
-        None => req.default_commission_rate.unwrap_or(existing.3),
+        None => req
+            .default_commission_rate
+            .unwrap_or(existing.default_commission_rate),
     };
-    let is_third_party = req.is_third_party.unwrap_or(existing.4);
-    let url = req.url.or(existing.5);
+    // The classification: either word sets the same flag (migration 176 derives product_origin).
+    let origin = parse_origin(req.product_origin.as_deref())?;
+    let is_third_party = origin
+        .or(req.is_third_party)
+        .unwrap_or(existing.is_third_party);
+    // An absent url keeps the stored one; an EMPTY string clears it (the admin form's own "blank").
+    let url = match req.url {
+        None => existing.url,
+        Some(u) if u.trim().is_empty() => None,
+        Some(u) => Some(u.trim().to_string()),
+    };
     // Only a caller-SUPPLIED pointer is checked (an absent key or an explicit null keeps the stored
     // value, which migration 064 already detaches when its category is deleted), and it is checked
     // against the same row set the screen's select is built from.
     if let Some(category_id) = req.category_id {
         ensure_category_offered(&state, tenant_id, category_id).await?;
     }
-    let category_id = req.category_id.or(existing.6);
-    let product_type = req
-        .product_type
-        .unwrap_or(existing.7.unwrap_or_else(|| "software".to_string()));
-    let owner_name = req
-        .owner_name
-        .unwrap_or(existing.8.unwrap_or_else(|| "SwiftSoftware".to_string()));
+    let category_id = req.category_id.or(existing.category_id);
+    let product_type = req.product_type.unwrap_or(
+        existing
+            .product_type
+            .unwrap_or_else(|| "software".to_string()),
+    );
+    let owner_name = req.owner_name.unwrap_or(
+        existing
+            .owner_name
+            .unwrap_or_else(|| "SwiftSoftware".to_string()),
+    );
     // system_tag_id: an absent key or an explicit null KEEPS the stored tag (measured on the deployed
     // binary, kanban t_2b82d8f0: a PUT carrying `system_tag_id: null` left the column untouched, so the
     // comment that used to sit here — "explicit Some(null) clears the tag" — described a behaviour the
@@ -732,11 +1084,58 @@ pub async fn update_affiliate_product(
     let system_tag_id = match (req.clear_system_tag.unwrap_or(false), req.system_tag_id) {
         (true, Some(v)) => Some(v),
         (true, None) => None,
-        (false, v) => v.or(existing.9),
+        (false, v) => v.or(existing.system_tag_id),
     };
-    // Absent key / null = keep the stored flag (a no-touch save must not re-tick a retired product);
-    // an explicit true/false persists; anything else is a 400 (see parse_is_active).
-    let is_active = parse_is_active(req.is_active.as_ref(), existing.10)?;
+    // ONE lifecycle (kanban t_ef7052c9): the status select and the older Active toggle write the same
+    // pair of columns, so whichever the caller sends decides both. Neither sent = keep the stored pair.
+    //
+    // `is_active` is parsed strictly FIRST so a value that is neither true nor false is still the
+    // app's own 400 (see parse_is_active) rather than being silently ignored.
+    let active_req = match req.is_active.as_ref() {
+        Some(v) if !v.is_null() => Some(parse_is_active(Some(v), existing.is_active)?),
+        _ => None,
+    };
+    let (status, is_active) = lifecycle_flags(
+        req.status.as_deref(),
+        active_req,
+        &existing.status,
+        existing.is_active,
+    )?;
+    // The offer terms, merged field by field (absent = keep). `0` on the window box means lifetime,
+    // which is how a form with a blank number field clears a window without a second flag.
+    let attribution_window_months = match req.attribution_window_months {
+        None => existing.attribution_window_months,
+        Some(0) => None,
+        Some(w) => Some(w),
+    };
+    let offer = OfferFields {
+        status: status.clone(),
+        commission_type: req
+            .commission_type
+            .as_deref()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| existing.commission_type.clone()),
+        currency: req
+            .currency
+            .as_deref()
+            .map(|s| s.trim().to_ascii_uppercase())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| existing.currency.clone()),
+        default_commission_rate: Some(commission),
+        flat_commission_amount: req
+            .flat_commission_amount
+            .or(existing.flat_commission_amount),
+        url: url.clone(),
+        is_third_party,
+        hold_days: req.hold_days.unwrap_or(existing.hold_days),
+        attribution_window_months,
+    };
+    offer.validate()?;
+    let commission_type = offer.commission_type.clone();
+    let currency = offer.currency.clone();
+    let flat_commission_amount = offer.flat_commission_amount;
+    let hold_days = offer.hold_days;
     // ARM (b) of the 075/087 tag rule (kanban t_c149b025, t_5196edda), before the write and against
     // the EFFECTIVE values: the check is skipped when the row is being retired, when no tag is set,
     // and — exactly like the trigger's own WIDENED early return — only when the row was ALREADY
@@ -747,8 +1146,8 @@ pub async fn update_affiliate_product(
         &state,
         system_tag_id,
         id,
-        existing.9,
-        existing.10,
+        existing.system_tag_id,
+        existing.is_active,
         is_active,
     )
     .await?;
@@ -756,8 +1155,10 @@ pub async fn update_affiliate_product(
     let written = sqlx::query(
         "UPDATE affiliate_products SET name=$1, description=$2, price=$3, default_commission_rate=$4,
          is_third_party=$5, url=$6, category_id=$7, product_type=$8, owner_name=$9, system_tag_id=$10,
-         is_active=$11, updated_at=NOW()
-         WHERE id=$12 AND tenant_id=$13"
+         is_active=$11, status=$12, commission_type=$13, currency=$14, flat_commission_amount=$15,
+         hold_days=$16, attribution_window_months=$17, payout_method_note=$18, partner_contact=$19,
+         tracking_template=$20, instructions_md=$21, owed_by=$22, updated_at=NOW()
+         WHERE id=$23 AND tenant_id=$24"
     )
     .bind(&name)
     .bind(&description)
@@ -770,6 +1171,17 @@ pub async fn update_affiliate_product(
     .bind(&owner_name)
     .bind(system_tag_id)
     .bind(is_active)
+    .bind(&status)
+    .bind(&commission_type)
+    .bind(&currency)
+    .bind(flat_commission_amount)
+    .bind(hold_days)
+    .bind(attribution_window_months)
+    .bind(clearable_text(req.payout_method_note, existing.payout_method_note))
+    .bind(clearable_text(req.partner_contact, existing.partner_contact))
+    .bind(clearable_text(req.tracking_template, existing.tracking_template))
+    .bind(clearable_text(req.instructions_md, existing.instructions_md))
+    .bind(clearable_text(req.owed_by, existing.owed_by))
     .bind(id)
     .bind(tenant_id)
     .execute(&state.pool)
@@ -1032,6 +1444,111 @@ mod tests {
     //! 400, and every neighbouring shape (the table's other FKs, another SQLSTATE, a violation with
     //! no constraint name reported) stays on the generic 500 path.
     use super::is_category_fk;
+    use super::{lifecycle_flags, parse_origin, OfferFields, LIVE_OFFER_SENTENCE};
+
+    fn live_partner_offer() -> OfferFields {
+        OfferFields {
+            status: "live".to_string(),
+            commission_type: "percentage".to_string(),
+            currency: "USD".to_string(),
+            default_commission_rate: Some(Decimal::from(20)),
+            flat_commission_amount: None,
+            url: Some("https://adaswift.com/".to_string()),
+            is_third_party: true,
+            hold_days: 30,
+            attribution_window_months: None,
+        }
+    }
+
+    #[test]
+    fn a_partner_offer_needs_a_real_destination_to_go_live() {
+        let ok = live_partner_offer();
+        assert!(ok.validate().is_ok());
+
+        let mut no_url = ok.clone();
+        no_url.url = None;
+        assert!(no_url
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains(LIVE_OFFER_SENTENCE));
+
+        let mut not_http = ok.clone();
+        not_http.url = Some("adaswift.com".to_string());
+        assert!(not_http.validate().is_err());
+
+        // An IN-HOUSE live row legitimately has no external destination: it is sold from this app.
+        let mut in_house = ok.clone();
+        in_house.is_third_party = false;
+        in_house.url = None;
+        assert!(in_house.validate().is_ok());
+    }
+
+    #[test]
+    fn a_live_offer_must_pay_something() {
+        let mut no_rate = live_partner_offer();
+        no_rate.default_commission_rate = Some(Decimal::ZERO);
+        assert!(no_rate.validate().is_err());
+
+        // A flat amount is a commission value; the same row then goes live.
+        no_rate.commission_type = "flat".to_string();
+        no_rate.flat_commission_amount = Some(Decimal::from(50));
+        assert!(no_rate.validate().is_ok());
+    }
+
+    #[test]
+    fn a_draft_may_be_incomplete_but_a_live_one_may_not() {
+        let mut draft = live_partner_offer();
+        draft.status = "draft".to_string();
+        draft.url = None;
+        draft.default_commission_rate = None;
+        assert!(
+            draft.validate().is_ok(),
+            "a draft is allowed to be unfinished"
+        );
+    }
+
+    #[test]
+    fn the_shelf_word_is_one_flag() {
+        assert_eq!(parse_origin(Some("third_party")).unwrap(), Some(true));
+        assert_eq!(parse_origin(Some("in_house")).unwrap(), Some(false));
+        assert_eq!(parse_origin(None).unwrap(), None);
+        assert_eq!(parse_origin(Some("")).unwrap(), None);
+        assert!(parse_origin(Some("nonsense")).is_err());
+    }
+
+    #[test]
+    fn status_and_the_active_flag_cannot_disagree() {
+        // status wins when sent...
+        assert_eq!(
+            lifecycle_flags(Some("live"), None, "draft", false).unwrap(),
+            ("live".to_string(), true)
+        );
+        assert_eq!(
+            lifecycle_flags(Some("paused"), None, "live", true).unwrap(),
+            ("paused".to_string(), false)
+        );
+        // ...and the older Active toggle moves the same pair.
+        assert_eq!(
+            lifecycle_flags(None, Some(true), "ended", false).unwrap(),
+            ("live".to_string(), true)
+        );
+        assert_eq!(
+            lifecycle_flags(None, Some(false), "live", true).unwrap(),
+            ("paused".to_string(), false)
+        );
+        // Retiring a draft must not relabel it as paused.
+        assert_eq!(
+            lifecycle_flags(None, Some(false), "draft", false).unwrap(),
+            ("draft".to_string(), false)
+        );
+        // Neither sent = keep the stored pair.
+        assert_eq!(
+            lifecycle_flags(None, None, "ended", false).unwrap(),
+            ("ended".to_string(), false)
+        );
+        assert!(lifecycle_flags(Some("archived"), None, "draft", false).is_err());
+    }
 
     const CATEGORY_FK: Option<&str> = Some("affiliate_products_category_id_fkey");
 

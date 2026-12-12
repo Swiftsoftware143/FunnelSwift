@@ -734,7 +734,11 @@ mod tests {
             // the caller's OWN address). It takes the workspace from the credential and reads only
             // that workspace's cards and mini pages, so `private`: 281 mounts, 281 unique, 256 on
             // the API surface, 29 public, 3 internal, 224 private, 25 served.
-            (281, 281, 256, 29, 3, 224, 25),
+            // 2026-12-12 (kanban t_ef7052c9, the two-book affiliate ledger): +2 mounted API routes,
+            // both PRIVATE — `GET /api/v1/affiliate/ledger` (the signed-in affiliate's own two
+            // books) and `GET /api/v1/admin/affiliate-ledger` (the operator's, admin-gated). Each
+            // takes its identity from the session or the admin flag, never from a body argument.
+            (283, 283, 258, 29, 3, 226, 25),
             "the census in the module docs no longer matches the router"
         );
     }

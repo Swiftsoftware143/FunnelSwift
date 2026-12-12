@@ -121,9 +121,9 @@ mod tests {
         assert_eq!(names, expected, "the exposed tool set changed");
         assert_eq!(
             names.len(),
-            65,
-            "twenty reads plus forty-two writes (§9 core + §10 parity families + the six screens \
-             t_e85ae2aa closed)"
+            66,
+            "twenty-one reads plus forty-two writes (§9 core + §10 parity families + the six screens \
+             t_e85ae2aa closed, plus the two-book commission ledger t_ef7052c9)"
         );
 
         for name in &names {
@@ -161,7 +161,7 @@ mod tests {
         // bound from the token's scope — never a post-fetch check, never a body argument.
         assert_eq!(
             SRC.matches("tenant_id::text = any($2::text[])").count(),
-            15,
+            17,
             "the predicate must appear in every statement (the two JOINs and page_stats' card join carry it twice)"
         );
 
@@ -184,7 +184,7 @@ mod tests {
             statements += 1;
         }
         assert_eq!(
-            statements, 16,
+            statements, 18,
             "the constant tool statements, archive_page's update, the credential lookup and its \
              usage stamp (the actor lookups are typed `query_as` calls, checked by the tests above)"
         );
@@ -214,8 +214,9 @@ mod tests {
         let statements = sql_literals();
         assert_eq!(
             statements.len(),
-            16,
-            "eleven reads, the page archive and the credential pair"
+            18,
+            "eleven reads (the two-book commission ledger contributes two constant statements), the \
+             page archive and the credential pair"
         );
         for sql in &statements {
             for token in [
@@ -289,7 +290,7 @@ mod tests {
     async fn the_door_builds_and_refuses_a_bad_registry() {
         // A real build validates names, descriptions, schemas, annotations and the config.
         let door = super::super::mcp::build_door(test_state()).expect("the door builds");
-        assert_eq!(door.registry().len(), 65);
+        assert_eq!(door.registry().len(), 66);
         assert_eq!(door.config().path, "/mcp");
         assert_eq!(door.config().server_name, "funnelswift");
     }

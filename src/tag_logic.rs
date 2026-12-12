@@ -475,8 +475,16 @@ pub async fn attribute_affiliate_on_tags(
                 .await
                 .ok()
                 .flatten();
-        let estimate =
-            crate::commission::commission_for(list_price.unwrap_or(Decimal::ZERO), resolved.rate);
+        // The offer's own shape (kanban t_ef7052c9): a flat partner offer's estimate IS its flat
+        // amount, so the pending row does not promise a percentage the offer will never pay.
+        let offer = crate::commission::offer_commission(
+            pool,
+            Some(product_id),
+            list_price.unwrap_or(Decimal::ZERO),
+            resolved.rate,
+        )
+        .await;
+        let estimate = offer.amount;
         let meta = sqlx::types::Json(serde_json::json!({
             "rate": crate::commission::display_f64(resolved.rate),
             "rate_source": resolved.source,
@@ -484,6 +492,10 @@ pub async fn attribute_affiliate_on_tags(
             "rate_group": resolved.group_name,
             "list_price": list_price.map(crate::commission::display_f64),
             "estimate": crate::commission::display_f64(estimate),
+            "product_origin": offer.origin,
+            "commission_type": offer.commission_type,
+            "currency": offer.currency,
+            "hold_days": offer.hold_days,
             "note": "pending: computed from the product list price; the conversion webhook recomputes from the real sale amount",
         }));
 

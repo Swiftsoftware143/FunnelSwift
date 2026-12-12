@@ -14,17 +14,17 @@ use crate::auth::handlers::{
 };
 use crate::handlers::{
     account_export, admin_handler, affiliate_commission_handler, affiliate_connect_handler,
-    affiliate_handler, affiliate_lead_handler, affiliate_onboarding_handler,
-    affiliate_payout_handler, affiliate_portal_handler, affiliate_product_handler,
-    affiliate_rate_band_handler, affiliate_referral_handler, affiliate_tracking_handler, api_keys,
-    branding_handler, bulk_handler, campaigns_handler, checkout_handler,
-    coreswift_integration_handler, coreswift_push, cross_app_webhook_handler, dashboard_handler,
-    destinations_handler, email_template_handler, funnel_handler, incentiveswift_handler,
-    insight_handler, invoice_handler, kinetic_handler, lead_handler, linkedin,
-    mobile_notify_handler, ocr, plan_handler, plan_request_handler, platform_settings_handler,
-    playbook_handler, portfolio_handler, product_category_handler, provider_keys_handler,
-    public_signup_handler, qr_handler, seo_handler, settings_handler, site_handler,
-    site_settings_handler, support_request_handler, tag_group_handler, tag_handler,
+    affiliate_handler, affiliate_lead_handler, affiliate_ledger_handler,
+    affiliate_onboarding_handler, affiliate_payout_handler, affiliate_portal_handler,
+    affiliate_product_handler, affiliate_rate_band_handler, affiliate_referral_handler,
+    affiliate_tracking_handler, api_keys, branding_handler, bulk_handler, campaigns_handler,
+    checkout_handler, coreswift_integration_handler, coreswift_push, cross_app_webhook_handler,
+    dashboard_handler, destinations_handler, email_template_handler, funnel_handler,
+    incentiveswift_handler, insight_handler, invoice_handler, kinetic_handler, lead_handler,
+    linkedin, mobile_notify_handler, ocr, plan_handler, plan_request_handler,
+    platform_settings_handler, playbook_handler, portfolio_handler, product_category_handler,
+    provider_keys_handler, public_signup_handler, qr_handler, seo_handler, settings_handler,
+    site_handler, site_settings_handler, support_request_handler, tag_group_handler, tag_handler,
     tag_rule_handler, template_gating_handler, tenant_handler, theme_endpoint, web_to_lead_handler,
     webhook_handler,
 };
@@ -608,6 +608,12 @@ pub fn create_router(
             "/api/v1/admin/affiliate-leads",
             get(affiliate_lead_handler::list_programme_leads),
         )
+        // The operator's two books, exactly as the affiliate sees theirs (kanban t_ef7052c9). A payout
+        // run is reconciled per book, because a partner offer's money is funded by the partner.
+        .route(
+            "/api/v1/admin/affiliate-ledger",
+            get(affiliate_ledger_handler::admin_ledger),
+        )
         .route(
             "/api/v1/product-categories",
             get(product_category_handler::list_categories)
@@ -648,6 +654,13 @@ pub fn create_router(
         .route(
             "/api/v1/affiliate/dashboard",
             post(affiliate_portal_handler::affiliate_portal_dashboard),
+        )
+        // TWO BOOKS (kanban t_ef7052c9): the signed-in affiliate's own commissions, split into the
+        // in-house book and the partner book. Read models over ONE ledger table — migration 176's
+        // views — so a third-party sale can never be mistaken for SwiftSoftware's own money.
+        .route(
+            "/api/v1/affiliate/ledger",
+            get(affiliate_ledger_handler::my_ledger),
         )
         // NOTE: five routes of the retired standalone affiliate portal (`www-app/funnelswift/
         // affiliate.html`, retired by kanban t_4e2d6270) were removed here (kanban t_6b43b759).

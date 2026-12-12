@@ -901,6 +901,23 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
         <p>Define what affiliates can promote. Each product has a name, description, price, commission rate, and optional tracking URL.</p>
         <p><strong>Every product must point at a FREE plan.</strong> This is the rule that stops an affiliate giving a product away fully upgraded for nothing: a referred customer arrives on the free plan and upgrades in app, paying for it themselves. The database refuses to attach a paid plan to a product or a tag, so this cannot be got wrong from any screen.</p>
         <p>Each product is also tied to its <strong>tag</strong>. The tag is what actually credits the affiliate when a referral arrives, so a product without a tag can be picked in the portal but can never be credited — the affiliate's screen says so plainly.</p>
+        <p><strong>Two shelves, one classification.</strong> Every product is either <strong>Official in-house
+        software</strong> (SwiftSoftware sells it) or a <strong>Verified partner offer</strong> (another company sells
+        it and we have verified them). The <em>Shelf</em> picker on the product form sets it, and that one choice
+        decides both the shelf the affiliate sees and which commission ledger the money is booked in. ADASwift is a
+        partner offer because SwiftImpact Solutions LLC sells it, even though it has the full integration. Adding a
+        new offer, or moving one between shelves, is a row edit — never a deploy.</p>
+        <p><strong>A partner offer cannot go live by accident.</strong> The form and the database both refuse
+        <em>live</em> unless the offer has a destination URL starting with http:// or https:// and a commission value
+        (a percentage above zero, or a flat amount). The form also carries the terms the affiliate reads before
+        promoting: the business name, product type, commission shape and currency, the hold in days before a
+        commission clears, the per-offer attribution window (blank or 0 = lifetime), the payout note, the partner's
+        contact, an optional tracking template (the partner's own parameter, with <code>{code}</code> where the
+        affiliate's code goes), and instructions in markdown.</p>
+        <p><strong>Status and Active are the same lifecycle.</strong> The Status picker
+        (draft / live / paused / ended) drives the machine flag the attribution readers use, and every writer —
+        including a plan sync or a raw database edit — keeps the two in step. A live offer can be paused without
+        deleting it, and a retired one is kept for the commission history it carries.</p>
       </div>
 
       

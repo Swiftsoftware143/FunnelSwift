@@ -335,6 +335,121 @@ pub fn commission_for(base_amount: Decimal, rate_percent: Decimal) -> Decimal {
     (base_amount * rate_percent / Decimal::ONE_HUNDRED).round_dp(4)
 }
 
+/// THE OFFER'S OWN COMMISSION SHAPE (kanban t_ef7052c9).
+///
+/// `resolve` answers a RATE, and every commission door used to multiply the sale by it. A partner
+/// offer can instead be sold on a FLAT amount, so the money a commission door writes is decided here,
+/// once, for every door — a flat box in the panel that nothing honoured would be a control that moves
+/// no money.
+#[derive(Debug, Clone)]
+pub struct OfferCommission {
+    pub amount: Decimal,
+    pub commission_type: String,
+    pub currency: String,
+    pub hold_days: i32,
+    /// `in_house` or `third_party` — the book the commission is read in.
+    pub origin: String,
+    pub attribution_window_months: Option<i32>,
+}
+
+/// The pure decision, split out so it is testable without a database.
+pub fn offer_amount(
+    base_amount: Decimal,
+    rate_percent: Decimal,
+    commission_type: &str,
+    flat_amount: Option<Decimal>,
+) -> Decimal {
+    if commission_type == "flat" {
+        if let Some(flat) = flat_amount.filter(|a| *a > Decimal::ZERO) {
+            return flat.round_dp(4);
+        }
+    }
+    commission_for(base_amount, rate_percent)
+}
+
+/// Resolve what one sale on `product_id` actually pays, plus the terms that produced it.
+///
+/// The terms travel with the money into the commission row's metadata, so a payout can still be
+/// explained after the offer has been re-rated, re-classified or retired. Failure to read the offer
+/// falls back to the percentage behaviour every caller had before this existed (never a zero credit).
+pub async fn offer_commission(
+    pool: &PgPool,
+    product_id: Option<Uuid>,
+    base_amount: Decimal,
+    rate: Decimal,
+) -> OfferCommission {
+    let mut out = OfferCommission {
+        amount: commission_for(base_amount, rate),
+        commission_type: "percentage".to_string(),
+        currency: "USD".to_string(),
+        hold_days: 30,
+        origin: "in_house".to_string(),
+        attribution_window_months: None,
+    };
+    let Some(pid) = product_id else {
+        return out;
+    };
+    type OfferRow = (
+        Option<String>,
+        Option<Decimal>,
+        Option<String>,
+        Option<i32>,
+        Option<String>,
+        Option<i32>,
+    );
+    let row: Option<OfferRow> = sqlx::query_as(
+        "SELECT commission_type, flat_commission_amount, currency, hold_days, \
+                product_origin, attribution_window_months \
+           FROM affiliate_products WHERE id = $1",
+    )
+    .bind(pid)
+    .fetch_optional(pool)
+    .await
+    .unwrap_or(None);
+    if let Some((commission_type, flat, currency, hold_days, origin, window)) = row {
+        out.commission_type = commission_type.unwrap_or_else(|| "percentage".to_string());
+        out.currency = currency.unwrap_or_else(|| "USD".to_string());
+        out.hold_days = hold_days.unwrap_or(30);
+        out.origin = origin.unwrap_or_else(|| "in_house".to_string());
+        out.attribution_window_months = window;
+        out.amount = offer_amount(
+            base_amount,
+            rate,
+            &out.commission_type,
+            flat.map(|f| f.round_dp(4)),
+        );
+    }
+    out
+}
+
+/// Has the per-offer attribution window closed for this referral?
+///
+/// `window_months` None = lifetime (every row that existed before migration 176), so nothing that
+/// pays today stops paying. An unreadable lead is NOT an expiry — a failed read must never silently
+/// withhold an affiliate's money.
+pub async fn attribution_expired(
+    pool: &PgPool,
+    lead_id: Option<Uuid>,
+    window_months: Option<i32>,
+) -> bool {
+    let (Some(lead_id), Some(months)) = (lead_id, window_months) else {
+        return false;
+    };
+    if months <= 0 {
+        return false;
+    }
+    let expired: Option<bool> = sqlx::query_scalar(
+        "SELECT (created_at + make_interval(months => $2)) < now() FROM leads WHERE id = $1",
+    )
+    .bind(lead_id)
+    .bind(months)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    expired.unwrap_or(false)
+}
+
 /// The JSON shape of a rate/amount for the console. `Decimal` is exact on the money path; this is
 /// only for payloads that must keep emitting a JSON *number* — rust_decimal's default serde emits a
 /// string — so the console keeps reading the same shape the old `f64` code produced.
@@ -369,6 +484,26 @@ mod tests {
 
     fn d(s: &str) -> Decimal {
         Decimal::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn a_flat_offer_pays_its_flat_amount_not_a_percentage() {
+        // 20% of 1000 would be 200; a flat 75 pays 75 whatever the sale was.
+        assert_eq!(
+            offer_amount(d("1000"), d("20"), "flat", Some(d("75"))),
+            d("75")
+        );
+        // The percentage type is unchanged by a stray flat value.
+        assert_eq!(
+            offer_amount(d("1000"), d("20"), "percentage", Some(d("75"))),
+            d("200")
+        );
+        // A flat offer with no amount falls back to the percentage, so an unset box never pays 0.
+        assert_eq!(offer_amount(d("1000"), d("20"), "flat", None), d("200"));
+        assert_eq!(
+            offer_amount(d("1000"), d("20"), "flat", Some(d("0"))),
+            d("200")
+        );
     }
 
     #[test]

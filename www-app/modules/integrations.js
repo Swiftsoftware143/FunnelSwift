@@ -707,6 +707,7 @@ var MCP_SPECS=[
   ["list_email_domains","your sending domains and whether they are verified"],
   ["list_invoices","your invoices — amount, status, due and paid dates"],
   ["list_affiliate_products","affiliate products you can promote, and your commission"],
+  ["list_affiliate_commissions","affiliate commissions split into the in-house book and the partner book"],
   ["list_affiliate_payouts","affiliate payouts recorded for this workspace, and what each affiliate is owed"],
   ["get_coreswift_mappings","CoreSwift tag-to-list routing rules — which tag lands in which list"],
   ["create_funnel","make a funnel — name required, page copy optional"],

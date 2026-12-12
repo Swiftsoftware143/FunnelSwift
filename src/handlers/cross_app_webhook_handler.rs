@@ -206,7 +206,28 @@ pub async fn handle_conversion_webhook(
     // product's own rate -> the product's legacy rate -> the plan's rate -> the default.
     let resolved = crate::commission::resolve(&state.pool, product_id, Some(&affiliate_id)).await;
     let rate = resolved.rate;
-    let commission = crate::commission::commission_for(amount, rate);
+    // THE OFFER DECIDES THE MONEY (kanban t_ef7052c9): a partner offer sold on a flat amount pays that
+    // amount, not a percentage of a sale the partner values differently. `offer_commission` reads the
+    // shape once and returns the terms with it, so the row's metadata can still explain itself.
+    let offer = crate::commission::offer_commission(&state.pool, product_id, amount, rate).await;
+    // The per-OFFER attribution window (migration 176). NULL = lifetime, so nothing that paid before
+    // this card stops paying; an unreadable lead is not an expiry.
+    if crate::commission::attribution_expired(&state.pool, lead_id, offer.attribution_window_months)
+        .await
+    {
+        tracing::info!(
+            "cross-app conversion outside the offer's attribution window: source_app={} product_id={:?} window_months={:?}",
+            source_app,
+            product_id,
+            offer.attribution_window_months
+        );
+        return Ok(Json(json!({
+            "status": "attribution-expired",
+            "product_id": product_id.map(|v| v.to_string()),
+            "window_months": offer.attribution_window_months,
+        })));
+    }
+    let commission = offer.amount;
     let metadata = json!({
         "source_app": source_app,
         "event": event,
@@ -221,6 +242,13 @@ pub async fn handle_conversion_webhook(
         "rate_source": resolved.source,
         "rate_explanation": resolved.explanation,
         "rate_group": resolved.group_name,
+        // The OFFER's terms at the moment of credit (kanban t_ef7052c9): the book it belongs to, the
+        // shape that decided the amount, and how long it is held. Stamped so a later edit to the
+        // offer cannot rewrite the history of a sale that already happened.
+        "product_origin": offer.origin,
+        "commission_type": offer.commission_type,
+        "currency": offer.currency,
+        "hold_days": offer.hold_days,
     });
 
     let id = Uuid::new_v4();

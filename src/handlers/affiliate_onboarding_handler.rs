@@ -167,6 +167,34 @@ pub async fn affiliate_me(
     }
 }
 
+/// One promotable offer as the affiliate picker reads it (kanban t_ef7052c9). A struct rather than a
+/// tuple because the offer card added nine columns to a tuple that was already at twelve.
+#[derive(Debug, sqlx::FromRow)]
+struct PromoteRow {
+    id: Uuid,
+    name: Option<String>,
+    price: Option<f64>,
+    default_commission_rate: Option<f64>,
+    system_tag_id: Option<Uuid>,
+    tag_name: Option<String>,
+    source_app: Option<String>,
+    selected: bool,
+    plan_app: Option<String>,
+    plan_slug: Option<String>,
+    plan_id: Option<Uuid>,
+    plan_name: Option<String>,
+    product_origin: String,
+    status: String,
+    commission_type: String,
+    currency: String,
+    flat_commission_amount: Option<String>,
+    hold_days: i32,
+    url: Option<String>,
+    instructions_md: Option<String>,
+    payout_method_note: Option<String>,
+    owed_by: Option<String>,
+}
+
 /// The products an affiliate may promote, each with its tag and whether this affiliate chose it.
 pub async fn promotable_products(
     auth: AuthUser,
@@ -181,25 +209,18 @@ pub async fn promotable_products(
     // which plan it lands the customer on: `tags.plan_id` for FunnelSwift's own plans, and
     // `tags.source_app` + `tags.plan_slug` for a sibling app's plan, which lives in a different
     // database and therefore cannot be a foreign key here.
-    let rows: Vec<(
-        Uuid,
-        Option<String>,
-        Option<f64>,
-        Option<f64>,
-        Option<Uuid>,
-        Option<String>,
-        Option<String>,
-        bool,
-        Option<String>,
-        Option<String>,
-        Option<Uuid>,
-        Option<String>,
-    )> = sqlx::query_as(
+    let rows: Vec<PromoteRow> = sqlx::query_as(
         "SELECT p.id, p.name, p.price::float8, p.default_commission_rate::float8, \
-                p.system_tag_id, t.name, p.source_app, \
-                COALESCE(s.is_active, false), \
-                COALESCE(t.source_app, p.source_app), t.plan_slug, t.plan_id, \
-                COALESCE(pl.name, t.plan_slug) \
+                p.system_tag_id, t.name AS tag_name, p.source_app, \
+                COALESCE(s.is_active, false) AS selected, \
+                COALESCE(t.source_app, p.source_app) AS plan_app, t.plan_slug, t.plan_id, \
+                COALESCE(pl.name, t.plan_slug) AS plan_name, \
+                p.product_origin, COALESCE(p.status, 'live') AS status, \
+                COALESCE(p.commission_type, 'percentage') AS commission_type, \
+                COALESCE(p.currency, 'USD') AS currency, \
+                p.flat_commission_amount::text AS flat_commission_amount, \
+                COALESCE(p.hold_days, 30) AS hold_days, p.url, p.instructions_md, \
+                p.payout_method_note, p.owed_by \
          FROM affiliate_products p \
          LEFT JOIN tags t ON t.id = p.system_tag_id \
          LEFT JOIN plans pl ON pl.id = t.plan_id \
@@ -223,31 +244,48 @@ pub async fn promotable_products(
         .iter()
         .map(|r| {
             json!({
-                "id": r.0,
-                "name": r.1,
-                "price": r.2,
-                "commission_rate": r.3,
-                "tag_id": r.4,
-                "tag_name": r.5,
-                "source_app": r.6,
-                "selected": r.7,
+                "id": r.id,
+                "name": r.name,
+                "price": r.price,
+                "commission_rate": r.default_commission_rate,
+                "tag_id": r.system_tag_id,
+                "tag_name": r.tag_name,
+                "source_app": r.source_app,
+                "selected": r.selected,
                 // ── the tag's FREE PLAN ──────────────────────────────────────────────────────
                 // David: "each tag should connect to their free plan". For a sibling app the plan
                 // lives in that app's own database, so it is named by (app, slug); for FunnelSwift's
                 // own tags it is a real id.
-                "plan_app": r.8,
-                "plan_slug": r.9,
-                "plan_id": r.10,
-                "plan_name": r.11,
-                "connected_to_plan": r.9.is_some() || r.10.is_some(),
+                "plan_app": r.plan_app,
+                "plan_slug": r.plan_slug,
+                "plan_id": r.plan_id,
+                "plan_name": r.plan_name,
+                "connected_to_plan": r.plan_slug.is_some() || r.plan_id.is_some(),
                 // A product with no tag can be picked but can never be attributed, so say so
                 // instead of letting the affiliate promote something that cannot pay.
-                "has_tag": r.4.is_some(),
-                "attribution": if r.4.is_some() {
-                    format!("credited when the tag '{}' lands on a lead", r.5.clone().unwrap_or_default())
+                "has_tag": r.system_tag_id.is_some(),
+                "attribution": if r.system_tag_id.is_some() {
+                    format!("credited when the tag '{}' lands on a lead", r.tag_name.clone().unwrap_or_default())
                 } else {
                     "NOT attributable: this product has no tag linked yet".to_string()
                 },
+                // ── THE OFFER (kanban t_ef7052c9) ────────────────────────────────────────────
+                // The badge an affiliate reads before promoting, and the terms they are agreeing to.
+                "product_origin": r.product_origin,
+                "shelf_badge": if r.product_origin == "third_party" {
+                    "Verified partner offer"
+                } else {
+                    "Official in-house software"
+                },
+                "status": r.status,
+                "commission_type": r.commission_type,
+                "currency": r.currency,
+                "flat_commission_amount": r.flat_commission_amount,
+                "hold_days": r.hold_days,
+                "url": r.url,
+                "instructions_md": r.instructions_md,
+                "payout_method_note": r.payout_method_note,
+                "owed_by": r.owed_by,
             })
         })
         .collect();

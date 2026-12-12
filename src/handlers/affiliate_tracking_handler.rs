@@ -7,28 +7,93 @@ use rust_decimal::Decimal;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+/// Expand a product's tracking template (or its destination) into the link an affiliate copies.
+///
+/// THE DECISION (kanban t_ef7052c9): the link is built SERVER-SIDE, once, so the screen and the API can
+/// never offer two different links for the same offer.
+///   * `tracking_template` is the partner's own parameter, e.g. `https://adaswift.com/?ref={code}`.
+///     Tokens: `{code}` (this link's tracking code). A template with no `{code}` token gets the code
+///     appended as `ref=` rather than losing attribution silently.
+///   * no template but a destination = the destination with `ref=<code>` appended.
+///   * neither (an in-house product whose destination is this app itself) = `None`, and the caller
+///     keeps the `/ref/<code>` signup link it has always copied.
+pub fn expand_share_url(
+    template: Option<&str>,
+    destination: Option<&str>,
+    code: &str,
+) -> Option<String> {
+    let append_ref = |base: &str| {
+        let sep = if base.contains('?') { '&' } else { '?' };
+        format!("{base}{sep}ref={code}")
+    };
+    if let Some(tpl) = template.map(str::trim).filter(|t| !t.is_empty()) {
+        if tpl.contains("{code}") {
+            return Some(tpl.replace("{code}", code));
+        }
+        return Some(append_ref(tpl));
+    }
+    destination
+        .map(str::trim)
+        .filter(|d| d.starts_with("http://") || d.starts_with("https://"))
+        .map(append_ref)
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct LinkRow {
+    id: Uuid,
+    affiliate_id: String,
+    target_software: Option<String>,
+    tracking_code: String,
+    commission_rate: Option<f64>,
+    created_at: chrono::NaiveDateTime,
+    product_id: Option<Uuid>,
+    product_name: Option<String>,
+    product_origin: Option<String>,
+    url: Option<String>,
+    tracking_template: Option<String>,
+}
+
 pub async fn list_affiliate_links(
     auth: AuthUser,
     State(state): State<AppState>,
 ) -> AppResult<Json<Value>> {
     let tenant_id = Uuid::parse_str(&auth.tenant_id).unwrap_or_default();
-    let rows: Vec<(Uuid, String, Option<String>, String, Option<f64>, chrono::NaiveDateTime)> = sqlx::query_as(
-        "SELECT al.id, al.affiliate_id, al.target_software, al.tracking_code, al.commission_rate::float8, al.created_at FROM affiliate_links al JOIN affiliates a ON a.id = al.affiliate_id WHERE a.tenant_id = $1 ORDER BY al.created_at DESC"
-    ).bind(tenant_id).fetch_all(&state.pool).await
-        .map_err(|e| tracing::error!("list_affiliate_links query failed: {:?}", e))
-        .unwrap_or_default();
+    let rows: Vec<LinkRow> = sqlx::query_as(
+        "SELECT al.id, al.affiliate_id, al.target_software, al.tracking_code, al.commission_rate::float8,
+                al.created_at, al.product_id, p.name AS product_name, p.product_origin,
+                p.url, p.tracking_template
+           FROM affiliate_links al
+           JOIN affiliates a ON a.id = al.affiliate_id
+           LEFT JOIN affiliate_products p ON p.id = al.product_id
+          WHERE a.tenant_id = $1
+          ORDER BY al.created_at DESC",
+    )
+    .bind(tenant_id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| tracing::error!("list_affiliate_links query failed: {:?}", e))
+    .unwrap_or_default();
     let links: Vec<Value> = rows
         .iter()
         .map(|r| {
             json!({
-                "id": r.0.to_string(),
-                "affiliate_id": r.1,
+                "id": r.id.to_string(),
+                "affiliate_id": r.affiliate_id,
                 // The product the link credits, the rate it pays and when it was minted: without these
                 // a caller can only show a bare code, which is why no screen ever rendered this list.
-                "target_software": r.2,
-                "tracking_code": r.3,
-                "commission_rate": r.4,
-                "created_at": r.5.format("%Y-%m-%dT%H:%M:%S").to_string(),
+                "target_software": r.product_name.clone().or(r.target_software.clone()),
+                "tracking_code": r.tracking_code,
+                "commission_rate": r.commission_rate,
+                "created_at": r.created_at.format("%Y-%m-%dT%H:%M:%S").to_string(),
+                // WHO pays, and the link itself (kanban t_ef7052c9): a partner link goes to the
+                // partner's own site, an in-house link goes to this app's signup door.
+                "product_id": r.product_id.map(|v| v.to_string()),
+                "product_origin": r.product_origin.as_deref().unwrap_or("in_house"),
+                "share_url": expand_share_url(
+                    r.tracking_template.as_deref(),
+                    r.url.as_deref(),
+                    &r.tracking_code,
+                ),
             })
         })
         .collect();
@@ -53,30 +118,101 @@ pub async fn create_affiliate_link(
     // A link with no product is a code that credits nothing in particular: the product name is what
     // the affiliate and the operator both read to know what the link sells, so refuse an empty one
     // instead of minting an anonymous code.
-    let target_software = payload["target_software"].as_str().unwrap_or("").trim();
-    if target_software.is_empty() {
+    //
+    // A product-bearing link also records WHICH row it sells (`product_id`) and the destination the
+    // affiliate copies. The console now sends the id; the name is kept as the fallback for any older
+    // caller and for a catalogue whose names are the only handle it has.
+    let product_id_req = payload["product_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| Uuid::parse_str(s).ok());
+    let name_req = payload["target_software"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let product: Option<(
+        Uuid,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> = match (product_id_req, name_req) {
+        (Some(pid), _) => {
+            sqlx::query_as(
+                "SELECT id, name, url, tracking_template, product_origin
+                       FROM affiliate_products
+                      WHERE id = $1 AND is_active IS NOT FALSE
+                        AND (tenant_id IS NULL OR tenant_id = $2 OR tenant_id = $3)",
+            )
+            .bind(pid)
+            .bind(tenant_id)
+            .bind(crate::system_tenant::system_tenant_id())
+            .fetch_optional(&state.pool)
+            .await?
+        }
+        (None, Some(name)) => {
+            sqlx::query_as(
+                "SELECT id, name, url, tracking_template, product_origin
+                       FROM affiliate_products
+                      WHERE name = $1 AND is_active IS NOT FALSE
+                        AND (tenant_id IS NULL OR tenant_id = $2 OR tenant_id = $3)
+                      ORDER BY created_at ASC LIMIT 1",
+            )
+            .bind(name)
+            .bind(tenant_id)
+            .bind(crate::system_tenant::system_tenant_id())
+            .fetch_optional(&state.pool)
+            .await?
+        }
+        (None, None) => None,
+    };
+    if product_id_req.is_some() && product.is_none() {
+        return Err(AppError::NotFound(
+            "That offer is not in your catalogue any more — refresh the list and pick it again."
+                .into(),
+        ));
+    }
+    let target_software = product
+        .as_ref()
+        .and_then(|p| p.1.clone())
+        .or_else(|| name_req.map(str::to_string));
+    let Some(target_software) = target_software else {
         return Err(AppError::Validation(
             "Choose the product this link promotes.".into(),
         ));
-    }
+    };
     let id = Uuid::new_v4();
     let code = format!("TRACK{}", &id.to_string().replace("-", "")[..12]);
-    sqlx::query("INSERT INTO affiliate_links (id, affiliate_id, target_software, tracking_code, commission_rate, tenant_id) VALUES ($1, $2, $3, $4, $5, $6)")
+    let product_id = product.as_ref().map(|p| p.0);
+    let target_url = product
+        .as_ref()
+        .and_then(|p| expand_share_url(p.3.as_deref(), p.2.as_deref(), &code));
+    sqlx::query("INSERT INTO affiliate_links (id, affiliate_id, target_software, tracking_code, commission_rate, tenant_id, product_id, target_url) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
         .bind(id)
         .bind(&affiliate_id)
-        .bind(target_software)
+        .bind(&target_software)
         .bind(&code)
         .bind(commission_rate)
         .bind(tenant_id)
+        .bind(product_id)
+        .bind(&target_url)
         .execute(&state.pool)
         .await?;
     Ok((
         StatusCode::CREATED,
-        Json(
-            json!({"id": id.to_string(), "tracking_code": code, "commission_rate": commission_rate}),
-        ),
+        Json(json!({
+            "id": id.to_string(),
+            "tracking_code": code,
+            "commission_rate": commission_rate,
+            "product_id": product_id.map(|v| v.to_string()),
+            "product_origin": product.as_ref().and_then(|p| p.4.clone()),
+            "share_url": target_url,
+        })),
     ))
 }
+
 /// NOTE: `track_conversion` (`POST /api/v1/affiliate-conversions`) was REMOVED with kanban
 /// t_617e957b — zero callers fleet-wide, and its PARTIAL `affiliate_commissions` insert (no
 /// product_id / earned_at) duplicated the real ledger writes in `tag_logic` and the cross-app
@@ -170,10 +306,33 @@ pub async fn handle_affiliate_upgrade_event(
     )
     .await?;
 
-    // Commission = upgrade price x the affiliate's plan-derived rate (percentage), multiplied in
-    // Decimal and rounded to cents by the ONE commission function the rest of the app uses
-    // (`src/commission.rs`) — the same rule the conversion webhook applies (kanban t_e2a6f982).
-    let commission = crate::commission::commission_for(plan_price, rate.unwrap_or(Decimal::ZERO));
+    // Commission = the offer's own shape (kanban t_ef7052c9): a flat partner offer pays its flat
+    // amount, everything else keeps the percentage maths in `commission_for`. The terms come back with
+    // the amount so the row can be explained later.
+    let offer = crate::commission::offer_commission(
+        &state.pool,
+        product_id,
+        plan_price,
+        rate.unwrap_or(Decimal::ZERO),
+    )
+    .await;
+    // The per-offer attribution window (migration 176). NULL = lifetime, which is every row that
+    // existed before this card, so nothing that pays today stops paying.
+    if crate::commission::attribution_expired(
+        &state.pool,
+        Some(lead_id),
+        offer.attribution_window_months,
+    )
+    .await
+    {
+        return Ok(Json(json!({
+            "status": "attribution-expired",
+            "event_id": event_id,
+            "product_id": product_id.map(|v| v.to_string()),
+            "window_months": offer.attribution_window_months,
+        })));
+    }
+    let commission = offer.amount;
 
     let id = Uuid::new_v4();
     // Metadata is a display record the console renders, so its numbers stay JSON numbers; the
@@ -183,6 +342,10 @@ pub async fn handle_affiliate_upgrade_event(
         "plan_name": plan_name,
         "plan_price": plan_price.to_f64().unwrap_or(0.0),
         "event_id": event_id,
+        "product_origin": offer.origin,
+        "commission_type": offer.commission_type,
+        "currency": offer.currency,
+        "hold_days": offer.hold_days,
     });
     // A sibling app reporting a purchase IS the earning event: the referred customer has started
     // paying. It was written as 'pending' here and NOTHING in the codebase ever changed it, so an
@@ -246,4 +409,55 @@ pub async fn handle_affiliate_upgrade_event(
         "plan_price": plan_price.to_f64().unwrap_or(0.0),
         "commission": commission.to_f64().unwrap_or(0.0),
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::expand_share_url;
+
+    #[test]
+    fn a_tracking_template_owns_the_link() {
+        // The partner's own parameter wins over the destination: it is the thing the partner reads.
+        assert_eq!(
+            expand_share_url(
+                Some("https://partner.test/?ref={code}"),
+                Some("https://ignored.test/"),
+                "TRACK1"
+            )
+            .as_deref(),
+            Some("https://partner.test/?ref=TRACK1")
+        );
+    }
+
+    #[test]
+    fn a_template_without_the_token_still_carries_the_code() {
+        assert_eq!(
+            expand_share_url(Some("https://partner.test/apply"), None, "TRACK1").as_deref(),
+            Some("https://partner.test/apply?ref=TRACK1")
+        );
+    }
+
+    #[test]
+    fn a_destination_gets_the_code_appended() {
+        assert_eq!(
+            expand_share_url(None, Some("https://adaswift.com/"), "TRACK1").as_deref(),
+            Some("https://adaswift.com/?ref=TRACK1")
+        );
+        // A destination that already has a query keeps it.
+        assert_eq!(
+            expand_share_url(None, Some("https://x.test/p?a=1"), "TRACK1").as_deref(),
+            Some("https://x.test/p?a=1&ref=TRACK1")
+        );
+    }
+
+    #[test]
+    fn no_usable_destination_means_no_partner_link() {
+        assert_eq!(expand_share_url(None, None, "TRACK1"), None);
+        // A non-http scheme is not a destination an affiliate can promote.
+        assert_eq!(
+            expand_share_url(None, Some("javascript:alert(1)"), "TRACK1"),
+            None
+        );
+        assert_eq!(expand_share_url(Some("   "), None, "TRACK1"), None);
+    }
 }

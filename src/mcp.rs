@@ -425,13 +425,43 @@ fn spec_list_affiliate_products() -> ToolSpec {
         "List the affiliate products this workspace can promote: its OWN products plus the shared \
          fleet catalogue, alphabetical. Returns { count, items: [{id, name, description_excerpt, \
          price, commission_rate, default_commission_rate, active, product_type, owner_name, \
-         category_id, created_at}] }, amounts as decimal strings. Commission rates are the \
-         workspace's own commercial data. Read-only.",
+         category_id, created_at, product_origin, status, commission_type, currency, \
+         flat_commission_amount, hold_days, url}] }, amounts as decimal strings. `product_origin` \
+         is `in_house` (SwiftSoftware sells it) or `third_party` (a verified partner sells it) and \
+         decides which shelf and which commission ledger the product belongs to. Read-only.",
     )
     .title("Affiliate products")
     .schema(json!({
         "type": "object",
         "properties": { "limit": { "type": "integer", "description": "1-200, default 50" } },
+        "additionalProperties": false
+    }))
+}
+
+fn spec_list_affiliate_commissions() -> ToolSpec {
+    ToolSpec::read(
+        "list_affiliate_commissions",
+        "List affiliate commissions for THIS workspace's affiliates, newest first, from ONE book or \
+         from both. A commission's book is decided by the offer it pays on: `in_house` for \
+         SwiftSoftware's own software (label 'Official in-house software'), `third_party` for a \
+         verified partner offer such as ADASwift, which SwiftImpact Solutions sells (label \
+         'Verified partner offers'). The two books settle differently, which is why they are read \
+         apart. Returns { count, book, items: [{id, affiliate_id, affiliate_name, product_id, \
+         product_name, product_origin, book, amount, currency, status, hold_days, earned_at, \
+         recorded_at, reversed_at}] } with money as decimal strings. Read-only and \
+         workspace-scoped.",
+    )
+    .title("Affiliate commissions (two books)")
+    .schema(json!({
+        "type": "object",
+        "properties": {
+            "book": {
+                "type": "string",
+                "enum": ["in_house", "third_party"],
+                "description": "Which ledger to read. Omit for both."
+            },
+            "limit": { "type": "integer", "description": "1-200, default 50" }
+        },
         "additionalProperties": false
     }))
 }
@@ -2397,7 +2427,12 @@ pub fn registry(state: AppState) -> Registry {
                 "SELECT ap.id, ap.name, ap.description, ap.price::text AS price, \
                         ap.commission_rate::text AS commission_rate, \
                         ap.default_commission_rate::text AS default_commission_rate, \
-                        ap.is_active, ap.product_type, ap.owner_name, ap.category_id, ap.created_at \
+                        ap.is_active, ap.product_type, ap.owner_name, ap.category_id, ap.created_at, \
+                        ap.product_origin, COALESCE(ap.status, 'live') AS status, \
+                        COALESCE(ap.commission_type, 'percentage') AS commission_type, \
+                        COALESCE(ap.currency, 'USD') AS currency, \
+                        ap.flat_commission_amount::text AS flat_commission_amount, \
+                        COALESCE(ap.hold_days, 30) AS hold_days, ap.url \
                  FROM affiliate_products ap \
                  WHERE (ap.tenant_id::text = any($2::text[]) OR ap.tenant_id::text = $3::text) \
                  ORDER BY ap.name LIMIT $1",
@@ -2423,6 +2458,14 @@ pub fn registry(state: AppState) -> Registry {
                         "owner_name": text(r, "owner_name"),
                         "category_id": uuid(r, "category_id"),
                         "created_at": stamp(r, "created_at"),
+                        // Which shelf, and how the offer pays (kanban t_ef7052c9).
+                        "product_origin": text(r, "product_origin"),
+                        "status": text(r, "status"),
+                        "commission_type": text(r, "commission_type"),
+                        "currency": text(r, "currency"),
+                        "flat_commission_amount": text(r, "flat_commission_amount"),
+                        "hold_days": r.try_get::<i32, _>("hold_days").ok(),
+                        "url": text(r, "url"),
                     })
                 })
                 .collect();
@@ -2514,6 +2557,122 @@ pub fn registry(state: AppState) -> Registry {
             let mut out = list_payload(items, "affiliate payouts");
             if let Some(o) = out.as_object_mut() {
                 o.insert("balances".into(), json!(owed));
+            }
+            Ok(out)
+        })
+    };
+
+    // ── the two books (kanban t_ef7052c9) — read only, workspace-scoped like every other read ──────
+    let p = pool.clone();
+    let list_affiliate_commissions = move |ctx: mcp_door::Ctx,
+                                           args: Value|
+          -> mcp_door::tool::BoxFut {
+        let pool = p.clone();
+        Box::pin(async move {
+            let limit = ctx.limit(args.get("limit"), 50, 200);
+            let tenants = ctx.scope.as_text_array();
+            let book = args
+                .get("book")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if !book.is_empty() && book != "in_house" && book != "third_party" {
+                return Err(mcp_door::tool::ToolError::Invalid(
+                    "book must be in_house or third_party (or omitted for both)".to_string(),
+                ));
+            }
+            // The view names are literals in this file, never caller text: the two read models are
+            // migration 176's, so "which ledger" cannot be re-derived differently here.
+            let mut items: Vec<Value> = Vec::new();
+            // Two CONSTANT statements, never a built one (gate rule 5d): the view is chosen here,
+            // in Rust, and each statement names its own read model literally.
+            if book.is_empty() || book == "in_house" {
+                let rows = sqlx::query(
+                    "SELECT c.id, c.affiliate_id, a.name AS affiliate_name, c.product_id, \
+                            p.name AS product_name, COALESCE(p.product_origin, 'in_house') AS product_origin, \
+                            c.amount::text AS amount, COALESCE(c.metadata->>'currency', 'USD') AS currency, \
+                            c.status, COALESCE((c.metadata->>'hold_days')::int, p.hold_days, 30) AS hold_days, \
+                            c.earned_at, c.created_at, c.reversed_at \
+                       FROM affiliate_commissions_in_house c \
+                       JOIN affiliates a ON a.id = c.affiliate_id \
+                       JOIN users u ON u.id = a.user_id \
+                       LEFT JOIN affiliate_products p ON p.id = c.product_id \
+                      WHERE u.tenant_id::text = any($2::text[]) \
+                      ORDER BY COALESCE(c.earned_at, c.created_at) DESC NULLS LAST LIMIT $1",
+                )
+                .bind(limit)
+                .bind(&tenants)
+                .fetch_all(&pool)
+                .await
+                .map_err(db_error)?;
+                for r in rows.iter() {
+                    items.push(json!({
+                        "id": uuid(r, "id"),
+                        "affiliate_id": text(r, "affiliate_id"),
+                        "affiliate_name": text(r, "affiliate_name"),
+                        "product_id": uuid(r, "product_id"),
+                        "product_name": text(r, "product_name"),
+                        "product_origin": text(r, "product_origin"),
+                        "book": "in_house",
+                        "amount": text(r, "amount"),
+                        "currency": text(r, "currency"),
+                        "status": text(r, "status"),
+                        "hold_days": r.try_get::<i32, _>("hold_days").ok(),
+                        "earned_at": stamp(r, "earned_at"),
+                        "recorded_at": stamp(r, "created_at"),
+                        "reversed_at": stamp(r, "reversed_at"),
+                    }));
+                }
+            }
+            if book.is_empty() || book == "third_party" {
+                let rows = sqlx::query(
+                    "SELECT c.id, c.affiliate_id, a.name AS affiliate_name, c.product_id, \
+                            p.name AS product_name, COALESCE(p.product_origin, 'in_house') AS product_origin, \
+                            c.amount::text AS amount, COALESCE(c.metadata->>'currency', 'USD') AS currency, \
+                            c.status, COALESCE((c.metadata->>'hold_days')::int, p.hold_days, 30) AS hold_days, \
+                            c.earned_at, c.created_at, c.reversed_at \
+                       FROM affiliate_commissions_third_party c \
+                       JOIN affiliates a ON a.id = c.affiliate_id \
+                       JOIN users u ON u.id = a.user_id \
+                       LEFT JOIN affiliate_products p ON p.id = c.product_id \
+                      WHERE u.tenant_id::text = any($2::text[]) \
+                      ORDER BY COALESCE(c.earned_at, c.created_at) DESC NULLS LAST LIMIT $1",
+                )
+                .bind(limit)
+                .bind(&tenants)
+                .fetch_all(&pool)
+                .await
+                .map_err(db_error)?;
+                for r in rows.iter() {
+                    items.push(json!({
+                        "id": uuid(r, "id"),
+                        "affiliate_id": text(r, "affiliate_id"),
+                        "affiliate_name": text(r, "affiliate_name"),
+                        "product_id": uuid(r, "product_id"),
+                        "product_name": text(r, "product_name"),
+                        "product_origin": text(r, "product_origin"),
+                        "book": "third_party",
+                        "amount": text(r, "amount"),
+                        "currency": text(r, "currency"),
+                        "status": text(r, "status"),
+                        "hold_days": r.try_get::<i32, _>("hold_days").ok(),
+                        "earned_at": stamp(r, "earned_at"),
+                        "recorded_at": stamp(r, "created_at"),
+                        "reversed_at": stamp(r, "reversed_at"),
+                    }));
+                }
+            }
+            let mut out = list_payload(items, "affiliate commissions");
+            if let Some(o) = out.as_object_mut() {
+                o.insert(
+                    "book".into(),
+                    if book.is_empty() {
+                        json!("both")
+                    } else {
+                        json!(book)
+                    },
+                );
             }
             Ok(out)
         })
@@ -4111,6 +4270,10 @@ pub fn registry(state: AppState) -> Registry {
         .with_fn(spec_list_email_domains(), list_email_domains)
         .with_fn(spec_list_invoices(), list_invoices)
         .with_fn(spec_list_affiliate_products(), list_affiliate_products)
+        .with_fn(
+            spec_list_affiliate_commissions(),
+            list_affiliate_commissions,
+        )
         .with_fn(spec_list_affiliate_payouts(), list_affiliate_payouts)
         .with_fn(spec_get_coreswift_mappings(), get_coreswift_mappings)
         .with_fn(spec_create_funnel(), create_funnel)
@@ -4171,7 +4334,7 @@ pub fn registry(state: AppState) -> Registry {
 
 /// The tool names, in registration order. The console's MCP screen must print exactly these, and
 /// `src/mcp_guard.rs` fails the build's tests when the two drift.
-pub const TOOL_NAMES: [&str; 65] = [
+pub const TOOL_NAMES: [&str; 66] = [
     "list_funnels",
     "list_pages",
     "get_page",
@@ -4183,6 +4346,7 @@ pub const TOOL_NAMES: [&str; 65] = [
     "list_email_domains",
     "list_invoices",
     "list_affiliate_products",
+    "list_affiliate_commissions",
     "list_affiliate_payouts",
     "get_coreswift_mappings",
     "create_funnel",

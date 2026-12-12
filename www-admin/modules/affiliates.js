@@ -266,13 +266,14 @@ async function renderAffiliateProducts() {
     </div>
     ${items.length === 0 ? `<div class="empty"><div class="icon">📦</div><div class="title">No products yet</div></div>` : `
     <div class="card"><div class="table-wrap"><table class="table">
-      <thead><tr><th>Product</th><th>Free plan</th><th>Commission</th><th>Tag</th><th>Type</th>${isAdmin?'<th>Tenant</th>':''}<th>Actions</th></tr></thead>
+      <thead><tr><th>Product</th><th>Free plan</th><th>Commission</th><th>Tag</th><th>Shelf</th><th>Status</th>${isAdmin?'<th>Tenant</th>':''}<th>Actions</th></tr></thead>
       <tbody>${items.map(p=>`<tr>
         <td><strong>${x(p.name||p.product_name||'-')}</strong>${p.description?`<div style="font-size:11px;color:var(--muted)">${x(p.description)}</div>`:''}${p.system_tag_name?`<div style="font-size:11px;color:var(--primary)">Tag: ${x(p.system_tag_name)}</div>`:''}</td>
         <td>${p.plan_stated ? `<span class="badge badge-green">${x(p.plan_name||p.plan_slug||'')}</span>` : `<span style="color:var(--muted);font-size:12px">in that app</span>`}</td>
-        <td><strong>${p.default_commission_rate||p.commission_rate||0}%</strong>${p.plan_stated?` <span style="font-size:11px;color:var(--muted)">from its plan</span>`:''}</td>
+        <td>${p.commission_type==='flat' && p.flat_commission_amount ? `<strong>${x(p.currency||'USD')} ${x(p.flat_commission_amount)}</strong> <span style="font-size:11px;color:var(--muted)">flat</span>` : `<strong>${p.default_commission_rate||p.commission_rate||0}%</strong>${p.plan_stated?` <span style="font-size:11px;color:var(--muted)">from its plan</span>`:''}`}</td>
         <td>${p.system_tag_name ? `<span style="font-size:12px;color:var(--primary)">${x(p.system_tag_name)}</span>` : `<span style="color:var(--danger,#b91c1c);font-size:12px">no tag — cannot be credited</span>`}</td>
-        <td>${p.is_third_party?`<span class="badge badge-yellow">3rd Party</span>`:`<span class="badge badge-blue">Internal</span>`}</td>
+        <td>${p.product_origin==='third_party'?`<span class="badge badge-yellow">Verified partner offer</span>`:`<span class="badge badge-blue">Official in-house software</span>`}</td>
+        <td><span class="badge ${p.status==='live'?'badge-green':'badge-yellow'}">${x(p.status||'draft')}</span></td>
         ${isAdmin?`<td><span class="badge badge-green">${x(p.tenant_name||p.tenant_id||'-')}</span></td>`:''}
         <td><button class="btn btn-secondary btn-xs" onclick="window._editAffiliateProduct('${p.id}')">${isAdmin?'Edit':'View'}</button></td>
       </tr>`).join('')}</tbody>
@@ -301,8 +302,33 @@ function openAffiliateProductModal(id) {
     const rateLocked = !!p.plan_stated;
     body.innerHTML = `<form id="product-form">
       <div class="form-row"><div class="form-group"><label class="form-label">Name</label><input aria-label="Name" class="input" name="name" value="${x(p.name||p.product_name||'')}" ${isAdmin?'':'readonly'}></div><div class="form-group"><label class="form-label">URL</label><input aria-label="URL" class="input" name="url" value="${x(p.url||'')}" ${isAdmin?'':'readonly'}></div></div>
-      <div class="form-row"><div class="form-group"><label class="form-label">Commission Rate (%)</label><input aria-label="Commission Rate (%)" class="input" name="default_commission_rate" type="number" step="any" inputmode="decimal" value="${p.default_commission_rate||p.commission_rate||''}" ${isAdmin && !rateLocked?'':'readonly'}>${rateLocked?`<div style="font-size:11px;color:var(--muted);margin-top:4px">Comes from its plan ${x(p.plan_name||p.plan_slug||'')} — edit the plan to change it.</div>`:''}</div><div class="form-group"><label class="form-label">Third Party</label><select aria-label="Third Party" class="input" name="is_third_party" ${isAdmin?'':'disabled'}><option value="false" ${!p.is_third_party?'selected':''}>No</option><option value="true" ${p.is_third_party?'selected':''}>Yes</option></select></div></div>
+      <div class="form-row"><div class="form-group"><label class="form-label">Commission Rate (%)</label><input aria-label="Commission Rate (%)" class="input" name="default_commission_rate" type="number" step="any" inputmode="decimal" value="${p.default_commission_rate||p.commission_rate||''}" ${isAdmin && !rateLocked?'':'readonly'}>${rateLocked?`<div style="font-size:11px;color:var(--muted);margin-top:4px">Comes from its plan ${x(p.plan_name||p.plan_slug||'')} — edit the plan to change it.</div>`:''}</div><div class="form-group"><label class="form-label">Shelf (who sells it)</label><select aria-label="Shelf (who sells it)" class="input" name="product_origin" ${isAdmin?'':'disabled'}><option value="in_house" ${!p.is_third_party?'selected':''}>Official in-house software</option><option value="third_party" ${p.is_third_party?'selected':''}>Verified partner offer</option></select><div style="font-size:11px;color:var(--muted);margin-top:4px">Decides the shelf the affiliate sees AND which commission ledger the money is booked in. ADASwift is a partner offer because SwiftImpact Solutions sells it.</div></div></div>
       <div class="form-group"><label class="form-label">Description</label><textarea aria-label="Description" class="input" name="description" rows="2" ${isAdmin?'':'readonly'}>${x(p.description||'')}</textarea></div>
+      <!-- THE OFFER (kanban t_ef7052c9). Everything an affiliate reads before promoting, and the terms
+           the money path honours: a flat offer pays its flat amount, the hold dates when the money
+           clears, and the window says how long a referred signup still counts. The shelf above is the
+           classification; nothing here is a list in code. No backticks in this comment: it would end
+           the template literal that builds the form. -->
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Status</label><select aria-label="Status" class="input" name="status" ${isAdmin?'':'disabled'}><option value="draft" ${(p.status||'draft')==='draft'?'selected':''}>draft</option><option value="live" ${p.status==='live'?'selected':''}>live</option><option value="paused" ${p.status==='paused'?'selected':''}>paused</option><option value="ended" ${p.status==='ended'?'selected':''}>ended</option></select><div style="font-size:11px;color:var(--muted);margin-top:4px">A partner offer cannot go live without a destination URL and a commission value. Status and the old Active flag are the same lifecycle.</div></div>
+        <div class="form-group"><label class="form-label">Business name</label><input aria-label="Business name" class="input" name="owner_name" value="${x(p.owner_name||'')}" ${isAdmin?'':'readonly'}><div style="font-size:11px;color:var(--muted);margin-top:4px">Who sells it — SwiftSoftware for our own software, SwiftImpact Solutions for ADASwift.</div></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Product type</label><select aria-label="Product type" class="input" name="product_type" ${isAdmin?'':'disabled'}><option value="software" ${(p.product_type||'software')==='software'?'selected':''}>software</option><option value="saas" ${p.product_type==='saas'?'selected':''}>saas</option><option value="course" ${p.product_type==='course'?'selected':''}>course</option><option value="service" ${p.product_type==='service'?'selected':''}>service</option><option value="physical" ${p.product_type==='physical'?'selected':''}>physical</option><option value="other" ${p.product_type==='other'?'selected':''}>other</option></select></div>
+        <div class="form-group"><label class="form-label">Commission type</label><select aria-label="Commission type" class="input" name="commission_type" ${isAdmin?'':'disabled'}><option value="percentage" ${(p.commission_type||'percentage')==='percentage'?'selected':''}>percentage of the sale</option><option value="flat" ${p.commission_type==='flat'?'selected':''}>flat amount</option></select></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Flat amount</label><input aria-label="Flat amount" class="input" name="flat_commission_amount" inputmode="decimal" value="${p.flat_commission_amount!=null?x(p.flat_commission_amount):''}" ${isAdmin?'':'readonly'}><div style="font-size:11px;color:var(--muted);margin-top:4px">Used when the type is flat. Leave blank for percentage.</div></div>
+        <div class="form-group"><label class="form-label">Currency</label><input aria-label="Currency" class="input" name="currency" maxlength="3" value="${x(p.currency||'USD')}" ${isAdmin?'':'readonly'}></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Hold (days before it clears)</label><input aria-label="Hold days" class="input" name="hold_days" type="number" min="0" step="1" value="${p.hold_days!=null?p.hold_days:30}" ${isAdmin?'':'readonly'}></div>
+        <div class="form-group"><label class="form-label">Attribution window (months)</label><input aria-label="Attribution window (months)" class="input" name="attribution_window_months" type="number" min="0" step="1" value="${p.attribution_window_months!=null?p.attribution_window_months:''}" ${isAdmin?'':'readonly'}><div style="font-size:11px;color:var(--muted);margin-top:4px">Blank or 0 = lifetime. A sale recorded after this window pays nothing.</div></div>
+      </div>
+      <div class="form-group"><label class="form-label">Payout method note</label><input aria-label="Payout method note" class="input" name="payout_method_note" value="${x(p.payout_method_note||'')}" ${isAdmin?'':'readonly'}></div>
+      <div class="form-group"><label class="form-label">Partner contact</label><input aria-label="Partner contact" class="input" name="partner_contact" value="${x(p.partner_contact||'')}" ${isAdmin?'':'readonly'}></div>
+      <div class="form-group"><label class="form-label">Tracking template</label><input aria-label="Tracking template" class="input" name="tracking_template" value="${x(p.tracking_template||'')}" ${isAdmin?'':'readonly'}><div style="font-size:11px;color:var(--muted);margin-top:4px">Optional. The parameter the partner's own site reads, with {code} where the affiliate's code goes. Empty = the copied link is the plain destination and the partner reports the sale.</div></div>
+      <div class="form-group"><label class="form-label">Instructions for affiliates (markdown)</label><textarea aria-label="Instructions for affiliates" class="input" name="instructions_md" rows="3" ${isAdmin?'':'readonly'}>${x(p.instructions_md||'')}</textarea><div style="font-size:11px;color:var(--muted);margin-top:4px">Shown to the affiliate on the offer, under "Read before you promote".</div></div>
       <!-- kanban t_2b82d8f0: the System Tag link (affiliate attribution). A product with no tag can be
            promoted but never attributed: tag_logic::attribute_affiliate_on_tags (src/tag_logic.rs:319)
            resolves every active product whose system_tag_id equals the tag the lead received. Options are
@@ -311,8 +337,7 @@ function openAffiliateProductModal(id) {
            clear_system_tag flag for that, because a bare null KEEPS the stored tag (a backtick in
            this comment would terminate the template literal that builds this form). -->
       <div class="form-group"><label class="form-label">System Tag</label><select aria-label="System Tag" class="input" name="system_tag_id" id="product-system-tag" ${isAdmin?'':'disabled'}><option value="">(No system tag)</option>${p.system_tag_id?`<option value="${x(p.system_tag_id)}" selected>${x(p.system_tag_name||'Current system tag')}</option>`:''}</select><div style="font-size:11px;color:var(--muted);margin-top:4px">Attributes this product to the affiliate who brought a lead carrying the tag.</div></div>
-      ${isAdmin?`<label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:12px 0 0"><span class="toggle ${p.is_active!==false?'on':''}" id="product-active-toggle"></span> Active<div style="font-size:11px;color:var(--muted)">A retired product is not promoted and attributes no commission. One system tag routes one active product, so activating this one may be refused while another holds its tag.</div></label>
-      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+      ${isAdmin?`<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
         <button type="button" class="btn btn-secondary" onclick="window._closeModal()">Cancel</button>
         <button type="submit" class="btn btn-primary">${id?'Update':'Create'} Product</button>
       </div>`:''}
@@ -333,7 +358,6 @@ function openAffiliateProductModal(id) {
       const tagSel = document.getElementById('product-system-tag');
       if (tagSel) tagSel.value = p.system_tag_id || '';
       /* kanban t_24941022: the lifecycle toggle, in the same shape as #webhook-active-toggle. */
-      document.getElementById('product-active-toggle')?.addEventListener('click', function(){this.classList.toggle('on');});
       document.getElementById('product-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const fd = new FormData(e.target);
@@ -351,21 +375,28 @@ function openAffiliateProductModal(id) {
            the key at all — the API would refuse a different value with a 409 naming the plan, and the
            handler writes the plan's own rate back for a product whose plan owns the column. */
         if (rateLocked) delete data.default_commission_rate;
-        data.is_third_party = data.is_third_party === 'true';
         /* `system_tag_id` goes out as JSON null, never "" (axum answers a bare 422 "UUID parsing failed");
            null alone KEEPS a stored tag (measured), so un-assigning one sends the additive
            `clear_system_tag` flag — kanban t_2b82d8f0. */
         const tagVal = data.system_tag_id || '';
         data.system_tag_id = tagVal || null;
         if (id && !tagVal && p.system_tag_id) data.clear_system_tag = true;
-        /* kanban t_24941022: the product's lifecycle flag. THE PAYLOAD HALF -- the control alone
-           would save a body with no `is_active` key, and `update_affiliate_product` keeps the
-           stored value when the key is absent, so the switch would look wired and move nothing.
-           Sent as a real boolean, so a no-touch save re-sends the value the toggle was prefilled
-           with (the stored flag) and cannot re-tick a retired product. Activating one whose tag is
-           already routed answers the API's named 409; `api()` throws `e.error` and the catch below
-           shows it as a toast. */
-        data.is_active = document.getElementById('product-active-toggle').classList.contains('on');
+        /* kanban t_24941022 / t_ef7052c9: ONE lifecycle. The Status select now carries the lifecycle (the
+           old Active toggle was the same state in a second vocabulary); the API sets is_active from it and
+           a migration-176 trigger keeps every other writer in step. */
+        const statusSel = document.querySelector('#product-form [name="status"]');
+        const chosenStatus = statusSel ? statusSel.value : (p.status || 'draft');
+        data.status = chosenStatus;
+        delete data.is_active;
+        /* The shelf IS the classification: the API derives is_third_party (and migration 176 derives
+           product_origin from it), so only the one word is sent. */
+        delete data.is_third_party;
+        /* A blank numeric box on PUT means "keep": drop it. `attribution_window_months` is the one
+           exception — 0 is a real answer (lifetime), so a typed 0 is sent and a blank box is dropped. */
+        ['hold_days', 'attribution_window_months'].forEach(function(k){
+          if (data[k] === '' || data[k] == null) delete data[k];
+        });
+        if (data.flat_commission_amount === '' || data.flat_commission_amount == null) delete data.flat_commission_amount;
         try {
           if (id) await api('/affiliate-products/'+id, { method: 'PUT', body: JSON.stringify(data) });
           else await api('/affiliate-products', { method: 'POST', body: JSON.stringify(data) });
