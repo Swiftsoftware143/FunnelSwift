@@ -1,0 +1,11 @@
+-- 186: lead business domain (kanban t_74ce2031)
+--
+-- FunnelSwift tag → ADASwift: the tag workflow that provisions a free ADASwift account must forward
+-- the lead's BUSINESS DOMAIN (the customer's website) so the widget snippet is minted with it. The
+-- `leads` table had no website column, so the domain could never be captured or sent. This adds the
+-- column; the capture contract (security::lead_capture) and the panel write paths populate it, and
+-- `app_provision::provision_one` forwards it as the top-level `"domain"` on POST
+-- /api/v1/internal/provision-free-account. A bare host or a full URL is accepted — ADASwift
+-- normalises it — and a lead with no website simply sends no domain (ADASwift asks on first
+-- sign-in).
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS website VARCHAR(2048);

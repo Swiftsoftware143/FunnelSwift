@@ -31,6 +31,8 @@
 pub const TEXT_CHARS: usize = 255;
 /// `leads.phone`.
 pub const PHONE_CHARS: usize = 50;
+/// `leads.website` (business domain, kanban t_74ce2031) — a full URL can be long.
+pub const WEBSITE_CHARS: usize = 2048;
 /// `leads.source`, `leads.stage`.
 pub const SOURCE_CHARS: usize = 100;
 pub const STAGE_CHARS: usize = 100;

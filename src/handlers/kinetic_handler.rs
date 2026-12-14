@@ -3839,6 +3839,7 @@ pub async fn submit_lead(
         email,
         phone,
         business_name,
+        website,
         mut custom_fields,
     } = crate::security::lead_capture::harvest(
         &body_obj,
@@ -3895,6 +3896,12 @@ pub async fn submit_lead(
         business_name.as_deref(),
         crate::security::lead_fields::TEXT_CHARS,
     );
+    // The business domain (kanban t_74ce2031): a card's real "business domain"/"website url" field.
+    // Bare "website" stays reserved (the card's hidden bot trap), so it never lands here.
+    let website = crate::security::lead_fields::fit_opt(
+        website.as_deref(),
+        crate::security::lead_fields::WEBSITE_CHARS,
+    );
     // A NUL byte in a visitor's message is not storable (Postgres answers `invalid byte sequence for
     // encoding "UTF8": 0x00`) and used to drop the whole capture as a raw 500; stripped so the card
     // form still records the lead with the words the visitor typed.
@@ -3939,8 +3946,8 @@ pub async fn submit_lead(
     let lead_id = Uuid::new_v4();
     let mut tx = state.pool.begin().await?;
     sqlx::query(
-        r#"INSERT INTO leads (id, tenant_id, name, email, phone, company, source, status, notes, custom_fields, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, 'kinetic_card', 'new', $7, $8, $9)"#,
+        r#"INSERT INTO leads (id, tenant_id, name, email, phone, company, website, source, status, notes, custom_fields, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'kinetic_card', 'new', $8, $9, $10)"#,
     )
     .bind(lead_id)
     .bind(tenant_id)
@@ -3948,6 +3955,7 @@ pub async fn submit_lead(
     .bind(&email)
     .bind(&phone)
     .bind(&company)
+    .bind(&website)
     .bind(&notes)
     .bind(&custom_fields)
     .bind(owner)

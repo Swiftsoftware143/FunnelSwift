@@ -1447,6 +1447,10 @@ pub async fn submit_funnel_lead(
     // comment here: a fat-fingered field is now told to the visitor instead of the number being
     // discarded while the lead is stored without it.
     let phone = harvested.phone;
+    // The business domain (kanban t_74ce2031): forwarded to ADASwift so the widget snippet is
+    // minted with it. `harvested.website` is None when the door's hidden `website` bot trap was the
+    // only "website" key (it is reserved); a real field uses "business domain"/"website url"/…
+    let website = harvested.website;
 
     let name = crate::security::lead_fields::fit(&name, crate::security::lead_fields::TEXT_CHARS);
     let email = crate::security::lead_fields::fit_opt(
@@ -1528,7 +1532,7 @@ pub async fn submit_funnel_lead(
         let tag_json = picked_tag.as_ref().map(|t| json!([t]));
         let mut tx = state.pool.begin().await?;
         sqlx::query(
-            "UPDATE leads SET name = $2, phone = COALESCE($3, phone),
+            "UPDATE leads SET name = $2, phone = COALESCE($3, phone), website = COALESCE($6, website),
                     tags = CASE
                              WHEN $4::jsonb IS NULL THEN tags
                              WHEN coalesce(tags, '[]'::jsonb) @> $4::jsonb THEN tags
@@ -1543,6 +1547,7 @@ pub async fn submit_funnel_lead(
         .bind(&phone)
         .bind(&tag_json)
         .bind(&custom_fields)
+        .bind(&website)
         .execute(&mut *tx)
         .await?;
         // The repeat is the same capture — but it may be the first one that happens after the
@@ -1589,14 +1594,15 @@ pub async fn submit_funnel_lead(
     };
     let mut tx = state.pool.begin().await?;
     sqlx::query(
-        r#"INSERT INTO leads (id, tenant_id, name, email, phone, source, status, tags, custom_fields)
-           VALUES ($1, $2, $3, $4, $5, 'funnel', 'new', $6, $7)"#,
+        r#"INSERT INTO leads (id, tenant_id, name, email, phone, website, source, status, tags, custom_fields)
+           VALUES ($1, $2, $3, $4, $5, $6, 'funnel', 'new', $7, $8)"#,
     )
     .bind(lead_id)
     .bind(tenant_id)
     .bind(&name)
     .bind(&email)
     .bind(&phone)
+    .bind(&website)
     .bind(&tag_json)
     .bind(&custom_fields)
     .execute(&mut *tx)

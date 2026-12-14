@@ -16,9 +16,11 @@ pub const PHONE_SENTENCE: &str =
     "Please enter a phone number — a phone number can only contain digits.";
 pub const NAME_SENTENCE: &str = "Please enter your name.";
 pub const BUSINESS_SENTENCE: &str = "Please shorten the business name.";
+pub const WEBSITE_SENTENCE: &str = "Please shorten the website address.";
 
 pub const NAME_MAX_CHARS: usize = 100;
 pub const BUSINESS_MAX_CHARS: usize = 200;
+pub const WEBSITE_MAX_CHARS: usize = 2048;
 pub const EMAIL_MAX_CHARS: usize = 254;
 
 /// Bounds on custom-field storage so an abusive payload cannot store megabytes.
@@ -71,6 +73,22 @@ const STANDARD: &[(&str, &[&str])] = &[
             "employer",
         ],
     ),
+    // THE BUSINESS DOMAIN (kanban t_74ce2031). The customer's website, forwarded to ADASwift as the
+    // top-level `domain` so the widget snippet is minted with it. "business domain" is the exact
+    // phrase the ADASwift account screen uses; bare "website" is the natural label a public form
+    // asks. Reserved doors (funnel/kinetic) still skip "website" — it is their hidden bot trap —
+    // so a REAL capture there uses "business domain"/"website url"/… which are NOT reserved.
+    (
+        "website",
+        &[
+            "website",
+            "business domain",
+            "business website",
+            "website url",
+            "company website",
+            "web address",
+        ],
+    ),
 ];
 
 /// Lower-case a label and collapse non-alphanumerics to single spaces, trimmed — the comparison
@@ -113,6 +131,7 @@ pub fn autocomplete_for(field: &str) -> Option<&'static str> {
         "email" => Some("email"),
         "phone" => Some("tel"),
         "business_name" => Some("organization"),
+        "website" => Some("url"),
         _ => None,
     }
 }
@@ -204,6 +223,17 @@ pub fn check_business(raw: &str) -> Result<String, &'static str> {
     Ok(value)
 }
 
+/// A website (business domain): optional, ≤ 2048 chars, control characters stripped. Empty is
+/// legal — a lead with no website must still mint its account. The value is NOT validated as a URL:
+/// a bare host or a full URL are both accepted, and ADASwift normalises it.
+pub fn check_website(raw: &str) -> Result<String, &'static str> {
+    let value = clean_text(raw);
+    if value.chars().count() > WEBSITE_MAX_CHARS {
+        return Err(WEBSITE_SENTENCE);
+    }
+    Ok(value)
+}
+
 fn bound(s: String, n: usize) -> String {
     if s.chars().count() <= n {
         s
@@ -221,6 +251,7 @@ pub struct Harvest {
     pub email: Option<String>,
     pub phone: Option<String>,
     pub business_name: Option<String>,
+    pub website: Option<String>,
     pub custom_fields: serde_json::Map<String, Value>,
 }
 
@@ -275,6 +306,12 @@ pub fn harvest(
                     Some(check_business(&text).map_err(|_| {
                         ("business_name".to_string(), BUSINESS_SENTENCE.to_string())
                     })?);
+            }
+            Some("website") => {
+                out.website = Some(
+                    check_website(&text)
+                        .map_err(|_| ("website".to_string(), WEBSITE_SENTENCE.to_string()))?,
+                );
             }
             _ => {
                 if out.custom_fields.len() >= CUSTOM_MAX_FIELDS {
@@ -382,6 +419,21 @@ mod tests {
     }
 
     #[test]
+    fn website_is_optional_and_unvalidated_but_bounded() {
+        // A bare host or a full URL are both accepted; ADASwift normalises them.
+        assert_eq!(check_website("example.com").unwrap(), "example.com");
+        assert_eq!(
+            check_website("  https://example.com/shop  ").unwrap(),
+            "https://example.com/shop"
+        );
+        assert_eq!(check_website("").unwrap(), "");
+        let long = "a".repeat(2049);
+        assert_eq!(check_website(&long), Err(WEBSITE_SENTENCE));
+        let ok = "a".repeat(2048);
+        assert_eq!(check_website(&ok).unwrap(), ok);
+    }
+
+    #[test]
     fn classify_maps_every_synonym_and_bare_name() {
         for (label, field) in [
             ("first name", "first_name"),
@@ -411,6 +463,12 @@ mod tests {
             ("organisation", "business_name"),
             ("Organization", "business_name"),
             ("employer", "business_name"),
+            ("website", "website"),
+            ("Business Domain", "website"),
+            ("business website", "website"),
+            ("Website URL", "website"),
+            ("company website", "website"),
+            ("web address", "website"),
         ] {
             assert_eq!(classify(label), Some(field), "label {label:?}");
         }
@@ -445,6 +503,23 @@ mod tests {
         assert!(!h.custom_fields.contains_key("product"));
         assert!(!h.custom_fields.contains_key("website"));
         assert!(!h.custom_fields.contains_key("blank"));
+    }
+
+    #[test]
+    fn harvest_captures_the_business_domain_and_keeps_the_trap_reserved() {
+        let body: serde_json::Map<String, Value> = serde_json::Map::from_iter([
+            ("email".to_string(), json!("ada@example.com")),
+            ("Business Domain".to_string(), json!("https://example.com")),
+            // "website" is the door's reserved bot trap — it must NOT become the stored domain.
+            ("website".to_string(), json!("spam")),
+        ]);
+        let h = harvest(&body, &["website"]).unwrap();
+        assert_eq!(h.website.as_deref(), Some("https://example.com"));
+        assert!(!h.custom_fields.contains_key("website"));
+
+        // With no reserved key, a bare "website" label IS the domain.
+        let h = harvest(&body, &[]).unwrap();
+        assert_eq!(h.website.as_deref(), Some("spam"));
     }
 
     #[test]

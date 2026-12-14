@@ -265,6 +265,11 @@ pub async fn create_lead(
     check_storable("email", req.email.as_deref(), lead_fields::TEXT_CHARS)?;
     check_storable("phone", req.phone.as_deref(), lead_fields::PHONE_CHARS)?;
     check_storable("company", req.company.as_deref(), lead_fields::TEXT_CHARS)?;
+    check_storable(
+        "website",
+        req.website.as_deref(),
+        lead_fields::WEBSITE_CHARS,
+    )?;
     check_storable("source", req.source.as_deref(), lead_fields::SOURCE_CHARS)?;
     check_storable("stage", req.stage.as_deref(), lead_fields::STAGE_CHARS)?;
     // CONTRACT CONSTANT (2026-12-07): the fleet's lead-capture contract sentences replace this
@@ -306,6 +311,20 @@ pub async fn create_lead(
     {
         Some(raw) => Some(
             crate::security::lead_capture::check_business(raw)
+                .map_err(|s| AppError::UnprocessableEntity(s.to_string()))?,
+        ),
+        None => None,
+    };
+    // The business domain (kanban t_74ce2031): optional, trims, and is NOT validated as a URL — a
+    // bare host or a full URL are both accepted (ADASwift normalises it). Empty stays None.
+    let website = match req
+        .website
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(
+            crate::security::lead_capture::check_website(raw)
                 .map_err(|s| AppError::UnprocessableEntity(s.to_string()))?,
         ),
         None => None,
@@ -408,8 +427,8 @@ pub async fn create_lead(
 
     let mut tx = state.pool.begin().await?;
     sqlx::query(
-        r#"INSERT INTO leads (id, tenant_id, first_name, last_name, name, email, phone, company, source, stage, tags, custom_fields, notes, assigned_to, created_by, is_affiliate)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE(NULLIF(TRIM($10), ''), 'New'), $11, $12, $13, $14, $15, $16)"#,
+        r#"INSERT INTO leads (id, tenant_id, first_name, last_name, name, email, phone, company, website, source, stage, tags, custom_fields, notes, assigned_to, created_by, is_affiliate)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE(NULLIF(TRIM($11), ''), 'New'), $12, $13, $14, $15, $16, $17)"#,
     )
     .bind(lead_id)
     .bind(tenant_id)
@@ -419,6 +438,7 @@ pub async fn create_lead(
     .bind(&email)
     .bind(&phone)
     .bind(&company)
+    .bind(&website)
     .bind(&req.source)
     .bind(&req.stage)
     .bind(req.tags.clone().map(|t| serde_json::Value::Array(t.into_iter().map(serde_json::Value::String).collect())))
@@ -754,6 +774,11 @@ pub async fn update_lead(
     check_email_address(req.email.as_deref())?;
     check_storable("phone", req.phone.as_deref(), lead_fields::PHONE_CHARS)?;
     check_storable("company", req.company.as_deref(), lead_fields::TEXT_CHARS)?;
+    check_storable(
+        "website",
+        req.website.as_deref(),
+        lead_fields::WEBSITE_CHARS,
+    )?;
     check_storable("source", req.source.as_deref(), lead_fields::SOURCE_CHARS)?;
     check_storable("stage", req.stage.as_deref(), lead_fields::STAGE_CHARS)?;
     check_storable("status", req.status.as_deref(), lead_fields::STATUS_CHARS)?;
@@ -792,6 +817,7 @@ pub async fn update_lead(
     let email = req.email.clone().or(existing.email.clone());
     let phone = req.phone.clone().or(existing.phone.clone());
     let company = req.company.clone().or(existing.company.clone());
+    let website = req.website.clone().or(existing.website.clone());
     let source = req.source.clone().or(existing.source.clone());
     // `Lead.status` decodes as Option since kanban t_d5da34d0 (the column is NULLABLE); the
     // resolved value is unchanged - request, else the stored value, else "active" - and this path
@@ -816,9 +842,9 @@ pub async fn update_lead(
     let custom_fields = req.custom_fields.or(existing.custom_fields);
 
     sqlx::query(
-        r#"UPDATE leads SET name=$1, first_name=$2, last_name=$3, email=$4, phone=$5, company=$6,
-           source=$7, status=$8, stage=$9, score=$10, tags=$11, custom_fields=$12, notes=$13,
-           assigned_to=$14, updated_at=NOW() WHERE id=$15 AND tenant_id=$16"#,
+        r#"UPDATE leads SET name=$1, first_name=$2, last_name=$3, email=$4, phone=$5, company=$6, website=$7,
+           source=$8, status=$9, stage=$10, score=$11, tags=$12, custom_fields=$13, notes=$14,
+           assigned_to=$15, updated_at=NOW() WHERE id=$16 AND tenant_id=$17"#,
     )
     .bind(&name)
     .bind(&first_name)
@@ -826,6 +852,7 @@ pub async fn update_lead(
     .bind(&email)
     .bind(&phone)
     .bind(&company)
+    .bind(&website)
     .bind(&source)
     .bind(&status)
     .bind(&stage)

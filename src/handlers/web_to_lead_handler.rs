@@ -349,6 +349,7 @@ pub async fn handle_web_to_lead(
     let lead_email = harvested.email;
     let lead_phone = harvested.phone;
     let lead_company = harvested.business_name;
+    let lead_website = harvested.website;
     let lead_custom_fields = harvested.custom_fields;
     // ── THE FORM IS THE ATTRIBUTION (David, 2026-10-01) ─────────────────────────────────────────
     // David: *"that lead form that snippet of code or lead form gets assigned to a tag when it's
@@ -442,8 +443,8 @@ pub async fn handle_web_to_lead(
     }
     let mut tx = state.pool.begin().await?;
     sqlx::query(
-        "INSERT INTO leads (id, tenant_id, name, email, phone, company, source, status, created_by, tags, custom_fields) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'new', $8, $9, $10)",
+        "INSERT INTO leads (id, tenant_id, name, email, phone, company, website, source, status, created_by, tags, custom_fields) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'new', $9, $10, $11)",
     )
     .bind(id)
     .bind(tenant_id)
@@ -466,6 +467,10 @@ pub async fn handle_web_to_lead(
     .bind(crate::security::lead_fields::fit_opt(
         lead_company.as_deref(),
         crate::security::lead_fields::TEXT_CHARS,
+    ))
+    .bind(crate::security::lead_fields::fit_opt(
+        lead_website.as_deref(),
+        crate::security::lead_fields::WEBSITE_CHARS,
     ))
     .bind(&source)
     .bind(affiliate_user)

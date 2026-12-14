@@ -13,6 +13,9 @@ pub struct Lead {
     pub email: Option<String>,
     pub phone: Option<String>,
     pub company: Option<String>,
+    /// The business domain (website) captured with the lead (kanban t_74ce2031). Forwarded to
+    /// ADASwift as the top-level `"domain"` so the widget snippet is minted with it.
+    pub website: Option<String>,
     // NULLABLE-DECODED-AS-NON-OPTION (struct), kanban t_d5da34d0. `leads.status` is NULLABLE
     // (DEFAULT 'new') and `Lead` is decoded by FOUR `SELECT *` statements (list / by-id / the
     // update read / export), so a single NULL status failed the whole-row decode of all four with
@@ -59,6 +62,7 @@ pub struct CreateLeadRequest {
     pub email: Option<String>,
     pub phone: Option<String>,
     pub company: Option<String>,
+    pub website: Option<String>,
     pub status: Option<String>,
     pub stage: Option<String>,
     pub source: Option<String>,
@@ -87,6 +91,7 @@ pub struct UpdateLeadRequest {
     pub email: Option<String>,
     pub phone: Option<String>,
     pub company: Option<String>,
+    pub website: Option<String>,
     pub status: Option<String>,
     pub stage: Option<String>,
     pub source: Option<String>,
@@ -113,6 +118,7 @@ pub struct LeadResponse {
     pub email: Option<String>,
     pub phone: Option<String>,
     pub company: Option<String>,
+    pub website: Option<String>,
     pub status: String,
     pub stage: Option<String>,
     pub source: Option<String>,

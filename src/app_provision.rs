@@ -82,6 +82,9 @@ struct Contact {
     last_name: String,
     company: Option<String>,
     phone: Option<String>,
+    /// The lead's business domain (kanban t_74ce2031). Sent to ADASwift as the top-level `domain`
+    /// so the widget snippet is minted with it; `None` when the lead carries no website.
+    website: Option<String>,
 }
 
 /// One tag application to execute.
@@ -174,8 +177,17 @@ pub async fn provision_for_added_tags(
     // The contact comes from the lead row itself. `email` is NULLABLE and NULL on a real share of
     // live rows (lead_handler.rs measured 2 of 53); a lead with no usable address gets a
     // `refused`-shaped attempt recorded, never a fabricated placeholder account (design §3.1 rule 5).
-    let lead = sqlx::query_as::<_, (String, Option<String>, Option<String>, Option<String>)>(
-        "SELECT COALESCE(name, '') AS name, email, company, phone \
+    let lead = sqlx::query_as::<
+        _,
+        (
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ),
+    >(
+        "SELECT COALESCE(name, '') AS name, email, company, phone, website \
            FROM leads WHERE id = $1 AND tenant_id = $2",
     )
     .bind(lead_id)
@@ -183,7 +195,7 @@ pub async fn provision_for_added_tags(
     .fetch_optional(&state.pool)
     .await;
 
-    let (name, email, company, phone) = match lead {
+    let (name, email, company, phone, website) = match lead {
         Ok(Some(row)) => row,
         Ok(None) => {
             tracing::warn!(
@@ -207,6 +219,9 @@ pub async fn provision_for_added_tags(
         phone: phone
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
+        website: website
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
     };
 
     for (tag_id, tag_name, source_app, plan_slug) in rows {
@@ -222,6 +237,39 @@ pub async fn provision_for_added_tags(
         };
         provision_one(state, &req, &contact).await;
     }
+}
+
+/// Build the provision payload sent to the sibling app's free-account door.
+///
+/// THE BUSINESS DOMAIN (kanban t_74ce2031): the lead's website is sent at the TOP LEVEL as
+/// `"domain"` — alongside `source`, `source_tenant_id`, `tag`, `contact` and `idempotency_key` —
+/// only when the lead actually carries one. A lead with no website sends no `domain` key at all
+/// (the sibling asks for it on first sign-in). A bare host or a full URL are both passed through
+/// unchanged; the sibling normalises it. Pure so the shape is asserted by a unit test.
+fn provision_body(
+    tenant_id: Uuid,
+    tag_name: &str,
+    plan_slug: Option<&str>,
+    contact: &Contact,
+    idempotency_key: &str,
+) -> Value {
+    let mut body = json!({
+        "source": "funnelswift",
+        "source_tenant_id": tenant_id.to_string(),
+        "tag": { "name": tag_name, "plan_slug": plan_slug },
+        "contact": {
+            "email": contact.email,
+            "first_name": contact.first_name,
+            "last_name": contact.last_name,
+            "company": contact.company,
+            "phone": contact.phone,
+        },
+        "idempotency_key": idempotency_key,
+    });
+    if let Some(domain) = contact.website.as_deref() {
+        body["domain"] = json!(domain);
+    }
+    body
 }
 
 /// Execute one attempt: record it, call the target app, record what really happened.
@@ -271,19 +319,13 @@ async fn provision_one(state: &AppState, req: &ProvisionRequest, contact: &Conta
         return;
     };
 
-    let body = json!({
-        "source": "funnelswift",
-        "source_tenant_id": req.tenant_id.to_string(),
-        "tag": { "name": req.tag_name, "plan_slug": req.plan_slug },
-        "contact": {
-            "email": contact.email,
-            "first_name": contact.first_name,
-            "last_name": contact.last_name,
-            "company": contact.company,
-            "phone": contact.phone,
-        },
-        "idempotency_key": idempotency_key,
-    });
+    let body = provision_body(
+        req.tenant_id,
+        &req.tag_name,
+        req.plan_slug.as_deref(),
+        contact,
+        &idempotency_key,
+    );
 
     let url = format!("{base}/api/v1/internal/provision-free-account");
     let resp = reqwest::Client::new()
@@ -389,4 +431,68 @@ pub async fn history_for_lead(
     .bind(lead_id)
     .fetch_all(pool)
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contact_with(website: Option<&str>) -> Contact {
+        Contact {
+            email: "ada@example.com".to_string(),
+            first_name: "Ada".to_string(),
+            last_name: "Lovelace".to_string(),
+            company: Some("Analytical Engines".to_string()),
+            phone: None,
+            website: website.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn provision_body_sends_the_business_domain_at_the_top_level() {
+        let tenant = Uuid::new_v4();
+        let body = provision_body(
+            tenant,
+            "ADASwift — Free",
+            Some("free"),
+            &contact_with(Some("example.com")),
+            "lead:adaswift",
+        );
+        // The domain rides at the TOP LEVEL, not inside `contact`.
+        assert_eq!(body.get("domain"), Some(&json!("example.com")));
+        assert_eq!(body.get("source"), Some(&json!("funnelswift")));
+        assert_eq!(
+            body.get("source_tenant_id"),
+            Some(&json!(tenant.to_string()))
+        );
+        assert_eq!(body.get("idempotency_key"), Some(&json!("lead:adaswift")));
+        assert_eq!(
+            body.get("contact").and_then(|c| c.get("email")),
+            Some(&json!("ada@example.com"))
+        );
+        assert!(body.get("contact").and_then(|c| c.get("domain")).is_none());
+
+        // A full URL is passed through unchanged (the sibling normalises it).
+        let body = provision_body(
+            tenant,
+            "ADASwift — Free",
+            None,
+            &contact_with(Some("https://example.com/shop")),
+            "lead:adaswift",
+        );
+        assert_eq!(body.get("domain"), Some(&json!("https://example.com/shop")));
+    }
+
+    #[test]
+    fn provision_body_omits_domain_when_the_lead_has_no_website() {
+        let body = provision_body(
+            Uuid::new_v4(),
+            "ADASwift — Free",
+            None,
+            &contact_with(None),
+            "lead:adaswift",
+        );
+        // No `domain` key at all — the tag must NOT block, the sibling asks on first sign-in.
+        assert!(body.get("domain").is_none());
+    }
 }
