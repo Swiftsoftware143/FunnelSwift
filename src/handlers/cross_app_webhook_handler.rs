@@ -130,25 +130,30 @@ pub async fn handle_conversion_webhook(
     }
 
     let mut affiliate: Option<(String, Option<f64>, Option<i32>)> = None;
-    if let Some(user_id) = created_by {
+    // PER-PRODUCT FIRST (kanban t_e54fd761, rules 2 & 4). The caller's `affiliate_id` is the
+    // referral-link affiliate for THIS product, captured by the sibling app at provision. It wins
+    // over the lead's originator so a person referred to a second product by a second affiliate
+    // credits THAT affiliate for THAT product — an affiliate for app A takes no credit for app B.
+    if let Some(aid) = payload["affiliate_id"].as_str().filter(|s| !s.is_empty()) {
         affiliate = sqlx::query_as(
             "SELECT id, commission_rate::float8, attribution_window_months FROM affiliates
-             WHERE user_id = $1 AND is_active = true LIMIT 1",
+             WHERE id = $1 AND is_active = true LIMIT 1",
         )
-        .bind(user_id)
+        .bind(aid)
         .fetch_optional(&state.pool)
         .await?;
     }
     if affiliate.is_none() {
-        // Direct fallback: the caller sends the affiliate id it captured from the referral
-        // link. Honoured only if that affiliate exists here — an unknown id must not reach
-        // the NOT NULL / FK on affiliate_commissions.
-        if let Some(aid) = payload["affiliate_id"].as_str().filter(|s| !s.is_empty()) {
+        // Person-level fallback: the permanent fleet link leads.created_by -> affiliates.user_id
+        // (the affiliate who captured the lead, used when the referral cookie is gone and no
+        // affiliate_id was recorded at provision). Honoured only if that affiliate exists here —
+        // an unknown id must not reach the NOT NULL / FK on affiliate_commissions.
+        if let Some(user_id) = created_by {
             affiliate = sqlx::query_as(
                 "SELECT id, commission_rate::float8, attribution_window_months FROM affiliates
-                 WHERE id = $1 AND is_active = true LIMIT 1",
+                 WHERE user_id = $1 AND is_active = true LIMIT 1",
             )
-            .bind(aid)
+            .bind(user_id)
             .fetch_optional(&state.pool)
             .await?;
         }
@@ -156,7 +161,7 @@ pub async fn handle_conversion_webhook(
     // The stored rate is deliberately ignored from here on: it is one input among several, and
     // `crate::commission::resolve` is the only thing allowed to decide. Kept in the SELECT so the
     // affiliate lookup itself is unchanged.
-    let Some((affiliate_id, _stored_rate, affiliate_window)) = affiliate else {
+    let Some((mut affiliate_id, _stored_rate, mut affiliate_window)) = affiliate else {
         // Nothing was written, so this cannot be a 2xx: a false receipt is what this card is
         // about. The senders are fire-and-forget, so the log line is their only trace.
         tracing::warn!(
@@ -197,6 +202,41 @@ pub async fn handle_conversion_webhook(
         product_id =
             crate::affiliate_products::resolve_active_by_source_app(&state.pool, source_app, hint)
                 .await?;
+    }
+
+    // ── (person, product) attribution — first touch wins, the money event carries THAT product's
+    // affiliate (kanban t_e54fd761, rules 2 & 4). ──────────────────────────────────────────────
+    if let (Some(lid), Some(pid)) = (lead_id, product_id) {
+        // If this pair is already attributed, that affiliate is authoritative: a later affiliate
+        // for the same (person, product) is refused by never overwriting the first.
+        let stored: Option<(String, Option<i32>)> = sqlx::query_as(
+            "SELECT a.id, a.attribution_window_months
+               FROM affiliate_attributions aa
+               JOIN affiliates a ON a.id = aa.affiliate_id
+              WHERE aa.lead_id = $1 AND aa.product_id = $2 LIMIT 1",
+        )
+        .bind(lid)
+        .bind(pid)
+        .fetch_optional(&state.pool)
+        .await?;
+        if let Some((stored_id, stored_window)) = stored {
+            affiliate_id = stored_id;
+            affiliate_window = stored_window;
+        } else {
+            // First touch for this pair: record it. ON CONFLICT DO NOTHING keeps first-touch-wins
+            // structural even under a concurrent duplicate.
+            let _ = sqlx::query(
+                "INSERT INTO affiliate_attributions (lead_id, product_id, affiliate_id, tenant_id)
+                 VALUES ($1, $2, $3, COALESCE((SELECT tenant_id FROM leads WHERE id = $1),
+                                              (SELECT tenant_id FROM affiliates WHERE id = $3)))
+                 ON CONFLICT (lead_id, product_id) DO NOTHING",
+            )
+            .bind(lid)
+            .bind(pid)
+            .bind(&affiliate_id)
+            .execute(&state.pool)
+            .await?;
+        }
     }
 
     // THE rate. Before 2026-09-29 this line was `amount * rate.unwrap_or(0.0) / 100.0` reading only

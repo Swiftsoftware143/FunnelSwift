@@ -18,13 +18,15 @@ pub async fn affiliate_signup(
     let tenant_id = Uuid::parse_str(&auth.tenant_id)
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
 
-    // Idempotent: a user is an affiliate at most once per tenant.
-    let existing: Option<String> =
-        sqlx::query_scalar("SELECT id FROM affiliates WHERE email = $1 AND tenant_id = $2")
-            .bind(&auth.email)
-            .bind(tenant_id)
-            .fetch_optional(&state.pool)
-            .await?;
+    // Idempotent, GLOBALLY (kanban t_e54fd761, rule 3): one email is one affiliate — one row, one
+    // code — regardless of workspace. The global unique index `uniq_affiliates_normalized_email`
+    // backs this; the pre-check returns the SAME affiliate's 200 rather than minting a second row.
+    let existing: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM affiliates WHERE lower(btrim(email)) = lower(btrim($1)) LIMIT 1",
+    )
+    .bind(&auth.email)
+    .fetch_optional(&state.pool)
+    .await?;
     if let Some(id) = existing {
         return Ok((
             StatusCode::OK,

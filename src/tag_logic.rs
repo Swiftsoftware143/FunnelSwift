@@ -473,6 +473,22 @@ pub async fn attribute_affiliate_on_tags(
     .await?;
 
     for product_id in product_ids {
+        // ATTRIBUTION ON THE (PERSON, PRODUCT) PAIR (kanban t_e54fd761). This is the canonical
+        // record of WHO referred this person to THIS product — distinct from the commission ledger
+        // below, which is the money. First touch wins per pair: the unique (lead_id, product_id)
+        // index makes a later affiliate's write a no-op, so the affiliate credited for app A never
+        // bleeds into app B, and a later affiliate never overwrites the first on the same product.
+        let _ = sqlx::query(
+            "INSERT INTO affiliate_attributions (lead_id, product_id, affiliate_id, tenant_id)
+             VALUES ($1, $2, $3, (SELECT tenant_id FROM leads WHERE id = $1))
+             ON CONFLICT (lead_id, product_id) DO NOTHING",
+        )
+        .bind(lead_id)
+        .bind(product_id)
+        .bind(&affiliate_id)
+        .execute(pool)
+        .await?;
+
         // At most ONE commission row per (lead, product) — the row is never duplicated, and what
         // happens when the tag is applied AGAIN depends on the STATUS that row is already in
         // (kanban t_769b93ba):

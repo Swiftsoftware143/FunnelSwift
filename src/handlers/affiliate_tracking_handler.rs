@@ -292,7 +292,7 @@ pub async fn handle_affiliate_upgrade_event(
     .bind(user_id)
     .fetch_optional(&state.pool)
     .await?;
-    let Some((affiliate_id, rate, affiliate_window)) = affiliate else {
+    let Some((mut affiliate_id, mut rate, mut affiliate_window)) = affiliate else {
         return Ok(Json(json!({"status": "no-affiliate", "email": email})));
     };
 
@@ -305,6 +305,49 @@ pub async fn handle_affiliate_upgrade_event(
         Some(plan_name),
     )
     .await?;
+
+    // ── (person, product) attribution — first touch wins (kanban t_e54fd761, rule 4). ──────────
+    // The money event carries THAT product's affiliate: if this pair is already attributed (by the
+    // tag flow or a conversion webhook) that affiliate is authoritative over the lead's originator,
+    // so a person referred to a second product by a second affiliate credits THAT affiliate — never
+    // the first product's. Absent an attribution, the first touch is recorded and a later affiliate
+    // can never overwrite it (ON CONFLICT DO NOTHING on the unique (lead_id, product_id)).
+    if let Some(pid) = product_id {
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT a.id FROM affiliate_attributions aa
+              JOIN affiliates a ON a.id = aa.affiliate_id
+             WHERE aa.lead_id = $1 AND aa.product_id = $2 LIMIT 1",
+        )
+        .bind(lead_id)
+        .bind(pid)
+        .fetch_optional(&state.pool)
+        .await?;
+        if let Some(stored_id) = stored {
+            let row: Option<(String, Option<Decimal>, Option<i32>)> = sqlx::query_as(
+                "SELECT id, commission_rate, attribution_window_months FROM affiliates
+                  WHERE id = $1 AND is_active = true LIMIT 1",
+            )
+            .bind(&stored_id)
+            .fetch_optional(&state.pool)
+            .await?;
+            if let Some((sid, srate, swindow)) = row {
+                affiliate_id = sid;
+                rate = srate;
+                affiliate_window = swindow;
+            }
+        } else {
+            let _ = sqlx::query(
+                "INSERT INTO affiliate_attributions (lead_id, product_id, affiliate_id, tenant_id)
+                 VALUES ($1, $2, $3, (SELECT tenant_id FROM leads WHERE id = $1))
+                 ON CONFLICT (lead_id, product_id) DO NOTHING",
+            )
+            .bind(lead_id)
+            .bind(pid)
+            .bind(&affiliate_id)
+            .execute(&state.pool)
+            .await?;
+        }
+    }
 
     // Commission = the offer's own shape (kanban t_ef7052c9): a flat partner offer pays its flat
     // amount, everything else keeps the percentage maths in `commission_for`. The terms come back with

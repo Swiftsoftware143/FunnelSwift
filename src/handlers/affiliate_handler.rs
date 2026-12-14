@@ -186,20 +186,21 @@ pub async fn create_affiliate(
         }
     }
 
-    // Check for duplicate email within tenant
+    // ONE AFFILIATE PER EMAIL (kanban t_e54fd761, rule 3). The same address is the same affiliate
+    // EVERYWHERE — not per workspace — so a person who is already an affiliate is never minted a
+    // second row (and a second code). The global unique index `uniq_affiliates_normalized_email`
+    // backs this; the pre-check answers a clean 400 instead of a raw sqlx unique violation.
     if !email.is_empty() {
-        let existing: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM affiliates WHERE email = $1 AND tenant_id = $2)",
+        let existing: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM affiliates WHERE lower(btrim(email)) = lower(btrim($1)) LIMIT 1",
         )
         .bind(&email)
-        .bind(tenant_id)
-        .fetch_one(&state.pool)
-        .await
-        .unwrap_or(false);
+        .fetch_optional(&state.pool)
+        .await?;
 
-        if existing {
+        if existing.is_some() {
             return Err(AppError::BadRequest(format!(
-                "An affiliate with email '{}' already exists in this workspace",
+                "An affiliate with email '{}' already exists. One email is one affiliate — the same person keeps one account and one code.",
                 email
             )));
         }
