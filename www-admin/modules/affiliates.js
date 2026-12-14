@@ -96,6 +96,16 @@ async function renderAffiliates() {
   try { attSet = await api('/admin/affiliate-attribution-settings'); } catch (e) { attSet = null; }
   const currentWindow = (attSet && attSet.window_months != null) ? attSet.window_months : '';
 
+  // PRODUCT REQUEST APPROVAL (kanban t_3b0c3ad3): an affiliate's product selection is a request.
+  // Auto-approve approves it instantly; manual holds it here until the operator approves/rejects.
+  let prodReq = null;
+  try { prodReq = await api('/admin/affiliate-product-requests'); } catch (e) { prodReq = null; }
+  const prodRequests = (prodReq && prodReq.requests) || [];
+  const pendingRequests = prodRequests.filter(r => r.status === 'pending');
+  let prodApproval = null;
+  try { prodApproval = await api('/admin/affiliate-product-approval-settings'); } catch (e) { prodApproval = null; }
+  const autoApprove = !prodApproval || prodApproval.auto_approve !== false;
+
   const appRow = a => `<tr>
     <td><strong>${x(a.name || a.full_name || '-')}</strong><div style="font-size:12px;color:#64748b">${x(a.email || '-')}</div></td>
     <td>${x(a.tenant_name || '-')}</td>
@@ -156,6 +166,35 @@ async function renderAffiliates() {
     </div>
   </div>`;
 
+  const requestRow = r => `<tr>
+    <td><strong>${x(r.product_name || '-')}</strong><div style="font-size:11px;color:#64748b">${x(r.source_app || '')}</div></td>
+    <td><strong>${x(r.affiliate_name || '-')}</strong><div style="font-size:11px;color:#64748b">${x(r.affiliate_email || '-')}</div></td>
+    <td>${x(r.tenant_name || '-')}</td>
+    <td>${formatDate(r.requested_at)}</td>
+    <td style="white-space:nowrap">
+      <button class="btn btn-primary btn-xs" onclick="window._approveProductRequest('${x(r.id)}')">✓ Approve</button>
+      <button class="btn btn-danger btn-xs" onclick="window._rejectProductRequest('${x(r.id)}')">✕ Reject</button>
+    </td>
+  </tr>`;
+
+  const productRequestsCard = `<div class="card" style="margin-bottom:16px;border-color:#f59e0b">
+    <div class="card-header" style="padding:12px 16px"><h3 style="font-size:15px;font-weight:700">Product requests <span class="badge badge-yellow">${pendingRequests.length}</span></h3></div>
+    <div style="padding:12px 16px">
+      <p style="font-size:13px;color:#64748b;margin:0 0 10px">An affiliate's product selection is a request. <b>Auto-approve</b> approves it instantly; <b>Manual</b> holds every request here until you approve or reject it.</p>
+      <label style="font-size:12px;color:#64748b">Approval mode</label>
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px">
+        <select id="aff-prod-approval" class="input" style="flex:1">
+          <option value="auto"${autoApprove ? ' selected' : ''}>Auto-approve requests</option>
+          <option value="manual"${autoApprove ? '' : ' selected'}>Manual — I approve each request</option>
+        </select>
+        <button class="btn btn-primary btn-sm" onclick="window._saveProductApproval()">Save</button>
+      </div>
+      ${pendingRequests.length
+        ? `<div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th>Affiliate</th><th>Workspace</th><th>Requested</th><th>Decision</th></tr></thead><tbody>${pendingRequests.map(requestRow).join('')}</tbody></table></div>`
+        : `<div class="empty" style="padding:16px"><div class="title">No product requests waiting</div><div class="desc">${autoApprove ? 'With auto-approve on, every request is approved instantly.' : 'When an affiliate requests a product, it lands here for a one-click approve or reject.'}</div></div>`}
+    </div>
+  </div>`;
+
   return `<div>
     <div class="card-header" style="padding:0;margin-bottom:20px">
       <h1 style="font-size:22px;font-weight:700">Affiliates</h1>
@@ -166,6 +205,7 @@ async function renderAffiliates() {
     </div>
     ${settingsCard}
     ${attributionCard}
+    ${productRequestsCard}
     <div class="card" style="margin-bottom:16px;border-color:#f59e0b">
       <div class="card-header" style="padding:12px 16px"><h3 style="font-size:15px;font-weight:700">Applications awaiting review <span class="badge badge-yellow">${pending.length}</span></h3></div>
       ${pending.length
@@ -236,6 +276,35 @@ window._saveAttributionSettings = async function() {
   try {
     await api('/admin/affiliate-attribution-settings', { method: 'PUT', body: JSON.stringify({ window_months: window_months }) });
     showToast(window_months ? ('Attribution window set to ' + window_months + ' month(s).') : 'Attribution window set to lifetime.', 'success');
+  } catch(e) { showToast(e.message, 'error'); }
+  renderView();
+};
+
+window._saveProductApproval = async function() {
+  const sel = document.getElementById('aff-prod-approval');
+  if (!sel) return;
+  const auto_approve = sel.value !== 'manual';
+  try {
+    await api('/admin/affiliate-product-approval-settings', { method: 'PUT', body: JSON.stringify({ auto_approve: auto_approve }) });
+    showToast(auto_approve ? 'Product requests are now auto-approved.' : 'Product requests now wait for your approval.', 'success');
+  } catch(e) { showToast(e.message, 'error'); }
+  renderView();
+};
+
+window._approveProductRequest = async function(id) {
+  if (!confirm('Approve this product request? The affiliate can start promoting it.')) return;
+  try {
+    await api('/admin/affiliate-product-requests/' + encodeURIComponent(id) + '/approve', { method: 'POST' });
+    showToast('Product request approved.', 'success');
+  } catch(e) { showToast(e.message, 'error'); }
+  renderView();
+};
+
+window._rejectProductRequest = async function(id) {
+  if (!confirm('Reject this product request?')) return;
+  try {
+    await api('/admin/affiliate-product-requests/' + encodeURIComponent(id) + '/reject', { method: 'POST' });
+    showToast('Product request rejected.', 'success');
   } catch(e) { showToast(e.message, 'error'); }
   renderView();
 };

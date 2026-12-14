@@ -315,8 +315,8 @@ pub async fn create_lead(
         ),
         None => None,
     };
-    // The business domain (kanban t_74ce2031): optional, trims, and is NOT validated as a URL — a
-    // bare host or a full URL are both accepted (ADASwift normalises it). Empty stays None.
+    // The business domain (kanban t_74ce2031): optional, trimmed, and validated as a real website
+    // (a bare host or a full http(s) URL; a bare host is normalised to https://). Empty stays None.
     let website = match req
         .website
         .as_deref()
@@ -817,7 +817,21 @@ pub async fn update_lead(
     let email = req.email.clone().or(existing.email.clone());
     let phone = req.phone.clone().or(existing.phone.clone());
     let company = req.company.clone().or(existing.company.clone());
-    let website = req.website.clone().or(existing.website.clone());
+    // The business domain (kanban t_74ce2031): validated and normalised exactly like the create
+    // path (a bare host is promoted to https://, a non-domain is refused). Absent keeps the stored
+    // value; a present value is re-validated so the panel cannot store a non-website.
+    let website = match req
+        .website
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(
+            crate::security::lead_capture::check_website(raw)
+                .map_err(|s| AppError::UnprocessableEntity(s.to_string()))?,
+        ),
+        None => existing.website.clone(),
+    };
     let source = req.source.clone().or(existing.source.clone());
     // `Lead.status` decodes as Option since kanban t_d5da34d0 (the column is NULLABLE); the
     // resolved value is unchanged - request, else the stored value, else "active" - and this path

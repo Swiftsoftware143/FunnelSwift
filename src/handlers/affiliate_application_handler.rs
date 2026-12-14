@@ -394,3 +394,147 @@ pub async fn put_affiliate_attribution_settings(
 
     Ok(Json(json!({ "window_months": window })))
 }
+
+// ── AFFILIATE PRODUCT REQUEST DESK (kanban t_3b0c3ad3) ─────────────────────────────────────────
+// A product selection is a REQUEST now: the affiliate asks to promote a product, and — depending on
+// the auto-approve toggle — it is either instantly approved or held pending until the operator
+// approves or rejects it here. Same shape as the application desk: `auth.is_admin` only, the
+// `/api/v1/admin/...` prefix is already closed to API keys by the money boundary.
+
+/// GET /api/v1/admin/affiliate-product-approval-settings — the operator's auto-approve toggle.
+pub async fn get_product_approval_settings(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Value>> {
+    require_admin(&auth)?;
+    Ok(Json(json!({
+        "auto_approve": crate::commission::load_product_auto_approve(&state.pool).await,
+    })))
+}
+
+/// PUT /api/v1/admin/affiliate-product-approval-settings — flip auto-approve vs manual. Manual means
+/// a new product request lands `pending` and waits here; auto means it is approved instantly.
+pub async fn put_product_approval_settings(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> AppResult<Json<Value>> {
+    require_admin(&auth)?;
+    let auto_approve = match body.get("auto_approve") {
+        Some(Value::Bool(b)) => *b,
+        _ => {
+            return Err(AppError::BadRequest(
+                "auto_approve must be true or false".into(),
+            ))
+        }
+    };
+    crate::commission::save_product_auto_approve(&state.pool, auto_approve).await?;
+    Ok(Json(json!({ "auto_approve": auto_approve })))
+}
+
+/// GET /api/v1/admin/affiliate-product-requests — the operator's product-request desk: every current
+/// selection with its product and the affiliate who asked, pending first.
+pub async fn list_product_requests(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Value>> {
+    require_admin(&auth)?;
+    let rows = sqlx::query(
+        "SELECT s.id, s.product_id, s.affiliate_id, s.status, s.requested_at, s.decided_at, \
+                s.reviewed_by, p.name AS product_name, p.source_app, a.name AS affiliate_name, \
+                a.email AS affiliate_email, t.name AS tenant_name, u.email AS reviewer_email \
+           FROM affiliate_selections s \
+           JOIN affiliate_products p ON p.id = s.product_id \
+           JOIN affiliates a ON a.id = s.affiliate_id \
+           LEFT JOIN tenants t ON t.id = s.tenant_id \
+           LEFT JOIN users u ON u.id = s.reviewed_by \
+          WHERE s.is_active \
+          ORDER BY CASE s.status WHEN 'pending' THEN 0 ELSE 1 END, s.requested_at DESC",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let requests: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            json!({
+                "id": r.try_get::<Uuid, _>("id").ok().map(|v| v.to_string()),
+                "product_id": r.try_get::<Uuid, _>("product_id").ok().map(|v| v.to_string()),
+                "affiliate_id": r.try_get::<String, _>("affiliate_id").ok(),
+                "status": r.try_get::<String, _>("status").ok().unwrap_or_else(|| "approved".into()),
+                "requested_at": r.try_get::<chrono::DateTime<chrono::Utc>, _>("requested_at").ok(),
+                "decided_at": r.try_get::<chrono::DateTime<chrono::Utc>, _>("decided_at").ok(),
+                "reviewed_by": r.try_get::<Option<Uuid>, _>("reviewed_by").ok().flatten().map(|v| v.to_string()),
+                "product_name": r.try_get::<String, _>("product_name").ok(),
+                "source_app": r.try_get::<Option<String>, _>("source_app").ok().flatten(),
+                "affiliate_name": r.try_get::<String, _>("affiliate_name").ok(),
+                "affiliate_email": r.try_get::<String, _>("affiliate_email").ok(),
+                "tenant_name": r.try_get::<Option<String>, _>("tenant_name").ok().flatten(),
+                "reviewer_email": r.try_get::<Option<String>, _>("reviewer_email").ok().flatten(),
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "requests": requests })))
+}
+
+/// POST /api/v1/admin/affiliate-product-requests/:id/approve — approve a pending product request,
+/// recording who and when. The affiliate's picker then shows the product as selected.
+pub async fn approve_product_request(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<Value>> {
+    require_admin(&auth)?;
+    let reviewer: Option<Uuid> = Uuid::parse_str(&auth.user_id).ok();
+    let affected = sqlx::query(
+        "UPDATE affiliate_selections SET status = 'approved', reviewed_by = $2, decided_at = now(), \
+                is_active = true \
+          WHERE id = $1",
+    )
+    .bind(id)
+    .bind(reviewer)
+    .execute(&state.pool)
+    .await?
+    .rows_affected();
+
+    if affected == 0 {
+        return Err(AppError::NotFound("Product request not found".into()));
+    }
+
+    Ok(Json(json!({
+        "id": id.to_string(),
+        "approved": true,
+        "approved_by": reviewer.map(|v| v.to_string()),
+    })))
+}
+
+/// POST /api/v1/admin/affiliate-product-requests/:id/reject — reject a pending product request,
+/// recording who and when. The affiliate sees the product as rejected, never as selected.
+pub async fn reject_product_request(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<Value>> {
+    require_admin(&auth)?;
+    let reviewer: Option<Uuid> = Uuid::parse_str(&auth.user_id).ok();
+    let affected = sqlx::query(
+        "UPDATE affiliate_selections SET status = 'rejected', reviewed_by = $2, decided_at = now() \
+          WHERE id = $1",
+    )
+    .bind(id)
+    .bind(reviewer)
+    .execute(&state.pool)
+    .await?
+    .rows_affected();
+
+    if affected == 0 {
+        return Err(AppError::NotFound("Product request not found".into()));
+    }
+
+    Ok(Json(json!({
+        "id": id.to_string(),
+        "rejected": true,
+        "rejected_by": reviewer.map(|v| v.to_string()),
+    })))
+}

@@ -491,6 +491,40 @@ pub async fn save_attribution_window_months(
     Ok(())
 }
 
+/// The `system_settings` key holding the affiliate product-request auto-approve toggle
+/// (kanban t_3b0c3ad3): `{"auto_approve": bool}`. Platform-level, like the attribution window.
+pub const AFFILIATE_PRODUCT_APPROVAL_SETTINGS_KEY: &str = "affiliate_product_approval";
+
+/// Is product selection auto-approved, or held pending for an admin? Absent/never-saved = `true`
+/// (auto-approve), so an existing affiliate who picks products keeps today's instant behaviour
+/// until the admin flips the toggle to manual.
+pub async fn load_product_auto_approve(db: &PgPool) -> bool {
+    let raw: Option<serde_json::Value> =
+        sqlx::query_scalar("SELECT value FROM system_settings WHERE key = $1")
+            .bind(AFFILIATE_PRODUCT_APPROVAL_SETTINGS_KEY)
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+    raw.and_then(|v| v.get("auto_approve").and_then(serde_json::Value::as_bool))
+        .unwrap_or(true)
+}
+
+/// Persist the operator's auto-approve toggle.
+pub async fn save_product_auto_approve(db: &PgPool, auto_approve: bool) -> Result<(), sqlx::Error> {
+    let value = serde_json::json!({ "auto_approve": auto_approve });
+    sqlx::query(
+        "INSERT INTO system_settings (id, key, value) VALUES ($1, $2, $3)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
+    )
+    .bind(Uuid::new_v4())
+    .bind(AFFILIATE_PRODUCT_APPROVAL_SETTINGS_KEY)
+    .bind(&value)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// The JSON shape of a rate/amount for the console. `Decimal` is exact on the money path; this is
 /// only for payloads that must keep emitting a JSON *number* — rust_decimal's default serde emits a
 /// string — so the console keeps reading the same shape the old `f64` code produced.

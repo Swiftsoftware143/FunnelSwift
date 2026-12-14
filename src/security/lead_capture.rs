@@ -17,6 +17,7 @@ pub const PHONE_SENTENCE: &str =
 pub const NAME_SENTENCE: &str = "Please enter your name.";
 pub const BUSINESS_SENTENCE: &str = "Please shorten the business name.";
 pub const WEBSITE_SENTENCE: &str = "Please shorten the website address.";
+pub const WEBSITE_INVALID_SENTENCE: &str = "Please enter a website address like example.com.";
 
 pub const NAME_MAX_CHARS: usize = 100;
 pub const BUSINESS_MAX_CHARS: usize = 200;
@@ -223,15 +224,35 @@ pub fn check_business(raw: &str) -> Result<String, &'static str> {
     Ok(value)
 }
 
-/// A website (business domain): optional, ≤ 2048 chars, control characters stripped. Empty is
-/// legal — a lead with no website must still mint its account. The value is NOT validated as a URL:
-/// a bare host or a full URL are both accepted, and ADASwift normalises it.
+/// A website (business domain): optional, ≤ 2048 chars, control characters stripped, and it MUST be a
+/// real website. Accepted shapes: a bare host (`example.com`, optionally with a path) or a full
+/// `http://`/`https://` URL. The host is letters/digits/dots/hyphens with a dotted alphabetic TLD
+/// ≥ 2 chars, so `javascript:`/`data:`/anything without a real host is refused. A bare host is
+/// normalised to `https://`. Empty is legal — a lead with no website must still mint its account.
 pub fn check_website(raw: &str) -> Result<String, &'static str> {
     let value = clean_text(raw);
+    if value.is_empty() {
+        return Ok(value);
+    }
     if value.chars().count() > WEBSITE_MAX_CHARS {
         return Err(WEBSITE_SENTENCE);
     }
-    Ok(value)
+    let lower = value.to_ascii_lowercase();
+    // A full http(s) URL keeps its scheme and body; the body must still be a real host (+ path).
+    if let Some(rest) = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+    {
+        crate::card_blocks::bare_host_url(rest)
+            .map(|_| value)
+            .ok_or(WEBSITE_INVALID_SENTENCE)
+    } else {
+        // A bare host is promoted to https://; the host must be letters/digits/dots/hyphens with a
+        // dotted alphabetic TLD, so `javascript:alert(1)` / `data:` / `not a website` can never pass.
+        crate::card_blocks::bare_host_url(&value)
+            .map(|_| format!("https://{value}"))
+            .ok_or(WEBSITE_INVALID_SENTENCE)
+    }
 }
 
 fn bound(s: String, n: usize) -> String {
@@ -419,18 +440,43 @@ mod tests {
     }
 
     #[test]
-    fn website_is_optional_and_unvalidated_but_bounded() {
-        // A bare host or a full URL are both accepted; ADASwift normalises them.
-        assert_eq!(check_website("example.com").unwrap(), "example.com");
+    fn website_accepts_a_real_domain_and_refuses_everything_else() {
+        // A bare host is normalised to https://; a full URL keeps its scheme.
+        assert_eq!(check_website("example.com").unwrap(), "https://example.com");
         assert_eq!(
             check_website("  https://example.com/shop  ").unwrap(),
             "https://example.com/shop"
         );
+        assert_eq!(
+            check_website("http://example.com").unwrap(),
+            "http://example.com"
+        );
         assert_eq!(check_website("").unwrap(), "");
+        // Not a domain: no dotted alphabetic TLD.
+        assert_eq!(
+            check_website("not a website"),
+            Err(WEBSITE_INVALID_SENTENCE)
+        );
+        assert_eq!(
+            check_website("javascript:alert(1)"),
+            Err(WEBSITE_INVALID_SENTENCE)
+        );
+        assert_eq!(
+            check_website("data:text/html,x"),
+            Err(WEBSITE_INVALID_SENTENCE)
+        );
+        assert_eq!(check_website("example"), Err(WEBSITE_INVALID_SENTENCE));
+        // A one-letter TLD is refused; a dotted alphabetic TLD ≥ 2 is accepted.
+        assert_eq!(check_website("example.c"), Err(WEBSITE_INVALID_SENTENCE));
+        assert_eq!(
+            check_website("sub.example.co.uk").unwrap(),
+            "https://sub.example.co.uk"
+        );
+        // Length is still bounded by the sentence.
         let long = "a".repeat(2049);
         assert_eq!(check_website(&long), Err(WEBSITE_SENTENCE));
-        let ok = "a".repeat(2048);
-        assert_eq!(check_website(&ok).unwrap(), ok);
+        let ok = format!("{}.com", "a".repeat(2044));
+        assert_eq!(check_website(&ok).unwrap(), format!("https://{ok}"));
     }
 
     #[test]
@@ -517,9 +563,11 @@ mod tests {
         assert_eq!(h.website.as_deref(), Some("https://example.com"));
         assert!(!h.custom_fields.contains_key("website"));
 
-        // With no reserved key, a bare "website" label IS the domain.
+        // With no reserved key, a bare "website" label IS the domain, normalised to https://.
+        let body: serde_json::Map<String, Value> =
+            serde_json::Map::from_iter([("website".to_string(), json!("example.com"))]);
         let h = harvest(&body, &[]).unwrap();
-        assert_eq!(h.website.as_deref(), Some("spam"));
+        assert_eq!(h.website.as_deref(), Some("https://example.com"));
     }
 
     #[test]

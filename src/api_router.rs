@@ -654,6 +654,25 @@ pub fn create_router(
             get(affiliate_application_handler::get_affiliate_attribution_settings)
                 .put(affiliate_application_handler::put_affiliate_attribution_settings),
         )
+        // The operator's product-request desk (kanban t_3b0c3ad3): a product selection is a request
+        // now, so the admin flips auto-approve vs manual and approves/rejects pending requests.
+        .route(
+            "/api/v1/admin/affiliate-product-approval-settings",
+            get(affiliate_application_handler::get_product_approval_settings)
+                .put(affiliate_application_handler::put_product_approval_settings),
+        )
+        .route(
+            "/api/v1/admin/affiliate-product-requests",
+            get(affiliate_application_handler::list_product_requests),
+        )
+        .route(
+            "/api/v1/admin/affiliate-product-requests/:id/approve",
+            post(affiliate_application_handler::approve_product_request),
+        )
+        .route(
+            "/api/v1/admin/affiliate-product-requests/:id/reject",
+            post(affiliate_application_handler::reject_product_request),
+        )
         // The operator's two books, exactly as the affiliate sees theirs (kanban t_ef7052c9). A payout
         // run is reconciled per book, because a partner offer's money is funded by the partner.
         .route(

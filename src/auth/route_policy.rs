@@ -792,7 +792,14 @@ mod tests {
             // from the router, not derived.
             // 298 mounts, 298 unique, 273 on the API surface, 32 public, 3 internal, 238 private,
             // 25 served.
-            (298, 298, 273, 32, 3, 238, 25),
+            // 2026-12-14 (kanban t_3b0c3ad3, affiliate product request/approval): +4 mounted API
+            // routes, all PRIVATE — `GET|PUT /api/v1/admin/affiliate-product-approval-settings`
+            // (the operator flips auto-approve vs manual), `GET /api/v1/admin/affiliate-product-requests`
+            // (the request desk), `POST .../:id/approve` and `POST .../:id/reject`. Every verb is a
+            // console action behind `auth.is_admin` on the `/api/v1/admin/affiliate` prefix, so all
+            // four belong in `private`: 302 mounts, 302 unique, 277 on the API surface, 32 public,
+            // 3 internal, 242 private, 25 served.
+            (302, 302, 277, 32, 3, 242, 25),
             "the census in the module docs no longer matches the router"
         );
     }

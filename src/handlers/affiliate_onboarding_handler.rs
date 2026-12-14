@@ -200,6 +200,7 @@ struct PromoteRow {
     tag_name: Option<String>,
     source_app: Option<String>,
     selected: bool,
+    selection_status: Option<String>,
     plan_app: Option<String>,
     plan_slug: Option<String>,
     plan_id: Option<Uuid>,
@@ -214,6 +215,14 @@ struct PromoteRow {
     instructions_md: Option<String>,
     payout_method_note: Option<String>,
     owed_by: Option<String>,
+}
+
+/// Is this product the ADASwift offer (its tag provisions an ADASwift account)? ADASwift is the one
+/// fleet product whose tag requires the lead's business domain, so the picker carries a note for it.
+fn is_adaswift(r: &PromoteRow) -> bool {
+    let app = r.plan_app.as_deref().or(r.source_app.as_deref());
+    app.map(|a| a.eq_ignore_ascii_case("adaswift"))
+        .unwrap_or(false)
 }
 
 /// The products an affiliate may promote, each with its tag and whether this affiliate chose it.
@@ -233,7 +242,8 @@ pub async fn promotable_products(
     let rows: Vec<PromoteRow> = sqlx::query_as(
         "SELECT p.id, p.name, p.price::float8, p.default_commission_rate::float8, \
                 p.system_tag_id, t.name AS tag_name, p.source_app, \
-                COALESCE(s.is_active, false) AS selected, \
+                COALESCE(s.is_active AND COALESCE(s.status, 'approved') = 'approved', false) AS selected, \
+                s.status AS selection_status, \
                 COALESCE(t.source_app, p.source_app) AS plan_app, t.plan_slug, t.plan_id, \
                 COALESCE(pl.name, t.plan_slug) AS plan_name, \
                 p.product_origin, COALESCE(p.status, 'live') AS status, \
@@ -246,7 +256,7 @@ pub async fn promotable_products(
          LEFT JOIN tags t ON t.id = p.system_tag_id \
          LEFT JOIN plans pl ON pl.id = t.plan_id \
          LEFT JOIN affiliate_selections s \
-                ON s.product_id = p.id AND s.affiliate_id = $2 \
+                ON s.product_id = p.id AND s.affiliate_id = $2 AND s.is_active \
          WHERE p.is_active IS NOT FALSE \
            AND (p.tenant_id IS NULL OR p.tenant_id = $1 OR p.tenant_id = $3) \
          ORDER BY p.name ASC",
@@ -273,6 +283,16 @@ pub async fn promotable_products(
                 "tag_name": r.tag_name,
                 "source_app": r.source_app,
                 "selected": r.selected,
+                // The request state of this affiliate's selection (kanban t_3b0c3ad3): null when
+                // they have not chosen this product, else 'pending' / 'approved' / 'rejected'.
+                "selection_status": r.selection_status,
+                // ADASwift requires a business domain (kanban t_3b0c3ad3): tell the affiliate the
+                // lead's website will be collected, and that a lead with no website is never blocked.
+                "domain_note": if is_adaswift(r) {
+                    Some("Promoting ADASwift collects each lead's business website. A lead with no website is never blocked — ADASwift's own account screen asks for it on first sign-in.")
+                } else {
+                    None
+                },
                 // ── the tag's FREE PLAN ──────────────────────────────────────────────────────
                 // David: "each tag should connect to their free plan". For a sibling app the plan
                 // lives in that app's own database, so it is named by (app, slug); for FunnelSwift's
@@ -314,6 +334,8 @@ pub async fn promotable_products(
     Ok(Json(json!({
         "is_affiliate": affiliate_id.is_some(),
         "affiliate_id": affiliate_id,
+        // Whether a new product request is instantly approved or held pending (kanban t_3b0c3ad3).
+        "auto_approve": crate::commission::load_product_auto_approve(&state.pool).await,
         "products": items,
     })))
 }
@@ -324,6 +346,10 @@ pub struct SelectProductsRequest {
 }
 
 /// **Replace** this affiliate's selection — the picker is a set of ticks, so unticking must remove.
+///
+/// This is now a REQUEST, not an instant write (kanban t_3b0c3ad3): each product lands as `approved`
+/// when the programme auto-approves, or `pending` when the admin set manual approval. The row's
+/// `status` is what the admin approves/rejects and what the picker's `selected` flag reads.
 pub async fn select_products(
     auth: AuthUser,
     State(state): State<AppState>,
@@ -339,6 +365,10 @@ pub async fn select_products(
         ));
     };
 
+    // The programme-wide toggle decides whether this request is instant (auto) or held (manual).
+    let auto_approve = crate::commission::load_product_auto_approve(&state.pool).await;
+    let status = if auto_approve { "approved" } else { "pending" };
+
     let mut tx = state.pool.begin().await?;
     sqlx::query("UPDATE affiliate_selections SET is_active = false WHERE affiliate_id = $1")
         .bind(&affiliate_id)
@@ -348,18 +378,24 @@ pub async fn select_products(
     let mut selected = 0usize;
     for pid in &req.product_ids {
         // ON CONFLICT needs the partial unique index to be inferable, so the conflict target names
-        // the columns and the same predicate as the index.
+        // the columns and the same predicate as the index. A re-request overwrites the previous
+        // state: the row becomes active again with a fresh requested_at and (if manual) pending.
         sqlx::query(
-            "INSERT INTO affiliate_selections (id, tenant_id, product_id, affiliate_id, is_active, code) \
-             VALUES ($1, $2, $3, $4, true, $5) \
+            "INSERT INTO affiliate_selections \
+                    (id, tenant_id, product_id, affiliate_id, is_active, code, status, requested_at, decided_at, reviewed_by) \
+             VALUES ($1, $2, $3, $4, true, $5, $6, NOW(), \
+                     CASE WHEN $6 = 'approved' THEN NOW() ELSE NULL END, NULL) \
              ON CONFLICT (affiliate_id, product_id) WHERE affiliate_id IS NOT NULL \
-             DO UPDATE SET is_active = true",
+             DO UPDATE SET is_active = true, status = EXCLUDED.status, requested_at = NOW(), \
+                           decided_at = CASE WHEN EXCLUDED.status = 'approved' THEN NOW() ELSE NULL END, \
+                           reviewed_by = NULL",
         )
         .bind(Uuid::new_v4())
         .bind(tenant_id)
         .bind(pid)
         .bind(&affiliate_id)
         .bind(format!("{affiliate_id}-{}", &pid.to_string()[..8]))
+        .bind(status)
         .execute(&mut *tx)
         .await?;
         selected += 1;
@@ -369,7 +405,13 @@ pub async fn select_products(
     Ok(Json(json!({
         "affiliate_id": affiliate_id,
         "selected": selected,
-        "message": "Your promoted products were updated",
+        "auto_approve": auto_approve,
+        "pending": if auto_approve { 0 } else { selected },
+        "message": if auto_approve {
+            "Your promoted products were updated"
+        } else {
+            "Your request was submitted — it will appear once an admin approves it"
+        },
     })))
 }
 

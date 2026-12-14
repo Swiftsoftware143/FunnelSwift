@@ -177,7 +177,10 @@ pub fn safe_url(raw: &str) -> Option<String> {
 /// `"zaarhub.com/palm-bay"` → `Some("https://zaarhub.com/palm-bay")`, `None` for anything that is not
 /// provably a hostname + optional path. The host part must be letters/digits/dots/hyphens with a
 /// dotted alphabetic suffix, so `javascript:alert(1)` and `data:text/html,…` can never qualify.
-fn bare_host_url(t: &str) -> Option<String> {
+///
+/// `pub` because the lead-capture website validator reuses this exact shape (a bare host or an
+/// `http(s)` body must be a real host — letters/digits/dots/hyphens with a dotted alphabetic TLD).
+pub fn bare_host_url(t: &str) -> Option<String> {
     let host = t.split(['/', '?', '#']).next().unwrap_or("");
     if host.is_empty() || !host.contains('.') || host != host.trim() {
         return None;

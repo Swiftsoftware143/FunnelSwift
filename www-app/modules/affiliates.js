@@ -129,13 +129,24 @@ function LMA(){
       if(!ps.length){h+='<tr><td colspan="7" style="opacity:.7">No products are available to promote yet.</td></tr>';}
       ps.forEach(function(p){
         var plan=(p.plan_name||p.plan_slug||"\u2014");
-        h+='<tr><td><input type="checkbox" class="aff-pick" value="'+X(p.id)+'"'+(p.selected?" checked":"")+'></td>'
-          +'<td>'+X(p.name)+'</td>'
+        var st=p.selection_status||"";
+        var pending=(st==="pending");
+        var rejected=(st==="rejected");
+        // A pending request reads as a checked-but-disabled tick so it can't be un-ticked while it
+        // waits; a rejected request is unchecked with a badge. Both still show the status plainly.
+        var tick='<input type="checkbox" class="aff-pick" value="'+X(p.id)+'"'+(p.selected?" checked":"")+(pending?" checked disabled":"")+'>';
+        var statusBadge=pending?' <span class="badge" style="background:#f59e0b;color:#fff">pending approval</span>'
+          :rejected?' <span class="badge" style="background:#dc2626;color:#fff">rejected</span>':'';
+        var note=p.domain_note?'<div style="font-size:12px;color:#64748b;margin-top:3px">'+X(p.domain_note)+'</div>':'';
+        // Remove/Cancel: an approved selection can be removed, a pending request can be cancelled.
+        var rm=(p.selected||pending)?'<button type="button" class="btn" data-aff-remove="'+X(p.id)+'">'+(pending?"Cancel":"Remove")+'</button>':'';
+        h+='<tr><td>'+tick+'</td>'
+          +'<td>'+X(p.name)+statusBadge+note+'</td>'
           +'<td>'+shelfBadge(p)+'</td>'
           +'<td>'+X(plan)+(p.connected_to_plan?' <span class="badge bb">free</span>':' <span class="badge" style="background:#7f1d1d;color:#fff">no plan</span>')+'</td>'
           +'<td>'+commissionText(p)+'</td>'
           +'<td>'+(p.has_tag?X(p.tag_name||""):'<em>no tag \u2014 cannot be credited</em>')+'</td>'
-          +'<td class="aff-rm" style="text-align:right">'+(p.selected?'<button type="button" class="btn" data-aff-remove="'+X(p.id)+'">Remove</button>':'')+'</td></tr>';
+          +'<td class="aff-rm" style="text-align:right">'+rm+'</td></tr>';
       });
       h+='</tbody></table><div style="margin-top:12px"><button class="btn btn-p" onclick="affSave()">Save</button> <span id="aff-saved" style="opacity:.8"></span></div></div>';
       h+='<div class="card" style="margin-top:14px"><h3>Product links</h3>'
@@ -433,7 +444,11 @@ function affRemove(id, btn){
 function affSave(){
   var ids=[]; document.querySelectorAll(".aff-pick").forEach(function(cb){if(cb.checked)ids.push(cb.value);});
   api("/api/v1/affiliate/promotable-products/select",{method:"POST",body:JSON.stringify({product_ids:ids})})
-    .then(function(r){var s=$("aff-saved");if(s)s.textContent="Saved \u2014 you are promoting "+((r&&r.selected)!=null?r.selected:ids.length)+" product(s).";})
+    .then(function(r){
+      var s=$("aff-saved");if(s)s.textContent=(r&&r.message)?r.message:"Saved.";
+      // Manual approval: re-render so the just-submitted products show their "pending approval" badge.
+      if(r&&r.pending&&r.pending>0&&typeof LMA==="function"){LMA();}
+    })
     .catch(function(e){alert((e&&e.message)||"Could not save.");});
 }
 // (kanban t_5a3c2d9c) RK()/CK()/GK() were the "Your API Key" Show / Copy / Generate controls.
