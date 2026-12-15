@@ -887,3 +887,102 @@ pub async fn handle_web_to_lead(
         })),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mapping(presentation: &str, extra: &[(&str, &str)]) -> Value {
+        let mut m = serde_json::Map::new();
+        m.insert("presentation".into(), json!(presentation));
+        m.insert("form_title".into(), json!("Get the guide"));
+        for (k, v) in extra {
+            m.insert((*k).into(), json!(*v));
+        }
+        Value::Object(m)
+    }
+
+    #[test]
+    fn embed_builds_every_presentation_and_posts_only_to_funnelswift() {
+        let id = Uuid::new_v4();
+        let pk = Uuid::new_v4();
+        let thanks = "\"Thanks\"".to_string();
+        let redirect = String::new();
+
+        let inline = build_embed_code(&id, &pk, &mapping("inline", &[]), &thanks, &redirect);
+        assert!(inline.contains("https://funnelswift.net/api/v1/web-to-lead"));
+        assert!(inline.contains("fetch(EP,{method:'POST'"));
+        assert!(
+            inline.contains("name=\"website\""),
+            "honeypot is in the form"
+        );
+        assert!(!inline.contains("api.country.is"));
+
+        let confirm = build_embed_code(
+            &id,
+            &pk,
+            &mapping("age_gate", &[("gate_mode", "confirm")]),
+            &thanks,
+            &redirect,
+        );
+        assert!(confirm.contains("You must be 21+ to enter"));
+        assert!(confirm.contains("googlebot"), "SEO bot is whitelisted");
+        assert!(confirm.contains("name=\"website\""));
+
+        let dob = build_embed_code(
+            &id,
+            &pk,
+            &mapping("age_gate", &[("gate_mode", "dob")]),
+            &thanks,
+            &redirect,
+        );
+        assert!(
+            dob.contains("computeAge"),
+            "DOB variant computes age client-side"
+        );
+        assert!(dob.contains("name=\"website\""));
+
+        let geo = build_embed_code(
+            &id,
+            &pk,
+            &mapping("age_gate", &[("gate_mode", "geo")]),
+            &thanks,
+            &redirect,
+        );
+        assert!(
+            geo.contains("api.country.is"),
+            "geo variant does the IP lookup"
+        );
+
+        let slide = build_embed_code(
+            &id,
+            &pk,
+            &mapping("slide_in", &[("slide_position", "bottom_left")]),
+            &thanks,
+            &redirect,
+        );
+        assert!(
+            slide.contains("sms_consent"),
+            "TCPA consent checkbox is present"
+        );
+        assert!(slide.contains("20000"), "20s idle trigger");
+        assert!(slide.contains("scrollHeight"), "50% scroll trigger");
+        assert!(
+            slide.contains("left:16px;bottom:16px"),
+            "position is honoured"
+        );
+
+        // The lead posts only to FunnelSwift's own door: exactly one POST, and no third-party hook.
+        for code in [&inline, &confirm, &dob, &geo, &slide] {
+            assert_eq!(
+                code.matches("method:'POST'").count(),
+                1,
+                "one POST in: {code}"
+            );
+            assert!(!code.contains("webhook"), "no webhook in: {code}");
+            assert!(!code.contains("zapier"), "no zapier in: {code}");
+            assert!(!code.contains("hooks.slack"), "no slack in: {code}");
+            assert!(code.contains("name=\"website\""), "honeypot in: {code}");
+        }
+    }
+}
