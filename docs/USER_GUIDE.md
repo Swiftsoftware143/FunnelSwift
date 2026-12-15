@@ -127,3 +127,23 @@ For the full, plain-language guide see **AFFILIATE_GUIDE.md**.
 
 ## Tags & Tag Groups
 Organize leads by categories. Tags can be grouped into: Source, Status, Events, Services, Engagement, Custom.
+
+## Legal Library
+
+Your legal text — campaign rules, privacy policy, terms of service, affiliate disclosure, GDPR
+notice and cookie consent — is stored **once** for your whole account, in **Library → Legal**.
+Every public page, lead form and email reads it automatically, so there is nothing to paste into
+each page.
+
+- **Store once, inherit** — new cards, forms and emails pick up your saved text automatically.
+- **One edit point** — change the default and every page and email that has not been changed
+  individually updates at once. No redeploy.
+- **An override if you need one** — a single card or form can carry its own text; everything else
+  keeps the account default.
+- **Who edits what** — the account owner sets the default. A team member can set their *own*
+  override, which applies to the pages they own and falls back to the default otherwise.
+- **At the point of use** — a visitor opens your legal text in a pop-up on the page, and the
+  cookie banner explains what cookies you use. Each document also has a link to its one shared
+  page you can hand out.
+
+New accounts start with sample text ready to edit — save it to make it yours.

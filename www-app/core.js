@@ -229,7 +229,7 @@ function $(id){return document.getElementById(id);}
 
 /* kanban t_619533e2 — the tab-title map, hoisted out of S() so the platform-only
    refusal still names the screen it refuses. */
-var TI={dashboard:"Dashboard",workspaces:"Workspaces",inbox:"Inbox",analytics:"Analytics",insights:"Insights",profile:"Profile",leads:"Leads",cards:"Kinetic Cards",tags:"Tags",tg:"Tag Groups",integrations:"Integrations",apr:"Products to Promote",ap:"Affiliate Products",tenants:"Tenants",affiliates:"Affiliates",payouts:"Affiliate Payouts",myaff:"My Affiliate",plans:"Plans",webhooks:"Webhooks",stags:"System Tags",sgroups:"System Tag Groups",mcp:"MCP",settings:"Settings","lead-stages":"Lead Stages",support:"Support",upgrade:"Upgrade Plan",allcards:"All Cards",seo:"SEO",afleads:"Affiliate Leads",wtl:"Lead Forms",tagrules:"Tag Automation"};
+var TI={dashboard:"Dashboard",workspaces:"Workspaces",inbox:"Inbox",analytics:"Analytics",insights:"Insights",profile:"Profile",leads:"Leads",cards:"Kinetic Cards",tags:"Tags",tg:"Tag Groups",integrations:"Integrations",apr:"Products to Promote",ap:"Affiliate Products",tenants:"Tenants",affiliates:"Affiliates",payouts:"Affiliate Payouts",myaff:"My Affiliate",plans:"Plans",webhooks:"Webhooks",stags:"System Tags",sgroups:"System Tag Groups",mcp:"MCP",settings:"Settings","lead-stages":"Lead Stages",support:"Support",upgrade:"Upgrade Plan",allcards:"All Cards",seo:"SEO",afleads:"Affiliate Leads",wtl:"Lead Forms",tagrules:"Tag Automation",playbooks:"Playbooks",compliance:"Compliance",donotmail:"Do Not Mail",legal:"Legal"};
 /* kanban t_619533e2 — the tabs that are the PLATFORM operator's console. Each one's own route
    was measured REFUSING a non-admin token (/api/v1/admin/kinetic-cards, /tenants,
    /affiliate-payouts, /seo/settings -> 403; /plans and /affiliate-products are the platform price
@@ -328,6 +328,8 @@ function S(t){
   if(typeof LDNM==="function") L.donotmail=LDNM;
   /* Compliance (GDPR, kanban t_7addc695): same later-block hazard. */
   if(typeof LCOMP==="function") L.compliance=LCOMP;
+  /* Legal Library (fleet standard 2026-12-15): later <script> block, same hazard. */
+  if(typeof LLEGAL==="function") L.legal=LLEGAL;
   /* `LPU` lives in the separate upgrade.js and `LAFN` in a later <script> block, so both are
      resolved the same way as every other late renderer (measured 2026-11-24: blocking upgrade.js
      left the Upgrade pane on "Loading..." for ever with `LPU is not defined`). A renderer that is
@@ -344,6 +346,7 @@ function S(t){
       if(t==="tagrules"&&typeof LTR==="function"){ L.tagrules=LTR; LTR(); return; }
       if(t==="donotmail"&&typeof LDNM==="function"){ L.donotmail=LDNM; LDNM(); return; }
       if(t==="compliance"&&typeof LCOMP==="function"){ L.compliance=LCOMP; LCOMP(); return; }
+      if(t==="legal"&&typeof LLEGAL==="function"){ L.legal=LLEGAL; LLEGAL(); return; }
       if(t==="upgrade"&&typeof LPU==="function"){ LPU(); return; }
       if(t==="funnels"&&typeof LAFN==="function"){ LAFN(); return; }
       if(t==="workspaces"&&typeof LWSP==="function"){ L.workspaces=LWSP; LWSP(); return; }

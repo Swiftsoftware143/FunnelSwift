@@ -799,7 +799,13 @@ mod tests {
             // console action behind `auth.is_admin` on the `/api/v1/admin/affiliate` prefix, so all
             // four belong in `private`: 302 mounts, 302 unique, 277 on the API surface, 32 public,
             // 3 internal, 242 private, 25 served.
-            (302, 302, 277, 32, 3, 242, 25),
+            // 2026-12-15 (kanban t_f593586c, the account-level Legal Library): +2 mounted routes —
+            // one SERVED (`GET /legal/:slug`, the one shared legal page per doc kind, outside the
+            // `/api/` boundary like the card/funnel pages) and one PRIVATE
+            // (`GET|PUT /api/v1/legal-library`, the store-once library the tenant's session reads and
+            // writes). The public/internal buckets did NOT move. 304 mounts, 304 unique, 278 on the
+            // API surface, 32 public, 3 internal, 243 private, 26 served.
+            (304, 304, 278, 32, 3, 243, 26),
             "the census in the module docs no longer matches the router"
         );
     }
@@ -1039,6 +1045,7 @@ mod tests {
             "/k/some-slug",
             "/b/some-slug",
             "/funnel/some-slug",
+            "/legal/privacy",
             "/k/some-slug/lead",
             "/k/some-slug/unlock",
             "/card/0a1b2c3d/track",

@@ -41,6 +41,9 @@ pub mod insight_handler;
 // over the same `target_software` table as routing_handler, 0 rows, no dispatcher. See migration 088.
 pub mod kinetic_handler;
 pub mod lead_handler;
+// The ONE legal resolver + the account-level Legal Library (fleet standard 2026-12-15): store
+// once, inherit, per-item override, pop-up at point of use, one shared page per doc kind.
+pub mod legal_library;
 pub mod linkedin;
 // RETIRED (2026-11-10): `pub mod linkedin_auth_handler;` — three routes that stored nothing while
 // answering success (see the note at their old mount point in `api_router`). `linkedin_auths`

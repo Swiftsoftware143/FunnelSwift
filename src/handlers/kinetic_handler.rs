@@ -2784,7 +2784,7 @@ pub async fn render_card(
         // a claimed host answers only its own workspace's cards, and anything else is 404. The
         // fallback still applies where there is no scope at all (the product domain), which is the
         // only place it was ever meant to keep a printed link working.
-        "SELECT k.id, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.seo_title, k.seo_description, k.seo_image, k.seo_noindex, k.seo_keywords, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding, EXISTS(SELECT 1 FROM tenant_logos tl WHERE tl.tenant_id = k.tenant_id) AS has_logo FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active AND ($2::uuid IS NULL OR k.tenant_id = $2) ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
+        "SELECT k.id, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.user_id, k.legal_overrides, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.seo_title, k.seo_description, k.seo_image, k.seo_noindex, k.seo_keywords, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding, EXISTS(SELECT 1 FROM tenant_logos tl WHERE tl.tenant_id = k.tenant_id) AS has_logo FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active AND ($2::uuid IS NULL OR k.tenant_id = $2) ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
     )
     .bind(&slug)
     .bind(scope)
@@ -3400,6 +3400,23 @@ pub async fn render_card(
         .unwrap_or_default();
     let has_logo: bool = r.try_get::<bool, _>("has_logo").unwrap_or(false);
     let tenant_id: Option<Uuid> = r.try_get("tenant_id").ok();
+    // Legal Library (fleet standard 2026-12-15): the card's own override (legal_overrides jsonb) and
+    // its owner (user_id) feed the ONE resolver; the footer resolves at RUNTIME, so editing the
+    // account default updates every card that has not overridden it, with no redeploy.
+    let card_user_id: Option<Uuid> = r.try_get("user_id").ok().flatten();
+    let card_legal_overrides: Option<Value> = r.try_get("legal_overrides").ok().flatten();
+    let legal_footer = match tenant_id {
+        Some(tid) => {
+            crate::handlers::legal_library::legal_footer(
+                &state.pool,
+                tid,
+                card_legal_overrides.as_ref(),
+                card_user_id,
+            )
+            .await
+        }
+        None => String::new(),
+    };
     let account_logo = if has_logo {
         tenant_id
             .map(|t| format!("/api/v1/branding/logo/{t}"))
@@ -3631,7 +3648,7 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 </div>{blocks_section}
 <script>
 (function(){{try{{var c="{card_id_tracker}";if(!c||c.length<10)return;var a="https://funnelswift.net";var u=navigator.userAgent||"";if(/bot|crawler|spider/i.test(u))return;var s=(function(){{try{{var k="fs_sid",v=sessionStorage.getItem(k);if(!v){{v=Date.now().toString(36)+Math.random().toString(36).slice(2,10);sessionStorage.setItem(k,v)}}return v}}catch(e){{return""}}}})();function t(e,x){{var b={{event_type:e||"view",session_id:s.substring(0,64),user_agent:u.substring(0,500),referrer_url:document.referrer||"",device_type:screen.width<768?"mobile":screen.width<1024?"tablet":"desktop",screen_size:(screen.width||0)+"x"+(screen.height||0)}};var p=new URLSearchParams(location.search);["utm_source","utm_medium","utm_campaign","utm_content","utm_term"].forEach(function(k){{var v=p.get(k);if(v)b[k]=v}});if(x)Object.assign(b,x);try{{if(window.fetch){{fetch(a+"/card/"+c+"/track",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(b),keepalive:!0}});return}}}}catch(e){{}}var r=new XMLHttpRequest();r.open("POST",a+"/card/"+c+"/track",!0);r.setRequestHeader("Content-Type","application/json");r.send(JSON.stringify(b))}}setTimeout(function(){{t("view")}},100);var lv=0;document.addEventListener("visibilitychange",function(){{if(document.visibilityState==="hidden"&&!lv){{lv=1;t("leave")}}}});document.querySelectorAll("a[href]").forEach(function(e){{e.addEventListener("click",function(){{t("click",{{click_label:(e.textContent||"").trim().substring(0,100),click_url:e.getAttribute("href")||""}})}})}})}}catch(e){{}}}})();
-</script>{blocks_script}
+</script>{blocks_script}{legal_footer}
 </body>
 </html>"#,
         page_title_display = page_title_display,
@@ -3661,7 +3678,8 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
         blocks_css = blocks_css,
         blocks_script = blocks_script,
         branding_html = branding_html,
-        motion = motion
+        motion = motion,
+        legal_footer = legal_footer
     ))
     .into_response()
 }

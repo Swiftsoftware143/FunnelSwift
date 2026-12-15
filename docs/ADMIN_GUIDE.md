@@ -631,3 +631,44 @@ All 31 tags live today are System Tags (22 shared + 7 per-app Free + `Sold`/`Qua
 
 **Q: A product's tag link is stale — how do I stop it attributing?**
 Deactivate the product or clear its `system_tag_id`: both attribution readers resolve a product `WHERE is_active = true` only, so a retired product stops producing commissions.
+
+## Legal Library (account-level, fleet standard 2026-12-15)
+
+Each account (workspace/tenant) stores its legal text **once** and every surface inherits it at
+runtime — no copy-paste, no per-page duplication.
+
+**Doc kinds** (editable in the console's **Library → Legal** tab): `campaign_rules`, `privacy_policy`,
+`terms_of_service`, `affiliate_disclosure`, `gdpr_notice`, `cookie_consent`. (`reward_terms` is
+IncentiveSwift-only.) Each document has a `title`, a `body`, and an optional `ack_line` (the
+acknowledgement/consent sentence). `doc_key` is a free text key, so a new kind needs no migration.
+
+**Data model** — `legal_documents` (migration 189), keyed by `(tenant_id, doc_key)` for the account
+default (`user_id IS NULL`) and `(tenant_id, doc_key, user_id)` for a user's two-level override.
+Surface-level overrides are a nullable `legal_overrides jsonb` (`{doc_key: body}`) on
+`kinetic_cards`, `funnels` and `email_templates`; `NULL` means "inherit".
+
+**Resolution order** (one resolver, `src/handlers/legal_library.rs::resolve`):
+`item override → user override → account default → pre-populated sample → empty`.
+Every consumer (card page, lead snippet, email footer, shared page, API, MCP) calls it at runtime,
+so editing the account default updates every surface that has not overridden it — no redeploy.
+
+**Two-level rule** (David 2026-12-15): the account owner/company-admin sets the default; any user can
+set their own override (scope `user`) which wins for the surfaces they own and falls back to the
+default when unset.
+
+**Presentation** — a public surface (kinetic card, funnel, micro page) opens the text in a pop-up
+modal at the point of use; the console shows a plain link to **one shared page per doc kind**
+(`GET /legal/:slug?tenant=<slug-or-uuid>`, slugs: `campaign-rules`, `privacy`, `terms`,
+`affiliate-disclosure`, `gdpr`, `cookies`). There is no page per card/campaign/funnel. A cookie
+consent banner (from `cookie_consent`) is served on the card page, and the email footer
+(`email_legal_footer`) resolves at send time.
+
+**Doors** —
+- HTTP: `GET /api/v1/legal-library` (list, with source per doc), `PUT /api/v1/legal-library`
+  (`{doc_key, body, ack_line, scope}`; `scope=account` is owner/admin-only, `scope=user` writes the
+  caller's override).
+- MCP: `list_legal_documents`, `get_legal_document`, `set_legal_document`.
+- Public: `GET /legal/:slug?tenant=…`.
+
+**Guides** — this section is mirrored in `USER_GUIDE.md` and in the served guide (`guide.html`,
+`appGuidePages.legal`).

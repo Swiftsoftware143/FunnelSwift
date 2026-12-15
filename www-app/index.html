@@ -390,7 +390,6 @@ html[data-theme="dark"] [style*="border-left:3px"]{border-left-color:#818cf8!imp
   <a data-tab="cards" onclick="S('cards')">Kinetic Cards</a>
   <a data-tab="campaigns" onclick="S('campaigns')">Campaigns</a>
   <a data-tab="ilinks" id="nav-ilinks" style="display:none" onclick="S('ilinks')">Campaign links</a>
-  <a data-tab="playbooks" onclick="S('playbooks')">Playbooks</a>
   <a data-tab="tags" onclick="S('tags')">Tags</a>
   <a data-tab="tg" onclick="S('tg')">Tag Groups</a>
   <a data-tab="tagrules" onclick="S('tagrules')">Tag Automation</a>
@@ -401,6 +400,10 @@ html[data-theme="dark"] [style*="border-left:3px"]{border-left-color:#818cf8!imp
   <a data-tab="myaff" onclick="S('myaff')">My Affiliate</a>
   <a data-tab="apr" onclick="S('apr')">Products to Promote</a>
   <a data-tab="affiliates" onclick="S('affiliates')">Affiliates</a>
+
+  <div class="sec">Library</div>
+  <a data-tab="legal" onclick="S('legal')">Legal</a>
+  <a data-tab="playbooks" onclick="S('playbooks')">Playbooks</a>
 
   <div class="sec">Developer &amp; Account</div>
   <a data-tab="integrations" onclick="S('integrations')">Integrations</a>
@@ -472,6 +475,7 @@ html[data-theme="dark"] [style*="border-left:3px"]{border-left-color:#818cf8!imp
 <script src="/modules/campaigns.min.js?v=20261205u"></script>
 <script src="/modules/incentive-links.min.js?v=20261210a"></script>
 <script src="/modules/playbooks.min.js?v=20261208pb"></script>
+<script src="/modules/legal.min.js?v=20261215legal"></script>
 <script src="/modules/affiliates.min.js?v=20261214requests"></script>
 <script src="/modules/leads.min.js?v=20261215b"></script>
 <script src="/modules/funnels.min.js?v=20261211b"></script>
@@ -579,7 +583,8 @@ window.appGuidePages = {
   // tab and its fetch path, but no key in this map — so the guide's round "?" was display:none on
   // that tab while Dashboard/Tags/Inbox show it (measured live in Chromium: donotmail -> none).
   // Same defect class as insights/tagrules/support/mcp before it.
-  donotmail:   { title: "Do not mail", desc: "The addresses this workspace must never mail again. A person who unsubscribes from one of your messages, a mailbox that hard-bounces, or someone who reports a message as spam is added here by the mail service itself once it starts reporting — there is nothing to set up. You can also add an address by hand when somebody asks you by phone, choose whether to stop only the notices about their workspace or everything including marketing, and press Allow again when they change their mind. Download copies the whole list as a file. Sign-in and password-reset mail, security notices and the answer to a support request the person opened themselves are never stopped, so an address on this list can still sign in.", actions: ["Add an address by hand, or let a bounce add it", "Choose notices only, or everything", "Press Allow again to resume mailing", "Download the list as a file"] }
+  donotmail:   { title: "Do not mail", desc: "The addresses this workspace must never mail again. A person who unsubscribes from one of your messages, a mailbox that hard-bounces, or someone who reports a message as spam is added here by the mail service itself once it starts reporting — there is nothing to set up. You can also add an address by hand when somebody asks you by phone, choose whether to stop only the notices about their workspace or everything including marketing, and press Allow again when they change their mind. Download copies the whole list as a file. Sign-in and password-reset mail, security notices and the answer to a support request the person opened themselves are never stopped, so an address on this list can still sign in.", actions: ["Add an address by hand, or let a bounce add it", "Choose notices only, or everything", "Press Allow again to resume mailing", "Download the list as a file"] },
+  legal:       { title: "Legal", desc: "Your workspace's legal library — the text every public page, lead form and email inherits. Store each document once (campaign rules, privacy policy, terms of service, affiliate disclosure, GDPR notice, cookie consent) and every surface reads it at runtime: edit the default and every page and email that has not overridden it changes with no redeploy. Each document also carries an acknowledgement line, and the screen links to the ONE shared page per document that an admin or portfolio account can hand out. A per-item override on a card or form is still possible, but the default is the single edit point.", actions: ["Open a document and edit its text", "Edit its acknowledgement line", "Save to update every surface at once", "Open a document's shared page link"] },
 
 };
 </script>

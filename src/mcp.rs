@@ -45,9 +45,9 @@ use crate::compliance;
 use crate::error::AppError;
 use crate::handlers::{
     campaigns_handler, card_analytics_handler, coreswift_integration_handler, funnel_handler,
-    kinetic_handler, lead_handler, playbook_handler, qr_handler, seo_handler, settings_handler,
-    tag_group_handler, tag_handler, tag_rule_handler, team_handler, web_to_lead_handler,
-    webhook_handler,
+    kinetic_handler, lead_handler, legal_library, playbook_handler, qr_handler, seo_handler,
+    settings_handler, tag_group_handler, tag_handler, tag_rule_handler, team_handler,
+    web_to_lead_handler, webhook_handler,
 };
 use crate::models::lead::{CreateLeadRequest, LeadStatusRequest, UpdateLeadRequest};
 use crate::models::setting::UpdateSettingsRequest;
@@ -1964,6 +1964,64 @@ fn spec_set_playbook_enabled() -> ToolSpec {
             "enabled": { "type": "boolean", "description": "true to run it, false to stop new enrolments" }
         },
         "required": ["id", "enabled"],
+        "additionalProperties": false
+    }))
+}
+
+fn spec_list_legal_documents() -> ToolSpec {
+    ToolSpec::read(
+        "list_legal_documents",
+        "List this workspace's LEGAL LIBRARY (fleet standard 2026-12-15): every doc kind the app \
+         ships — campaign_rules, privacy_policy, terms_of_service, affiliate_disclosure, gdpr_notice, \
+         cookie_consent — with its resolved body, acknowledgement line and source \
+         (account_default | sample | empty). Store once, inherit: surfaces read these at runtime. \
+         Read-only and workspace-scoped.",
+    )
+    .title("Legal Library")
+    .schema(json!({
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+    }))
+}
+
+fn spec_get_legal_document() -> ToolSpec {
+    ToolSpec::read(
+        "get_legal_document",
+        "Fetch ONE legal document from this workspace's library by doc_key (campaign_rules, \
+         privacy_policy, terms_of_service, affiliate_disclosure, gdpr_notice, cookie_consent), with \
+         its resolved body, acknowledgement line and source. Read-only; another workspace's document \
+         answers not_found exactly like a missing one.",
+    )
+    .title("One legal document")
+    .schema(json!({
+        "type": "object",
+        "properties": {
+            "doc_key": { "type": "string", "description": "One of campaign_rules, privacy_policy, terms_of_service, affiliate_disclosure, gdpr_notice, cookie_consent" }
+        },
+        "required": ["doc_key"],
+        "additionalProperties": false
+    }))
+}
+
+fn spec_set_legal_document() -> ToolSpec {
+    ToolSpec::write(
+        "set_legal_document",
+        "Store ONE legal document in this workspace's library — the account default every surface \
+         inherits at runtime (campaign pages, email footers, consent wording). Editing it updates \
+         every surface still pointing at it, because surfaces store a reference, never a copy. \
+         Returns the stored document and its version. Audited with the key id.",
+    )
+    .title("Store a legal document")
+    .idempotent()
+    .schema(json!({
+        "type": "object",
+        "properties": {
+            "doc_key": { "type": "string", "description": "One of campaign_rules, privacy_policy, terms_of_service, affiliate_disclosure, gdpr_notice, cookie_consent" },
+            "body": { "type": "string", "description": "The legal text." },
+            "ack_line": { "type": "string", "description": "Optional acknowledgement sentence (the consent/agree line)." }
+        },
+        "required": ["doc_key", "body"],
         "additionalProperties": false
     }))
 }
@@ -4263,6 +4321,108 @@ pub fn registry(state: AppState) -> Registry {
         })
     };
 
+    let st = state.clone();
+    let list_legal_documents = move |ctx: mcp_door::Ctx, _args: Value| -> mcp_door::tool::BoxFut {
+        let st = st.clone();
+        Box::pin(async move {
+            let actor = key_actor(&st, &ctx).await?;
+            legal_library::list_library_core(&st.pool, &actor.auth)
+                .await
+                .map_err(tool_err)
+        })
+    };
+
+    let st = state.clone();
+    let get_legal_document = move |ctx: mcp_door::Ctx, args: Value| -> mcp_door::tool::BoxFut {
+        let st = st.clone();
+        Box::pin(async move {
+            refuse_unknown_args(
+                "get_legal_document",
+                &args,
+                &spec_get_legal_document().input_schema,
+            )?;
+            let doc_key = args
+                .get("doc_key")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ToolError::Invalid("give the doc_key".into()))?
+                .to_string();
+            if legal_library::title_for_key(&doc_key).is_none() {
+                return Err(ToolError::Invalid(format!(
+                    "unknown doc_key '{}' (use campaign_rules, privacy_policy, terms_of_service, affiliate_disclosure, gdpr_notice, cookie_consent)",
+                    doc_key
+                )));
+            }
+            let actor = key_actor(&st, &ctx).await?;
+            let tenant = actor.tenant;
+            let doc = legal_library::resolve(&st.pool, tenant, &doc_key, None, None).await;
+            if doc.body.is_empty() {
+                return Err(ToolError::NotFound);
+            }
+            Ok(json!({
+                "doc_key": doc_key,
+                "title": doc.title,
+                "body": doc.body,
+                "ack_line": doc.ack_line,
+                "source": doc.source,
+                "version": doc.version,
+            }))
+        })
+    };
+
+    let st = state.clone();
+    let set_legal_document = move |ctx: mcp_door::Ctx, args: Value| -> mcp_door::tool::BoxFut {
+        let st = st.clone();
+        Box::pin(async move {
+            refuse_unknown_args(
+                "set_legal_document",
+                &args,
+                &spec_set_legal_document().input_schema,
+            )?;
+            let doc_key = args
+                .get("doc_key")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ToolError::Invalid("give the doc_key".into()))?
+                .to_string();
+            let body = args
+                .get("body")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ToolError::Invalid("give the `body` text".into()))?
+                .to_string();
+            let ack_line = args
+                .get("ack_line")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let KeyActor {
+                auth,
+                key_id,
+                tenant,
+            } = key_actor(&st, &ctx).await?;
+            let payload = legal_library::UpsertLegalDoc {
+                doc_key: doc_key.clone(),
+                body,
+                ack_line,
+                title: None,
+                scope: "account".to_string(),
+            };
+            let out = legal_library::upsert_doc_core(&st.pool, &auth, &payload)
+                .await
+                .map_err(tool_err);
+            audit_write(
+                &st,
+                tenant,
+                key_id,
+                "legal_document.set",
+                "legal_document",
+                out.as_ref().ok().and_then(id_of),
+                &out,
+            )
+            .await;
+            out
+        })
+    };
+
     Registry::new()
         .with_fn(spec_list_funnels(), list_funnels)
         .with_fn(spec_list_pages(), list_pages)
@@ -4335,11 +4495,14 @@ pub fn registry(state: AppState) -> Registry {
         .with_fn(spec_list_playbooks(), list_playbooks)
         .with_fn(spec_get_playbook(), get_playbook)
         .with_fn(spec_set_playbook_enabled(), set_playbook_enabled)
+        .with_fn(spec_list_legal_documents(), list_legal_documents)
+        .with_fn(spec_get_legal_document(), get_legal_document)
+        .with_fn(spec_set_legal_document(), set_legal_document)
 }
 
 /// The tool names, in registration order. The console's MCP screen must print exactly these, and
 /// `src/mcp_guard.rs` fails the build's tests when the two drift.
-pub const TOOL_NAMES: [&str; 66] = [
+pub const TOOL_NAMES: [&str; 69] = [
     "list_funnels",
     "list_pages",
     "get_page",
@@ -4406,6 +4569,9 @@ pub const TOOL_NAMES: [&str; 66] = [
     "list_playbooks",
     "get_playbook",
     "set_playbook_enabled",
+    "list_legal_documents",
+    "get_legal_document",
+    "set_legal_document",
 ];
 
 /// Build the door ONCE. A bad registry (missing description, duplicate name, non-object schema)

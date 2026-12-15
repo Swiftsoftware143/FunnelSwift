@@ -398,17 +398,25 @@ pub async fn get_web_to_lead_embed(
     } else {
         String::new()
     };
-    // Account-level legal default (2026-12-15): ONE privacy+terms text the tenant sets once, stored
-    // under `tenant_settings` key `legal_text`. A per-form `legal_text` in field_mapping overrides it;
-    // neither (or a blank default) renders no legal link at all.
-    let legal_default: Option<String> = sqlx::query_scalar::<_, serde_json::Value>(
-        "SELECT value FROM tenant_settings WHERE tenant_id = $1 AND key = 'legal_text'",
-    )
-    .bind(tenant_id)
-    .fetch_optional(&state.pool)
-    .await?
-    .and_then(|v| v.as_str().map(|s| s.trim().to_string()))
-    .filter(|s| !s.is_empty());
+    // Account-level legal default — now the LEGAL LIBRARY (fleet standard 2026-12-15), not the old
+    // `tenant_settings` key `legal_text`. The ONE resolver reads the account's privacy policy (or
+    // the pre-populated sample for a never-configured account) at RUNTIME. A per-form `legal_text`
+    // in field_mapping still overrides it for that form only, handled inside build_embed_code.
+    let legal_default: Option<String> = {
+        let doc = crate::handlers::legal_library::resolve(
+            &state.pool,
+            tenant_id,
+            "privacy_policy",
+            None,
+            None,
+        )
+        .await;
+        if doc.body.trim().is_empty() {
+            None
+        } else {
+            Some(doc.body)
+        }
+    };
     let embed_code = build_embed_code(
         &id,
         &public_key,

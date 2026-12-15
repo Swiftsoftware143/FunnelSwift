@@ -510,8 +510,24 @@ pub async fn send_template_email_for_tenant_outcome(
     reply_to: Option<&str>,
 ) -> Result<SendOutcome, String> {
     let mail_class = crate::compliance::class_of(template_type);
-    let (final_subject, final_body, final_html) =
+    let (final_subject, mut final_body, mut final_html) =
         render_template(pool, aid, template_type, vars).await;
+
+    // Legal footer (fleet standard 2026-12-15): resolved at SEND time from the account's library,
+    // so editing the account default updates every future email with no redeploy. A surface stores
+    // a reference, never a copy.
+    let legal_line = crate::handlers::legal_library::email_legal_footer(pool, tenant_id).await;
+    if !legal_line.is_empty() {
+        if let Some(b) = final_body.as_mut() {
+            b.push_str("\n\n");
+            b.push_str(&legal_line);
+        }
+        if let Some(h) = final_html.as_mut() {
+            h.push_str("\n<p style=\"font-size:11px;color:#94a3b8;margin:16px 0 0\">");
+            h.push_str(&crate::templates::html_escape(&legal_line));
+            h.push_str("</p>");
+        }
+    }
 
     // The do-not-mail gate (kanban B214). AFTER the render, so the recorded non-send carries the
     // real subject; BEFORE dispatch, so no provider request is made at all. Transactional mail is

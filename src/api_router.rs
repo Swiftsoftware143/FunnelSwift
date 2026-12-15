@@ -21,7 +21,7 @@ use crate::handlers::{
     branding_handler, bulk_handler, campaigns_handler, checkout_handler,
     coreswift_integration_handler, coreswift_push, cross_app_webhook_handler, dashboard_handler,
     destinations_handler, email_template_handler, funnel_handler, incentiveswift_handler,
-    insight_handler, invoice_handler, kinetic_handler, lead_handler, linkedin,
+    insight_handler, invoice_handler, kinetic_handler, lead_handler, legal_library, linkedin,
     mobile_notify_handler, ocr, plan_handler, plan_request_handler, platform_settings_handler,
     playbook_handler, portfolio_handler, product_category_handler, provider_keys_handler,
     public_signup_handler, qr_handler, seo_handler, settings_handler, site_handler,
@@ -215,6 +215,10 @@ pub fn create_router(
         // The mini page's password gate (kanban t_78c342b5) — same cookie, token scheme and JSON
         // shapes as the card's `/k/:slug/unlock`, so a wrong password is a policy answer.
         .route("/funnel/:slug/unlock", post(funnel_handler::unlock_funnel))
+        // The ONE shared legal page per doc kind (fleet standard 2026-12-15). Tenant-aware via
+        // `?tenant=<slug-or-uuid>`; admin and portfolio accounts link here, never to a per-item page.
+        // A served surface like the card/funnel pages — outside the `/api/` credential boundary.
+        .route("/legal/:slug", get(legal_library::shared_legal_page))
         .route(
             "/card/:id/track",
             post(crate::handlers::card_analytics_handler::track_card_event),
@@ -938,6 +942,14 @@ pub fn create_router(
         .route(
             "/api/v1/settings",
             get(settings_handler::get_settings).put(settings_handler::update_settings),
+        )
+        // The account-level Legal Library (fleet standard 2026-12-15): store once, inherit, per-item
+        // override. `GET` lists every doc kind with its resolved source; `PUT` writes ONE doc (the
+        // account default for owner/admin, or the caller's own two-level override). Private like its
+        // settings neighbours — the tenant comes from the caller's session, never a body id.
+        .route(
+            "/api/v1/legal-library",
+            get(legal_library::list_legal_library).put(legal_library::upsert_legal_document),
         )
         // The workspace's OWN mail trail: whether the mail it triggered actually left. Scoped to
         // recipients that are this workspace's people or leads, and to no other workspace's — the
