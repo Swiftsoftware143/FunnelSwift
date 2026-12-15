@@ -226,8 +226,14 @@ pub async fn create_affiliate_link(
 /// user — who was originally a FunnelSwift lead provisioned a free account via a system
 /// tag — upgrades to a paid plan. Credits the referring affiliate PERMANENTLY: there is no
 /// cookie/attribution expiry, so every upgrade (today, a year from now, after a downgrade
-/// and re-upgrade) credits the same affiliate, resolved via the lead's originating user
-/// account (leads.created_by -> affiliates.user_id).
+/// and re-upgrade) credits the same affiliate.
+///
+/// WHO-IS-CREDITED (CEO ruling 2026-12-15, bus 6065/6066): the money event carries the
+/// affiliate `affiliate_id` INLINE. When present, that named affiliate is credited directly —
+/// the receiver never consults another table to know who is credited, so a replay reproduces
+/// the same result from the payload alone. When absent (or null), the receiver falls back to
+/// the lead's originating user account (leads.created_by -> affiliates.user_id) so a sender
+/// that has not added the field yet still credits correctly.
 pub async fn handle_affiliate_upgrade_event(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
@@ -244,6 +250,11 @@ pub async fn handle_affiliate_upgrade_event(
     let email = payload["email"].as_str().unwrap_or("");
     let source_app = payload["source_app"].as_str().unwrap_or("");
     let plan_name = payload["plan_name"].as_str().unwrap_or("");
+    // Inline attribution (CEO ruling 2026-12-15, bus 6065/6066): the money event carries the
+    // affiliate id INSIDE the payload. When present it is authoritative — credit the named id
+    // and never consult the (person, product) attribution lookup for who-is-credited. Absent
+    // (or null) falls back to the lead-originator lookup below.
+    let inline_affiliate_id = payload["affiliate_id"].as_str().map(str::to_string);
     // EXACT ENTRY (kanban t_e2a6f982): the sibling app's price is the MONEY this commission is
     // computed from. A JSON string (the exact digits) or a number is parsed by Decimal — never
     // `as_f64` — and more than 4 decimal places is refused by the parser rather than rounded.
@@ -282,19 +293,45 @@ pub async fn handle_affiliate_upgrade_event(
         return Ok(Json(json!({"status": "no-lead", "email": email})));
     };
 
-    // Resolve the affiliate from the lead's originating user account (permanent link).
-    let Some(user_id) = created_by else {
-        return Ok(Json(json!({"status": "no-affiliate", "email": email})));
-    };
-    let affiliate: Option<(String, Option<Decimal>, Option<i32>)> = sqlx::query_as(
-        "SELECT id, commission_rate, attribution_window_months FROM affiliates WHERE user_id = $1 AND is_active = true LIMIT 1",
-    )
-    .bind(user_id)
-    .fetch_optional(&state.pool)
-    .await?;
-    let Some((mut affiliate_id, mut rate, mut affiliate_window)) = affiliate else {
-        return Ok(Json(json!({"status": "no-affiliate", "email": email})));
-    };
+    // Resolve the affiliate. Inline id first (authoritative), else the lead's originating
+    // user account (permanent link) — the fallback for senders that have not added the field.
+    let mut affiliate_id;
+    let mut rate;
+    let mut affiliate_window;
+    if let Some(ref inline_id) = inline_affiliate_id {
+        let affiliate: Option<(String, Option<Decimal>, Option<i32>)> = sqlx::query_as(
+            "SELECT id, commission_rate, attribution_window_months FROM affiliates WHERE id = $1 AND is_active = true LIMIT 1",
+        )
+        .bind(inline_id)
+        .fetch_optional(&state.pool)
+        .await?;
+        let Some((aid, arate, awindow)) = affiliate else {
+            return Ok(Json(json!({
+                "status": "no-affiliate",
+                "email": email,
+                "affiliate_id": inline_id,
+            })));
+        };
+        affiliate_id = aid;
+        rate = arate;
+        affiliate_window = awindow;
+    } else {
+        let Some(user_id) = created_by else {
+            return Ok(Json(json!({"status": "no-affiliate", "email": email})));
+        };
+        let affiliate: Option<(String, Option<Decimal>, Option<i32>)> = sqlx::query_as(
+            "SELECT id, commission_rate, attribution_window_months FROM affiliates WHERE user_id = $1 AND is_active = true LIMIT 1",
+        )
+        .bind(user_id)
+        .fetch_optional(&state.pool)
+        .await?;
+        let Some((aid, arate, awindow)) = affiliate else {
+            return Ok(Json(json!({"status": "no-affiliate", "email": email})));
+        };
+        affiliate_id = aid;
+        rate = arate;
+        affiliate_window = awindow;
+    }
 
     // Resolve the affiliate product by source app. The ONE reader of this column, with a
     // deterministic plan-aware tiebreak — see src/affiliate_products.rs for the decision and
@@ -307,33 +344,47 @@ pub async fn handle_affiliate_upgrade_event(
     .await?;
 
     // ── (person, product) attribution — first touch wins (kanban t_e54fd761, rule 4). ──────────
-    // The money event carries THAT product's affiliate: if this pair is already attributed (by the
-    // tag flow or a conversion webhook) that affiliate is authoritative over the lead's originator,
-    // so a person referred to a second product by a second affiliate credits THAT affiliate — never
-    // the first product's. Absent an attribution, the first touch is recorded and a later affiliate
-    // can never overwrite it (ON CONFLICT DO NOTHING on the unique (lead_id, product_id)).
+    // When the money event carries an inline affiliate_id, that named affiliate is already
+    // authoritative for this event (CEO ruling, bus 6065/6066) — so the stored attribution is
+    // never consulted to override it. We still record the first touch (ON CONFLICT DO NOTHING on
+    // the unique (lead_id, product_id)) so the pair is captured for future lookup-path events.
+    // Without an inline id, the stored attribution IS the override: a person referred to a second
+    // product by a second affiliate credits THAT affiliate, never the first product's.
     if let Some(pid) = product_id {
-        let stored: Option<String> = sqlx::query_scalar(
-            "SELECT a.id FROM affiliate_attributions aa
-              JOIN affiliates a ON a.id = aa.affiliate_id
-             WHERE aa.lead_id = $1 AND aa.product_id = $2 LIMIT 1",
-        )
-        .bind(lead_id)
-        .bind(pid)
-        .fetch_optional(&state.pool)
-        .await?;
-        if let Some(stored_id) = stored {
-            let row: Option<(String, Option<Decimal>, Option<i32>)> = sqlx::query_as(
-                "SELECT id, commission_rate, attribution_window_months FROM affiliates
-                  WHERE id = $1 AND is_active = true LIMIT 1",
+        if inline_affiliate_id.is_none() {
+            let stored: Option<String> = sqlx::query_scalar(
+                "SELECT a.id FROM affiliate_attributions aa
+                  JOIN affiliates a ON a.id = aa.affiliate_id
+                 WHERE aa.lead_id = $1 AND aa.product_id = $2 LIMIT 1",
             )
-            .bind(&stored_id)
+            .bind(lead_id)
+            .bind(pid)
             .fetch_optional(&state.pool)
             .await?;
-            if let Some((sid, srate, swindow)) = row {
-                affiliate_id = sid;
-                rate = srate;
-                affiliate_window = swindow;
+            if let Some(stored_id) = stored {
+                let row: Option<(String, Option<Decimal>, Option<i32>)> = sqlx::query_as(
+                    "SELECT id, commission_rate, attribution_window_months FROM affiliates
+                      WHERE id = $1 AND is_active = true LIMIT 1",
+                )
+                .bind(&stored_id)
+                .fetch_optional(&state.pool)
+                .await?;
+                if let Some((sid, srate, swindow)) = row {
+                    affiliate_id = sid;
+                    rate = srate;
+                    affiliate_window = swindow;
+                }
+            } else {
+                let _ = sqlx::query(
+                    "INSERT INTO affiliate_attributions (lead_id, product_id, affiliate_id, tenant_id)
+                     VALUES ($1, $2, $3, (SELECT tenant_id FROM leads WHERE id = $1))
+                     ON CONFLICT (lead_id, product_id) DO NOTHING",
+                )
+                .bind(lead_id)
+                .bind(pid)
+                .bind(&affiliate_id)
+                .execute(&state.pool)
+                .await?;
             }
         } else {
             let _ = sqlx::query(
