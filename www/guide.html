@@ -189,6 +189,7 @@
       <a href="#kinetic-minifunnel" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🎯</span> Micro Page</a>
       <a href="#kinetic-analytics" class="nav-item" onclick="closeMobile()"><span class="nav-icon">📈</span> Analytics</a>
       <a href="#kinetic-qr" class="nav-item" onclick="closeMobile()"><span class="nav-icon">📱</span> QR Codes</a>
+      <a href="#kinetic-custom-code" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🛠️</span> Custom Code</a>
       <a href="#branding-badge" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🏷️</span> Branding Badge</a>
       <a href="#email-branding" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🎨</span> Email Branding</a>
       <a href="#do-not-mail" class="nav-item" onclick="closeMobile()"><span class="nav-icon">📭</span> Do not mail</a>
@@ -642,6 +643,23 @@
       <div class="alert alert-success">
         <strong>Pro tip:</strong> As an affiliate, you can keep the badge enabled even on paid plans — turning free views into referral signups that earn you recurring commissions.
       </div>
+
+      <!-- ==================== CUSTOM CODE SECTION ==================== -->
+      <h2 id="kinetic-custom-code">🛠️ Custom Code (header / footer / body)</h2>
+      <p>On a paid plan, you can drop your own code into each card — a chatbot, an accessibility (ADA) widget, or any other HTML or JavaScript embed. Open a card and choose the <strong>Custom code</strong> tab, then paste into three boxes:</p>
+      <ul>
+        <li><strong>Header code</strong> — shown at the top of the card.</li>
+        <li><strong>Body code</strong> — shown around your content.</li>
+        <li><strong>Footer code</strong> — shown at the bottom of the card.</li>
+      </ul>
+      <p>Your card's own content stays exactly as it is — custom code is added around it, never in place of it.</p>
+      <div class="alert alert-info">
+        <strong>Scripts are allowed.</strong> A chatbot or ADA widget is a <code>&lt;script&gt;</code> tag, so it runs. Each block runs inside its own <strong>sandbox</strong> (an isolated frame), so it cannot reach the rest of the page, your other cards, or the admin console.
+      </div>
+      <ul>
+        <li><strong>Paid plans only</strong> — the Custom code tab is marked 🔒 PRO on the free plan.</li>
+        <li><strong>Custom code only appears on your custom domain.</strong> It renders only when the card is opened on your own verified custom domain — never on the <code>*.kntcrd.com</code> subdomain or the shared link. Your code is kept safe either way; it is simply hidden until the card is opened on your own domain.</li>
+      </ul>
 
       <!-- ==================== EMAIL BRANDING SECTION ==================== -->
       <h2 id="email-branding">🎨 Email Branding</h2>

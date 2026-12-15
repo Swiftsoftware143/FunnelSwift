@@ -57,6 +57,20 @@ function KCGating(){
   var v=f.card_gating;
   return v===true||v==="true"||v===1||v==="1";
 }
+/* Plan flag for custom code (header/footer/body embeds): does the active plan grant `custom_code`?
+   Same shape as KCGating — reads current_plan.features.custom_code (the jsonb key features.rs maps
+   the flag to). Unknown/absent => false. kanban t_7c3a96d3. */
+function KCCode(){
+  var f=U&&U.current_plan&&U.current_plan.features;
+  if(!f) return false;
+  var v=f.custom_code;
+  return v===true||v==="true"||v===1||v==="1";
+}
+/* Is this workspace serving cards on a VERIFIED custom domain? The custom code renders ONLY there
+   (never on the *.kntcrd.com subdomain or the shared redirect host), so the editor explains why. */
+function KCCustomDomain(){
+  return !!(KCB&&KCB.custom_domain&&KCB.custom_domain_status==="verified");
+}
 
 /* Plan gate for the Kinetic Cards surface, the same shape as the Analytics gate above.
    `max_cards` is the plan's own column: 0 means the plan does not grant card pages AT ALL
@@ -101,7 +115,7 @@ function LC(){
     KCB.themes=Array.isArray(r[2])?r[2]:[];
     KCB.metrics=(r[4]&&typeof r[4]==="object")?r[4]:{};
     var s={}; r[3].forEach(function(x){s[x.key]=x.value;});
-    KCB.subdomain=s.subdomain||""; KCB.custom_domain=s.custom_domain||"";
+    KCB.subdomain=s.subdomain||""; KCB.custom_domain=s.custom_domain||""; KCB.custom_domain_status=s.custom_domain_status||"";
     LCR();
   }).catch(function(e){
     if(e&&e.message==="upgrade_required") return;
@@ -995,7 +1009,7 @@ function MFC(data){
   var tabStyle="padding:6px 12px;font-size:11px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;color:#64748b";
   var tabActive="color:#4f46e5;border-bottom-color:#4f46e5";
 
-  var tabs=["Info","Look & Feel","Social","Media","Blocks","Search"];
+  var tabs=["Info","Look & Feel","Social","Media","Blocks","Search","Custom code"];
   var tabEls=[];
   tabs.forEach(function(n,i){
     var t=El("span",{style:tabStyle+(i===0?";"+tabActive:""),onclick:function(){showTab(i);}},n);
@@ -1649,6 +1663,36 @@ function MFC(data){
   }
   window.updatePreview = updatePreview;
 
+  // ── CUSTOM CODE TAB — header / footer / body embeds (kanban t_7c3a96d3) ──
+  // Scripts ARE allowed (chatbot / ADA widgets are <script> tags). The code is stored verbatim and
+  // renders ONLY inside an isolated <iframe sandbox> on the card, and only when the plan grants
+  // `custom_code` AND the workspace serves on a VERIFIED custom domain. A free plan sees the 🔒
+  // treatment and cannot save code; a paid plan without a verified custom domain is told where the
+  // code will (not) appear — the stored code is never dropped.
+  var p6=El("div",{class:"mc-tab-pane",style:"display:none"});
+  var codeOn=KCCode(), codeOnDomain=KCCustomDomain();
+  var ccNotice=El("div",{style:"font-size:11px;line-height:1.5;border:1px solid #e2e8f0;border-radius:8px;padding:10px;margin:0 0 12px;background:#f8fafc;color:#475569"});
+  ccNotice.innerHTML = codeOn
+    ? 'Scripts are allowed. Paste a chatbot or ADA widget <code>&lt;script&gt;</code> tag and it runs inside an isolated sandbox on this card — it cannot reach the rest of the page.'
+    : '<span style="font-weight:700;color:#4f46e5">🔒 PRO</span> Custom code is a paid feature. It lets you drop your own header, footer and body code (a chatbot or ADA widget) into this card.';
+  p6.appendChild(ccNotice);
+  if(codeOn && !codeOnDomain){
+    p6.appendChild(El("p",{style:"font-size:11px;color:#b45309;line-height:1.4;margin:0 0 12px;border:1px solid #fde68a;border-radius:8px;padding:8px;background:#fffbeb"},
+      "Custom code only appears on your custom domain. This workspace has no verified custom domain yet, so the code is stored but hidden on the subdomain until you connect and verify one."));
+  }
+  var ccHdr=MF("Header code","mc-header-code",c.header_code||"","Paste HTML or a <script> tag shown at the top of the page","textarea");
+  var ccFtr=MF("Footer code","mc-footer-code",c.footer_code||"","Paste HTML or a <script> tag shown at the bottom of the page","textarea");
+  var ccBdy=MF("Body code","mc-body-code",c.body_code||"","Paste HTML or a <script> tag shown around your content","textarea");
+  if(!codeOn){
+    [ccHdr,ccFtr,ccBdy].forEach(function(f){
+      var ta=f.querySelector("textarea"); if(ta){ ta.disabled=true; ta.style.background="#f1f5f9"; }
+    });
+  }
+  p6.appendChild(ccHdr); p6.appendChild(ccBdy); p6.appendChild(ccFtr);
+  p6.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;line-height:1.4;margin:6px 0 0"},
+    "Header and footer sit at the top and bottom of the card; body code sits around your content. Each runs in its own sandbox, so a script can't touch the rest of the page."));
+  left.appendChild(p6);
+
   // Bind all inputs to updatePreview
   setTimeout(function(){
     document.querySelectorAll("#mb input, #mb textarea, #mb select").forEach(function(el){
@@ -1863,6 +1907,15 @@ function SC2(id){
     // through untouched, so a save can never silently drop one.
     layout_blocks:mcBlocks
   };
+  // Custom code (kanban t_7c3a96d3): sent ONLY when the plan grants `custom_code`. When it does not,
+  // the fields are omitted so the server's COALESCE leaves any stored code untouched — a downgraded
+  // workspace can still edit its other card fields, and a free plan can never store code. The
+  // server re-checks the same flag and refuses, so this is UI honesty, not the enforcement.
+  if(KCCode()){
+    d.header_code=getVal("mc-header-code");
+    d.footer_code=getVal("mc-footer-code");
+    d.body_code=getVal("mc-body-code");
+  }
   if(!d.title.trim()){showMsg("Title is required","me");return;}
   if(!d.slug.trim()){showMsg("Slug is required","me");return;}
   // An image needs its description (David, 2026-12-12). Refused HERE in words, naming the block

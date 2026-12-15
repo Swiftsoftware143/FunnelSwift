@@ -128,6 +128,23 @@ For the full, plain-language guide see **AFFILIATE_GUIDE.md**.
 ## Tags & Tag Groups
 Organize leads by categories. Tags can be grouped into: Source, Status, Events, Services, Engagement, Custom.
 
+## Custom Code
+
+On a paid plan, you can drop your own code into each Kinetic card — a chatbot, an accessibility
+(ADA) widget, or any other HTML or JavaScript embed.
+
+- **Three slots per card** — open a card and choose the **Custom code** tab, then paste into
+  **Header code**, **Body code** and **Footer code**. Header and footer sit at the top and bottom of
+  the card; body code sits around your content. The card's own content stays exactly as it is —
+  custom code is added around it, never in place of it.
+- **Scripts are allowed** — a chatbot or ADA widget is a `<script>` tag, so it runs. Each block runs
+  inside its own **sandbox** (an isolated frame), so it cannot reach the rest of the page, your other
+  cards, or the admin console.
+- **Paid plans only** — the Custom code tab is marked 🔒 PRO on the free plan.
+- **Custom code only appears on your custom domain.** It renders only when the card is opened on your
+  own verified custom domain — never on the `*.kntcrd.com` subdomain or the shared link. Your code is
+  kept safe either way; it is simply hidden until the card is opened on your own domain.
+
 ## Legal Library
 
 Your legal text — campaign rules, privacy policy, terms of service, affiliate disclosure, GDPR

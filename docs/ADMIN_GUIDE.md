@@ -392,6 +392,33 @@ Cards are **per-tenant** — each portfolio company has its own set of cards. Th
 | Micro Pages | ❌ | ✅ |
 | Custom Domain | ❌ | ✅ |
 | Analytics | ❌ | ✅ |
+| Custom Code | ❌ | ✅ |
+
+### Custom Code (header / footer / body)
+
+A paid, plan-gated feature that lets a workspace drop its own code into each Kinetic card — the
+driving use case is a third-party widget embed (a chatbot or an ADA widget, both `<script>` tags).
+
+- **Storage** — three nullable columns on `kinetic_cards`: `header_code`, `footer_code`, `body_code`
+  (migration 190). Scripts are ALLOWED, so the code is stored VERBATIM (only the NUL strip every
+  free-text field gets); it is never sanitised. The security boundary is the RENDER, not the store.
+- **Two server-side gates** — the code renders only when BOTH hold:
+  1. the plan grants the `custom_code` feature flag (a boolean in `plans.features`, jsonb-only — the
+     paid Kinetic tiers `Kinetic Pro` / `Suite` / `Agency / Scale`; the free tiers keep it absent), and
+  2. the card is served on the workspace's VERIFIED custom domain (`custom_domain_status='verified'`),
+     never a `*.kntcrd.com` subdomain and never the shared funnelswift redirect host.
+- **Sandbox** — each block renders in its own
+  `<iframe sandbox="allow-scripts allow-forms allow-popups allow-modals">` (NO `allow-same-origin`), so
+  a script runs but has an opaque origin and cannot reach the parent page, other cards, the console or
+  the parent domain.
+- **Fallback** — on the subdomain / shared host the code is NEITHER rendered NOR dropped: it stays on
+  the row and the editor shows "Custom code only appears on your custom domain".
+- **Enforcement points** — `kinetic_handler.rs` (render gate plus the write gate in `create_card` /
+  `update_card`), `features::enforce_feature_flag` (the flag, jsonb-keyed), and
+  `feature_registry::spec` (the admin panel's feature editor). The write gate refuses a free plan from
+  STORING code; the render gate refuses a free plan (or a fallback host) from RENDERING it.
+- **Editor** — the card editor's "Custom code" tab holds the three fields, with the 🔒 PRO treatment
+  on a free plan and the custom-domain notice when the workspace has no verified domain.
 
 ---
 
