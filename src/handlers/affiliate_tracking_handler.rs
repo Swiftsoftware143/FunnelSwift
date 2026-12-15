@@ -7,6 +7,30 @@ use rust_decimal::Decimal;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+/// The three attribution states an upgrade event can carry for `affiliate_id` (kanban t_5869ceb1).
+enum InlineAttribution {
+    /// Key present with a non-empty string — the authoritative named affiliate.
+    Named(String),
+    /// Key present with null or empty — explicitly unattributed, NO affiliate, no fallback.
+    ExplicitNone,
+    /// Key absent — legacy lead-originator fallback is still allowed.
+    Absent,
+}
+
+/// Classify the `affiliate_id` field of an upgrade-event payload. A PRESENT-but-null (or empty)
+/// key is an explicit "no affiliate" — it must NOT fall back to the lead originator, or an
+/// unattributed event could credit a historical originator. A key that is entirely ABSENT keeps
+/// the legacy fallback for senders that have not added the field yet.
+fn classify_affiliate_attribution(payload: &Value) -> InlineAttribution {
+    match payload.get("affiliate_id") {
+        Some(v) if v.is_string() && !v.as_str().unwrap_or("").trim().is_empty() => {
+            InlineAttribution::Named(v.as_str().unwrap().to_string())
+        }
+        Some(_) => InlineAttribution::ExplicitNone,
+        None => InlineAttribution::Absent,
+    }
+}
+
 /// Expand a product's tracking template (or its destination) into the link an affiliate copies.
 ///
 /// THE DECISION (kanban t_ef7052c9): the link is built SERVER-SIDE, once, so the screen and the API can
@@ -228,12 +252,16 @@ pub async fn create_affiliate_link(
 /// cookie/attribution expiry, so every upgrade (today, a year from now, after a downgrade
 /// and re-upgrade) credits the same affiliate.
 ///
-/// WHO-IS-CREDITED (CEO ruling 2026-12-15, bus 6065/6066): the money event carries the
-/// affiliate `affiliate_id` INLINE. When present, that named affiliate is credited directly —
-/// the receiver never consults another table to know who is credited, so a replay reproduces
-/// the same result from the payload alone. When absent (or null), the receiver falls back to
-/// the lead's originating user account (leads.created_by -> affiliates.user_id) so a sender
-/// that has not added the field yet still credits correctly.
+/// WHO-IS-CREDITED (CEO ruling 2026-12-15, bus 6065/6066; refined t_5869ceb1): the money event
+/// carries the affiliate `affiliate_id` INLINE. Three states:
+///   * PRESENT non-empty string = that named affiliate is credited directly — the receiver never
+///     consults another table to know who is credited, so a replay reproduces the same result
+///     from the payload alone.
+///   * PRESENT null / empty = explicitly unattributed — NO affiliate and NO lead-originator
+///     fallback (an "unattributed" event must never credit a historical originator).
+///   * ABSENT = legacy fallback to the lead's originating user account
+///     (leads.created_by -> affiliates.user_id) so a sender that has not added the field yet
+///     still credits correctly.
 pub async fn handle_affiliate_upgrade_event(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
@@ -250,11 +278,14 @@ pub async fn handle_affiliate_upgrade_event(
     let email = payload["email"].as_str().unwrap_or("");
     let source_app = payload["source_app"].as_str().unwrap_or("");
     let plan_name = payload["plan_name"].as_str().unwrap_or("");
-    // Inline attribution (CEO ruling 2026-12-15, bus 6065/6066): the money event carries the
-    // affiliate id INSIDE the payload. When present it is authoritative — credit the named id
-    // and never consult the (person, product) attribution lookup for who-is-credited. Absent
-    // (or null) falls back to the lead-originator lookup below.
-    let inline_affiliate_id = payload["affiliate_id"].as_str().map(str::to_string);
+    // Inline attribution (CEO ruling 2026-12-15, bus 6065/6066; refined t_5869ceb1): the money
+    // event carries the affiliate id INSIDE the payload. Three states:
+    //   * PRESENT non-empty string = authoritative — credit the named id, never consult the
+    //     (person, product) attribution lookup for who-is-credited.
+    //   * PRESENT null / empty = explicitly unattributed — NO affiliate, NO lead-originator
+    //     fallback (an "unattributed" event must never credit a historical originator).
+    //   * ABSENT = legacy fallback to the lead-originator lookup below.
+    let inline_attribution = classify_affiliate_attribution(&payload);
     // EXACT ENTRY (kanban t_e2a6f982): the sibling app's price is the MONEY this commission is
     // computed from. A JSON string (the exact digits) or a number is parsed by Decimal — never
     // `as_f64` — and more than 4 decimal places is refused by the parser rather than rounded.
@@ -293,55 +324,68 @@ pub async fn handle_affiliate_upgrade_event(
         return Ok(Json(json!({"status": "no-lead", "email": email})));
     };
 
-    // Resolve the affiliate. Inline id first (authoritative), else the lead's originating
-    // user account (permanent link) — the fallback for senders that have not added the field.
+    // Resolve the affiliate. Inline named id first (authoritative), explicit-none returns
+    // no-affiliate immediately (no fallback), else the lead's originating user account
+    // (permanent link) — the fallback for senders that have not added the field.
     let mut affiliate_id;
     let mut rate;
     let mut affiliate_window;
-    if let Some(ref inline_id) = inline_affiliate_id {
-        // The inline affiliate_id is the affiliate's `user_id` (a UUID) — the id the flagship named
-        // at provisioning time, and the same column the lead-originator fallback below resolves by.
-        // `affiliates.id` is a display code ("AFF-…") that never crosses an app boundary, so it is
-        // NOT the lookup key here.
-        let Ok(inline_uuid) = Uuid::parse_str(inline_id) else {
+    match &inline_attribution {
+        InlineAttribution::ExplicitNone => {
+            // Key PRESENT but null/empty — explicitly unattributed. Never credit a historical
+            // originator for an event the sender marked as having no affiliate.
             return Ok(Json(json!({
                 "status": "no-affiliate",
                 "email": email,
-                "affiliate_id": inline_id,
+                "reason": "affiliate_id was null",
             })));
-        };
-        let affiliate: Option<(String, Option<Decimal>, Option<i32>)> = sqlx::query_as(
-            "SELECT id, commission_rate, attribution_window_months FROM affiliates WHERE user_id = $1 AND is_active = true LIMIT 1",
-        )
-        .bind(inline_uuid)
-        .fetch_optional(&state.pool)
-        .await?;
-        let Some((aid, arate, awindow)) = affiliate else {
-            return Ok(Json(json!({
-                "status": "no-affiliate",
-                "email": email,
-                "affiliate_id": inline_id,
-            })));
-        };
-        affiliate_id = aid;
-        rate = arate;
-        affiliate_window = awindow;
-    } else {
-        let Some(user_id) = created_by else {
-            return Ok(Json(json!({"status": "no-affiliate", "email": email})));
-        };
-        let affiliate: Option<(String, Option<Decimal>, Option<i32>)> = sqlx::query_as(
-            "SELECT id, commission_rate, attribution_window_months FROM affiliates WHERE user_id = $1 AND is_active = true LIMIT 1",
-        )
-        .bind(user_id)
-        .fetch_optional(&state.pool)
-        .await?;
-        let Some((aid, arate, awindow)) = affiliate else {
-            return Ok(Json(json!({"status": "no-affiliate", "email": email})));
-        };
-        affiliate_id = aid;
-        rate = arate;
-        affiliate_window = awindow;
+        }
+        InlineAttribution::Named(inline_id) => {
+            // The inline affiliate_id is the affiliate's `user_id` (a UUID) — the id the flagship
+            // named at provisioning time, and the same column the lead-originator fallback below
+            // resolves by. `affiliates.id` is a display code ("AFF-…") that never crosses an app
+            // boundary, so it is NOT the lookup key here.
+            let Ok(inline_uuid) = Uuid::parse_str(inline_id) else {
+                return Ok(Json(json!({
+                    "status": "no-affiliate",
+                    "email": email,
+                    "affiliate_id": inline_id,
+                })));
+            };
+            let affiliate: Option<(String, Option<Decimal>, Option<i32>)> = sqlx::query_as(
+                "SELECT id, commission_rate, attribution_window_months FROM affiliates WHERE user_id = $1 AND is_active = true LIMIT 1",
+            )
+            .bind(inline_uuid)
+            .fetch_optional(&state.pool)
+            .await?;
+            let Some((aid, arate, awindow)) = affiliate else {
+                return Ok(Json(json!({
+                    "status": "no-affiliate",
+                    "email": email,
+                    "affiliate_id": inline_id,
+                })));
+            };
+            affiliate_id = aid;
+            rate = arate;
+            affiliate_window = awindow;
+        }
+        InlineAttribution::Absent => {
+            let Some(user_id) = created_by else {
+                return Ok(Json(json!({"status": "no-affiliate", "email": email})));
+            };
+            let affiliate: Option<(String, Option<Decimal>, Option<i32>)> = sqlx::query_as(
+                "SELECT id, commission_rate, attribution_window_months FROM affiliates WHERE user_id = $1 AND is_active = true LIMIT 1",
+            )
+            .bind(user_id)
+            .fetch_optional(&state.pool)
+            .await?;
+            let Some((aid, arate, awindow)) = affiliate else {
+                return Ok(Json(json!({"status": "no-affiliate", "email": email})));
+            };
+            affiliate_id = aid;
+            rate = arate;
+            affiliate_window = awindow;
+        }
     }
 
     // Resolve the affiliate product by source app. The ONE reader of this column, with a
@@ -362,7 +406,7 @@ pub async fn handle_affiliate_upgrade_event(
     // Without an inline id, the stored attribution IS the override: a person referred to a second
     // product by a second affiliate credits THAT affiliate, never the first product's.
     if let Some(pid) = product_id {
-        if inline_affiliate_id.is_none() {
+        if matches!(inline_attribution, InlineAttribution::Absent) {
             let stored: Option<String> = sqlx::query_scalar(
                 "SELECT a.id FROM affiliate_attributions aa
                   JOIN affiliates a ON a.id = aa.affiliate_id
@@ -524,7 +568,57 @@ pub async fn handle_affiliate_upgrade_event(
 
 #[cfg(test)]
 mod tests {
-    use super::expand_share_url;
+    use super::{classify_affiliate_attribution, expand_share_url, InlineAttribution};
+    use serde_json::json;
+
+    #[test]
+    fn affiliate_present_null_is_explicit_none_not_absent() {
+        // kanban t_5869ceb1: a PRESENT-but-null key is an explicit "no affiliate", never a
+        // fallback trigger. If it were classified Absent the handler would consult the lead
+        // originator and could credit a historical affiliate for an unattributed event.
+        let payload = json!({"affiliate_id": null});
+        assert!(matches!(
+            classify_affiliate_attribution(&payload),
+            InlineAttribution::ExplicitNone
+        ));
+    }
+
+    #[test]
+    fn affiliate_present_empty_string_is_explicit_none() {
+        let payload = json!({"affiliate_id": ""});
+        assert!(matches!(
+            classify_affiliate_attribution(&payload),
+            InlineAttribution::ExplicitNone
+        ));
+        let payload = json!({"affiliate_id": "   "});
+        assert!(matches!(
+            classify_affiliate_attribution(&payload),
+            InlineAttribution::ExplicitNone
+        ));
+    }
+
+    #[test]
+    fn affiliate_absent_is_absent_legacy_fallback() {
+        // Key entirely absent keeps the legacy lead-originator fallback for senders that have
+        // not added the field yet.
+        let payload = json!({"email": "a@b.c"});
+        assert!(matches!(
+            classify_affiliate_attribution(&payload),
+            InlineAttribution::Absent
+        ));
+    }
+
+    #[test]
+    fn affiliate_present_nonempty_string_is_named() {
+        // The classifier only distinguishes non-empty string vs null/empty vs absent; UUID
+        // validity is the handler's job (Uuid::parse_str), so a plain token is enough here and
+        // avoids a hardcoded UUID literal (gate rule 5a).
+        let payload = json!({"affiliate_id": "affiliate-user-token"});
+        assert!(matches!(
+            classify_affiliate_attribution(&payload),
+            InlineAttribution::Named(ref s) if s == "affiliate-user-token"
+        ));
+    }
 
     #[test]
     fn a_tracking_template_owns_the_link() {
