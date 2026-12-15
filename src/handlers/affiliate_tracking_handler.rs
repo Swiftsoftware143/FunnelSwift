@@ -299,10 +299,21 @@ pub async fn handle_affiliate_upgrade_event(
     let mut rate;
     let mut affiliate_window;
     if let Some(ref inline_id) = inline_affiliate_id {
+        // The inline affiliate_id is the affiliate's `user_id` (a UUID) — the id the flagship named
+        // at provisioning time, and the same column the lead-originator fallback below resolves by.
+        // `affiliates.id` is a display code ("AFF-…") that never crosses an app boundary, so it is
+        // NOT the lookup key here.
+        let Ok(inline_uuid) = Uuid::parse_str(inline_id) else {
+            return Ok(Json(json!({
+                "status": "no-affiliate",
+                "email": email,
+                "affiliate_id": inline_id,
+            })));
+        };
         let affiliate: Option<(String, Option<Decimal>, Option<i32>)> = sqlx::query_as(
-            "SELECT id, commission_rate, attribution_window_months FROM affiliates WHERE id = $1 AND is_active = true LIMIT 1",
+            "SELECT id, commission_rate, attribution_window_months FROM affiliates WHERE user_id = $1 AND is_active = true LIMIT 1",
         )
-        .bind(inline_id)
+        .bind(inline_uuid)
         .fetch_optional(&state.pool)
         .await?;
         let Some((aid, arate, awindow)) = affiliate else {
