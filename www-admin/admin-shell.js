@@ -527,6 +527,11 @@ function buildNav() {
     sections.push(`<button type="button" class="nav-item ${STATE.view===n.id?'active':''}" data-view="${n.id}" aria-label="${n.label}"><span class="icon">${n.icon}</span><span class="nav-text">${n.label}</span></button>`);
   });
 
+  // Library (fleet standard 6129/6149): one section, two tabs — Legal + Playbooks. Both wired to
+  // the EXISTING stores (legal_documents + the playbooks system); no second store is built.
+  sections.push(`<div class="sidebar-section-label">LIBRARY</div>`);
+  sections.push(`<button type="button" class="nav-item ${STATE.view==='library'?'active':''}" data-view="library" aria-label="Library"><span class="icon">📚</span><span class="nav-text">Library</span></button>`);
+
   // Affiliate Section
   sections.push(`<div class="sidebar-section-label">AFFILIATE</div>`);
   if (isSuperAdmin()) {
@@ -798,6 +803,7 @@ function bindView(view) {
     case 'planAdmin': bindPlanAdmin(); break;
     case 'leads': bindLeads(); break;
     case 'tags': bindTags(); break;
+    case 'library': bindLibrary(); break;
     case 'affiliates': bindAffiliates(); break;
     case 'affiliateProducts': bindAffiliateProducts(); break;
     case 'affiliatePayouts': bindAffiliatePayouts(); break;
@@ -937,7 +943,7 @@ async function stopImpersonation() {
 
 function renderModal(m) {
   return `<div class="modal-overlay" onclick="window._closeModal(event)">
-    <div class="modal" onclick="event.stopPropagation()">
+    <div class="modal ${m.wide ? 'modal-lg' : ''}" onclick="event.stopPropagation()">
       <div class="modal-header">
         <span class="modal-title">${x(m.title)}</span>
         <button class="modal-close" aria-label="Close dialog" onclick="window._closeModal()">✕</button>

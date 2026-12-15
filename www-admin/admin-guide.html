@@ -140,6 +140,10 @@ html[data-theme="light"] .mobile-menu-btn{box-shadow:0 1px 3px rgba(15,23,42,.10
       <a href="#my-account" class="section-title" onclick="closeMobile()">Account</a>
       <a href="#my-account" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">👤</span> My Account</a>
       <a href="#teammates" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">👥</span> Team &amp; Roles</a>
+      <a href="#library" class="section-title" onclick="closeMobile()">Library</a>
+      <a href="#library" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">📚</span> Library</a>
+      <a href="#library-legal" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">⚖️</span> Legal</a>
+      <a href="#library-playbooks" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">🧩</span> Playbooks</a>
       <a href="#system-tags" class="section-title" onclick="closeMobile()">System Tags</a>
       <a href="#system-tags" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">🏷️</span> What System Tags Do</a>
       <a href="#system-settings" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">⚡</span> System Settings (installation-wide)</a>
@@ -1340,10 +1344,27 @@ POST /api/v1/bulk/products     — Delete multiple products</pre>
         <p>Each accepts: <code>{"ids": ["uuid1", "uuid2", ...]}</code>. Returns count of deleted records.</p>
       </div>
 
+      <!-- ============ LIBRARY (fleet standard 6129/6149) ============ -->
+      <h2 id="library">📚 Library — Legal &amp; Playbooks</h2>
+      <p>The Library is the one place a workspace stores the two things its public surfaces inherit: the <strong>legal text</strong> every page, form and email reads at runtime, and the <strong>playbooks</strong> the app runs as records rather than code. It is a single console section with two tabs — <strong>⚖️ Legal</strong> and <strong>🧩 Playbooks</strong> — and both write to the stores that already exist, never a second copy.</p>
+
+      <div class="card">
+        <h3 id="library-legal">⚖️ Legal</h3>
+        <p>The Legal tab edits the workspace's six legal documents — <strong>Campaign Rules</strong>, <strong>Privacy Policy</strong>, <strong>Terms of Service</strong>, <strong>Affiliate Disclosure</strong>, <strong>GDPR &amp; Data Rights</strong> and <strong>Cookie Consent</strong>. GDPR and cookie consent live here because FunnelSwift has public surfaces (landing pages, campaign pages and kinetic cards) that show them to visitors.</p>
+        <p>Each document is stored <strong>once</strong> in the <code>legal_documents</code> table, keyed by <code>(tenant_id, doc_key)</code>. One resolver reads it at runtime for every surface — a page, a lead form, an email footer and the consent banner all call the same resolver, and a surface stores a <em>reference</em> or an <em>override</em>, never its own copy. Editing the account default here updates every surface still pointing at it immediately, with no redeploy.</p>
+        <p>The screen is role-aware: an <strong>owner or admin</strong> edits the account default (what every surface inherits), while a <strong>team member</strong> edits their own override. Each document also links to its one shared, indexable page (<code>/legal/&lt;slug&gt;?tenant=&lt;id&gt;</code>).</p>
+        <p><strong>Resolution order</strong> (one resolver, every consumer): item override &rarr; user override &rarr; account default &rarr; pre-populated sample &rarr; empty. A brand-new workspace reads ready-to-edit sample text; the moment a default is saved, it replaces the sample.</p>
+      </div>
+
+      <div class="card">
+        <h3 id="library-playbooks">🧩 Playbooks</h3>
+        <p>The Playbooks tab lists, creates, edits and switches on/off the workspace's playbooks in the existing playbooks store. A playbook is a <strong>versioned record</strong> the app runs — one goal, an audience rule, and a sequence of wait/send steps — never a code path, so editing one writes a new version with no deploy.</p>
+        <p>Every playbook carries the four mandatory stop conditions — <strong>purchase</strong>, <strong>opt-out</strong>, <strong>reply</strong> and <strong>manual exit</strong> — and the app re-checks them at the moment each message is due, so a purchase that lands between two steps cancels the rest. Three starters ship with every workspace, switched off, and the list shows each playbook's last-30-days result against its one goal.</p>
+      </div>
+
       <!-- ============ TOOLS SCREENS (added 2026-10-28, cron `default`) ============ -->
       <h2 id="tools-screens">🧰 The tools screens</h2>
-      <p>Nine screens in the admin sidebar had no page in this guide, so an operator had to work them
-      out from the screen alone. Each one below was opened live and described from what it actually
+      <p>Nine screens in the admin sidebar had no page in this guide, so an operator had to work them out from the screen alone. Each one below was opened live and described from what it actually
       renders. None of them can break a customer's data: they read what the app has already recorded,
       and the only writes are ones you make with a form on the screen.</p>
 

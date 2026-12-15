@@ -14,6 +14,7 @@ const viewRenderers = {
   planAdmin: renderPlanAdmin,
   leads: renderLeads,
   tags: renderTags,
+  library: renderLibrary,
   affiliates: renderAffiliates,
   affiliateProducts: renderAffiliateProducts,
   affiliatePayouts: renderAffiliatePayouts,
