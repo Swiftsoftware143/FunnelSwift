@@ -60,24 +60,53 @@ var PAYCFG=null;
    handler runs (measured 2026-10-08, kanban t_c06a32eb). */
 var MAXIMG=2031616;
 
-/* kanban t_2f2c184b: the two nav accordions are collapsed by CSS (`.nav-acc-body{max-height:0;
-   overflow:hidden}`, only `.nav-accordion.open` reveals the links) and their headers call `TA(...)`
-   — which was defined ONLY in dashboard.js, a file nothing serves (the census in t_382c37c0 measured
-   0 references to it under /opt/swift/nginx). So in the served shell, clicking a header threw
-   `ReferenceError: TA is not defined` and five admin screens — System Tags, System Tag Groups,
-   Affiliates, Affiliate Tiers, Affiliate Payouts — were unreachable from the nav. Found by driving
-   the "System Tag Groups" Edit button, which is what this card had to prove live. Behaviour taken
-   from the dead copy so the two do not diverge: toggle, and remember the choice. */
-function TA(group){
-  var a=document.getElementById("acc-"+group);
-  if(a){ a.classList.toggle("open"); try{localStorage.setItem("fs_acc_"+group,a.classList.contains("open")?"1":"0")}catch(e){} }
+/* ── CONSOLE NAV (David fleet rule 2026-12-15): a segmented mode-switch [ My Workspace | Admin ],
+   a flat 3-section user menu, and a 6-pillar admin accordion (collapsed by default, active pillar
+   open). Profile lives in the avatar menu, not the nav. Admin is refused here AND server-side. */
+function setConsoleMode(mode){
+  if(mode!=='admin') mode='workspace';
+  if(mode==='admin' && !(U && U.is_admin)) return;   // a non-admin can never enter Admin mode
+  document.body.classList.toggle('mode-admin', mode==='admin');
+  var sw=document.getElementById('consoleModeSwitch');
+  if(sw){ sw.querySelectorAll('.mode-btn').forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-mode')===mode); }); }
+  try{ localStorage.setItem('fs_mode', mode); }catch(e){}
 }
-function initAccordions(){
-  ["affiliates","tags"].forEach(function(g){
-    try{ if(localStorage.getItem("fs_acc_"+g)==="1"){var a=document.getElementById("acc-"+g); if(a) a.classList.add("open");} }catch(e){}
+function initConsoleMode(){
+  var sw=document.getElementById('consoleModeSwitch');
+  if(sw) sw.style.display = (U && U.is_admin) ? 'flex' : 'none';
+  var saved='workspace';
+  try{ saved = (localStorage.getItem('fs_mode')==='admin') ? 'admin' : 'workspace'; }catch(e){}
+  setConsoleMode((U && U.is_admin) ? saved : 'workspace');
+}
+/* one pillar open at a time: toggleGroup collapses its siblings; syncAccordions opens whichever
+   pillar holds the active screen and collapses the rest (all collapse when the screen is a
+   workspace tab). */
+function toggleGroup(gid){
+  var el=document.getElementById(gid);
+  if(!el) return;
+  var open=el.classList.contains("open");
+  document.querySelectorAll("#admin-menu .nav-accordion.open").forEach(function(x){ if(x.id!==gid) x.classList.remove("open"); });
+  if(open){ el.classList.remove("open"); }
+  else { el.classList.add("open"); }
+}
+function syncAccordions(tab){
+  document.querySelectorAll("#admin-menu .nav-accordion").forEach(function(acc){
+    if(acc.querySelector('[data-tab="'+tab+'"]')) acc.classList.add("open");
+    else acc.classList.remove("open");
   });
 }
-initAccordions();
+/* avatar menu (Profile / Sign Out) in the header — closes when a click lands outside it. */
+function toggleUserMenu(){
+  var m=document.getElementById('userMenu');
+  if(!m) return;
+  var show = m.style.display !== 'block';
+  m.style.display = show ? 'block' : 'none';
+}
+document.addEventListener('click', function(ev){
+  var m=document.getElementById('userMenu');
+  if(!m || m.style.display!=='block') return;
+  if(!(ev.target && ev.target.closest && ev.target.closest('.udrop'))) m.style.display='none';
+});
 
 /* ═══ INLINE HELP SYSTEM — slide-out panel with per-section tips ═══ */
 var helpContent={
@@ -211,7 +240,7 @@ var TI={dashboard:"Dashboard",workspaces:"Workspaces",inbox:"Inbox",analytics:"A
    TENANT-admin role, not the platform operator: widening it would show a tenant the four 403s
    above. The split is by data ownership. */
 var OWNER_ONLY={affiliates:1,myaff:1,aff:1};
-var ADMIN_ONLY={allcards:1,stags:1,sgroups:1,ap:1,tenants:1,payouts:1,plans:1,seo:1};
+var ADMIN_ONLY={allcards:1,stags:1,sgroups:1,ap:1,tenants:1,payouts:1,afleads:1,plans:1,seo:1};
 /* kanban t_dc79fb2a - tabs RETIRED in favour of a screen that already carries them. `domains`
    ("Domain Settings") duplicated the visible `settings` screen's custom-domain control, writing the
    same tenant_settings key from the same handler, so the duplicate was removed and the tab now lands
@@ -260,6 +289,14 @@ function S(t){
      reaches S() directly (#domains), and a tab with no loader and no entry would park the permanent
      "Loading..." this fleet has already carded once - so the redirect is the honest answer. */
   if(MOVED[t]){ S(MOVED[t]); return; }
+  /* fleet rule 2026-12-15: clicking any tab scrolls the content to the top. */
+  var _ct=document.getElementById("ct"); if(_ct) _ct.scrollTop=0;
+  try{ window.scrollTo(0,0); }catch(e){}
+  /* the sidebar mode follows the screen: an admin screen opens Admin mode, a workspace screen
+     opens My Workspace; the active admin pillar opens with its screen. */
+  if(ADMIN_ONLY[t]){ if(U&&U.is_admin) setConsoleMode('admin'); }
+  else { setConsoleMode('workspace'); }
+  syncAccordions(t);
   document.querySelectorAll(".sidebar a").forEach(function(a){a.classList.remove("active");});
   var l=document.querySelector('[data-tab="'+t+'"]');
   if(l) l.classList.add("active");
@@ -399,7 +436,7 @@ if(window.FSReturnPath && window.FSReturnPath()){
         $("rb").innerHTML=((u.plan_name&&String(u.plan_name).trim())?'<span class="badge bb">'+X(String(u.plan_name).trim())+'</span>':'')
           +(u.is_admin?' <span class="badge bg">Admin</span>':'');
         renderAvatar();
-        if(!u.is_admin){$("adm-sec").style.display="none";$("adm-links").style.display="none";}var _r=(u.role||"").toLowerCase(),_own=u.is_admin||_r==="owner"||_r==="account_owner"||_r==="admin"||_r==="company_admin"||_r==="user";if(!_own){document.querySelectorAll('[data-tab="affiliates"],[data-tab="myaff"],[data-tab="aff"]').forEach(function(a){a.style.display="none";});}
+        initConsoleMode();var _r=(u.role||"").toLowerCase(),_own=u.is_admin||_r==="owner"||_r==="account_owner"||_r==="admin"||_r==="company_admin"||_r==="user";if(!_own){document.querySelectorAll('[data-tab="affiliates"],[data-tab="myaff"],[data-tab="aff"]').forEach(function(a){a.style.display="none";});}
         /* The status note (from the public lookup) and this tier line (from /auth/me) come from two
            async sources that can land in either order; checkout-return.js keeps a slot per line so
            neither can erase the other. */
@@ -424,7 +461,7 @@ else if(T){
       $("rb").innerHTML=((u.plan_name&&String(u.plan_name).trim())?'<span class="badge bb">'+X(String(u.plan_name).trim())+'</span>':'')
         +(u.is_admin?' <span class="badge bg">Admin</span>':'');
       renderAvatar();
-      if(!u.is_admin){$("adm-sec").style.display="none";$("adm-links").style.display="none";}var _r=(u.role||"").toLowerCase(),_own=u.is_admin||_r==="owner"||_r==="account_owner"||_r==="admin"||_r==="company_admin"||_r==="user";if(!_own){document.querySelectorAll('[data-tab="affiliates"],[data-tab="myaff"],[data-tab="aff"]').forEach(function(a){a.style.display="none";});}
+      initConsoleMode();var _r=(u.role||"").toLowerCase(),_own=u.is_admin||_r==="owner"||_r==="account_owner"||_r==="admin"||_r==="company_admin"||_r==="user";if(!_own){document.querySelectorAll('[data-tab="affiliates"],[data-tab="myaff"],[data-tab="aff"]').forEach(function(a){a.style.display="none";});}
       /* The answer to a support request is EMAILED to the person who asked (cron 2026-11-06), and
          that mail links here as /app#support — one click must open the screen the message is
          about, not the dashboard three tabs away with no sign of the answer. Any other hash keeps

@@ -130,6 +130,7 @@ html[data-theme="light"] .mobile-menu-btn{box-shadow:0 1px 3px rgba(15,23,42,.10
     <nav class="sidebar-nav">
       <a href="#overview" class="section-title" onclick="closeMobile()">Overview</a>
       <a href="#overview" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">📋</span> Dashboard</a>
+      <a href="#six-pillars" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">🧭</span> The six admin pillars</a>
       <a href="#tenants" class="section-title" onclick="closeMobile()">Tenant Management</a>
       <a href="#tenants" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">🏢</span> Tenants & Plans</a>
       <a href="#plans" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">💳</span> Plans</a>
@@ -182,6 +183,20 @@ html[data-theme="light"] .mobile-menu-btn{box-shadow:0 1px 3px rgba(15,23,42,.10
       <p class="lead">Complete reference for Super Admins managing FunnelSwift — accounts, plans, template gating, Kinetic branding, system tags, affiliate management, and bulk operations. Covers everything added in the July 2026 overhaul.</p>
 
       <p><strong>Using the console on a phone.</strong> On a narrow screen the sidebar collapses to a strip of icons, and two different screens share a glyph (the two 🔑 are Provider Keys and API Keys; the two 📊 are Dashboard and Card Analytics). Tap the <strong>☰</strong> at the top of the strip to widen it into the full list of screen names; choosing a screen folds it back so the page you picked is not covered. On a wide screen the list is always open and the ☰ does not appear.</p>
+
+      <div class="card" id="six-pillars">
+        <h3>The six admin pillars</h3>
+        <p>When a platform operator signs in to the workspace console (<code>app.funnelswift.net</code>), a <strong>[ My Workspace | Admin ]</strong> toggle appears at the top of the sidebar. <em>Admin</em> switches the sidebar to six pillars, each an accordion (collapsed by default, the active one open). Workspace accounts never see the toggle, and every screen in these pillars answers a refusal to a non-operator.</p>
+        <ul>
+          <li><strong>🧭 Overview &amp; Ops</strong> — All Cards (every card on the install).</li>
+          <li><strong>📣 Campaigns &amp; Engagement</strong> — campaigns and engagement are workspace-owned screens (Funnels, Campaigns, Playbooks), so this pillar holds no platform screen.</li>
+          <li><strong>🎁 Loyalty &amp; Rewards</strong> — Affiliate Products, Affiliate Payouts, Affiliate Leads.</li>
+          <li><strong>✉️ Audience &amp; Comms</strong> — System Tags, System Tag Groups, SEO.</li>
+          <li><strong>🏢 Tenants &amp; Billing</strong> — Tenants, Plans.</li>
+          <li><strong>🛠️ System &amp; Support</strong> — system settings, support queues and operator tools live in this console (<code>admin.funnelswift.net</code>).</li>
+        </ul>
+        <p>The operator's own <strong>profile</strong> is not in the nav — it opens from the account menu (your name/avatar in the top-right corner), alongside Sign Out and the day/night switch.</p>
+      </div>
 
       <!-- ============ DASHBOARD ============ -->
       <h2 id="tenants">🏢 Accounts &amp; Plan Management</h2>

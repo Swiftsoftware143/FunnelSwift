@@ -355,8 +355,10 @@ pub async fn list_available_providers(
         Option<String>,
         bool,
         Option<String>,
+        Option<String>,
+        Option<String>,
     )> = sqlx::query_as(
-        "SELECT key, name, description, COALESCE(requires_base_url, false) AS requires_base_url, COALESCE(requires_metadata, '[]'::jsonb) AS requires_metadata, icon, COALESCE(coming_soon, false) AS coming_soon, credential_note \
+        "SELECT key, name, description, COALESCE(requires_base_url, false) AS requires_base_url, COALESCE(requires_metadata, '[]'::jsonb) AS requires_metadata, icon, COALESCE(coming_soon, false) AS coming_soon, credential_note, category, signup_url \
          FROM available_providers \
          ORDER BY (key = 'coreswift') DESC, name",
     )
@@ -374,6 +376,8 @@ pub async fn list_available_providers(
                 icon,
                 coming_soon,
                 credential_note,
+                category,
+                signup_url,
             )| {
                 json!({
                     "key": key,
@@ -384,6 +388,8 @@ pub async fn list_available_providers(
                     "icon": icon,
                     "coming_soon": coming_soon,
                     "credential_note": credential_note,
+                    "category": category,
+                    "signup_url": signup_url,
                     "native": key == "coreswift" || key == "incentiveswift",
                 })
             },

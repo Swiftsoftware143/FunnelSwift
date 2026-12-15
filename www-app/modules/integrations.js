@@ -148,61 +148,39 @@ function ICSFILL(s){ /* render the switch from the live status + the hub's list 
 }
 function LIC(){
   var grd=$("li-ic-grd"); if(!grd)return;
-  var prov=window._icProv||[], pkeys=window._icKeys||{};
+  var prov=window._icProv||[], pkeys=window._icKeys||{}, cat=window._icCat||"all";
   grd.innerHTML="";
-  if(!prov.length){grd.innerHTML='<p style="color:#64748b;font-size:13px;grid-column:1/-1">No providers in the catalogue.</p>';return;}
-  prov.forEach(function(p){
+  var shown=prov.filter(function(p){
+    if(p.coming_soon===true) return false;   // fleet rule 2026-12-15: no coming-soon cards
+    if(cat!=="all" && (p.category||"Other")!==cat) return false;
+    return true;
+  });
+  if(!shown.length){grd.innerHTML='<p style="color:#64748b;font-size:13px;grid-column:1/-1">No integrations in this category.</p>';return;}
+  shown.forEach(function(p){
     var rec=pkeys[p.key], connected=!!rec&&rec.is_active!==false;
     var native=(p.key==="coreswift"||p.key==="incentiveswift");
     var it=El("div",{"class":"it"});
     if(p.key==="coreswift") it.style.cssText="grid-column:1/-1;border:2px solid #4f46e5;background:#f5f3ff";
-    // kanban t_c10c05b6 — a catalogue row flagged coming_soon has NO code path in this app that can
-    // spend a key, so the card is informational: a badge, no key box, no Connect/Test. The API
-    // refuses the key too (upsert_provider_key), so this is the honest rendering, not the only gate.
-    // kanban t_2a019b99 — a row carrying credential_note is DIFFERENT: its credential IS read, but
-    // from another surface (the email rows resolve from tenant_settings / admin_settings, see
-    // src/email_provider.rs, never from provider_keys). A key box here stored a credential nothing
-    // reads, so the card names the real door instead. The API refuses the key too.
+    // a row carrying credential_note is READ from another surface (the email rows), so the card
+    // names the real door and never offers a Connect button (fleet rule 2026-12-15: no dead Connect).
     if(p.credential_note){
-      // kanban t_7ac7ceb5 — the note names a SETTING, so the card now also names the SCREEN that
-      // writes it FOR THE READER: this console is the workspace's own, and its own door is
-      // Settings → Email provider (the platform admin's is the admin console's System Email card).
-      // Before this, the card pointed at a door a customer could not open.
       it.innerHTML='<h4>'+X(p.name)+' <span class="badge" style="background:#e0f2fe;color:#0369a1">Set up elsewhere</span></h4>'
+        +'<p style="font-size:11px;color:#64748b;margin:0 0 4px">'+(p.category?X(p.category):"")+'</p>'
         +'<p>'+X(p.description||"")+'</p>'
         +'<p style="font-size:12px;color:#64748b;margin:6px 0">Not connected from here — FunnelSwift reads this integration\'s credential from '+X(p.credential_note)+', not from a key pasted on this card. '
-        +'Use <a href="#" onclick="S(\'settings\');return false" style="color:#4f46e5;font-weight:600">Settings → Email provider</a> to send this workspace\'s mail through your own account, or leave it on FunnelSwift\'s mail service.</p>';
+        +'Use <a href="#" onclick="S(\'settings\');return false" style="color:#4f46e5;font-weight:600">Settings → Email provider</a> to send this workspace\'s mail through your own account.</p>';
       grd.appendChild(it);
       return;
     }
-    if(p.coming_soon===true){
-      it.innerHTML='<h4>'+X(p.name)+' <span class="badge" style="background:#e2e8f0;color:#475569">Coming Soon</span></h4>'
-        +'<p>'+X(p.description||"")+'</p>'
-        +'<p style="font-size:12px;color:#64748b;margin:6px 0">Not connectable yet — FunnelSwift has no code that reads a '+X(p.name)+' key, so there is nothing to paste one into. It is listed here so you know it is planned, not missing.</p>';
-      grd.appendChild(it);
-      return;
-    }
+    var signup="";
+    if(p.signup_url){ var host=p.signup_url.replace(/^https?:\/\//,"").split("/")[0]; signup='<a href="'+X(p.signup_url)+'" target="_blank" rel="noopener" style="font-size:12px;color:#4f46e5;font-weight:600">Sign up at '+X(host)+' →</a>'; }
     it.innerHTML='<h4>'+X(p.name)+' '+(native?'<span class="badge bg">Native</span> ':'')+'<span class="badge '+(connected?"bg":"br")+'">'+(connected?"Connected":"Not connected")+'</span></h4>'
+      +'<p style="font-size:11px;color:#64748b;margin:0 0 4px">'+(p.category?X(p.category):"")+(signup?" &middot; "+signup:"")+'</p>'
       +'<p>'+X(p.description||"")+'</p>'
       +'<div id="li-cs-status" style="font-size:12px;color:#4f46e5;margin:4px 0"></div>';
     if(p.key==="coreswift"){
-      // kanban t_ff1f0d6b (2026-10-15). This cross-sell pointed at https://coreswiftcrm.com/pricing,
-      // which answers **404** through the edge with a browser UA (measured: 404 Not Found, 564 B —
-      // the nginx 404 body). No `/pricing` (nor /plans, /signup, /upgrade) surface exists on that
-      // origin at all: its landing page is `/` (200) and it carries no pricing anchor, so the link
-      // could not resolve by construction. Repointed to the product home that DOES answer, the same
-      // decision IncentiveSwift's Integration Center already carries for this exact cross-sell
-      // (`www-app/incentiveswift/integrations.html`, CROSS_SELL_URL = 'https://coreswiftcrm.com').
-      // The label says what the destination is — a product page, not a checkout.
-      // The connection rule, in the customer's words: the account is the prerequisite, the key is
-      // the proof, and where WE hold both sides there is nothing to prove (kanban t_b7ec3e0d).
       if(!connected) it.innerHTML+='<p style="font-size:12px;color:#4338ca;margin:6px 0">Lead sync needs a CoreSwift account. If you already have one, paste its API key below (CoreSwift → Settings → API keys) and press Connect — FunnelSwift tests it before saving. If this workspace is one of your own companies, press <strong>Connect for me</strong> and there is no key to paste. No CoreSwift account yet? Create one at coreswiftcrm.com first; there is nothing to connect without it.</p>';
-      it.innerHTML+='<p style="font-size:12px;color:#4338ca;margin:6px 0">One CRM for every tool you just connected — every funnel opt-in lands in CoreSwift. '
-        +'<a href="https://coreswiftcrm.com" target="_blank" style="color:#4338ca;font-weight:700;text-decoration:underline">See CoreSwift CRM →</a></p>';
-      // kanban t_934b3a07 — the Zapier property the owner asked for: the workspace says FOR ITSELF
-      // whether its captures flow into CoreSwift, into which list, and with which tags. The switch
-      // is honoured by EVERY capture door (funnel page, card form, web-to-lead, panel create, CSV
-      // import) and ABSENT MEANS OFF, so no workspace starts shipping data by surprise.
+      it.innerHTML+='<p style="font-size:12px;color:#4338ca;margin:6px 0">One CRM for every tool you just connected — every funnel opt-in lands in CoreSwift. <a href="https://coreswiftcrm.com" target="_blank" style="color:#4338ca;font-weight:700;text-decoration:underline">See CoreSwift CRM →</a></p>';
       it.innerHTML+='<div id="li-cs-sync" style="margin:10px 0;padding:10px;border:1px solid #ddd6fe;border-radius:8px;background:#fff">'
         +'<label style="font-size:13px;font-weight:600;display:flex;gap:8px;align-items:center;cursor:pointer"><input id="li-cs-sync-on" type="checkbox" style="width:auto;margin:0" onchange="ICS()"> Sync captured leads into CoreSwift automatically</label>'
         +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'
@@ -211,24 +189,27 @@ function LIC(){
         +'<button class="btn btn-sm" onclick="ICS()">Save sync settings</button></div>'
         +'<p id="li-cs-sync-note" style="font-size:12px;color:#64748b;margin:6px 0 0"></p></div>';
     }
-    var kw=El("div");
-    kw.innerHTML='<input id="ick-'+X(p.key)+'" type="password" autocomplete="new-password" placeholder="'+(connected?X(rec.api_key_masked||"key stored"):"Provider key")+'" style="width:100%;padding:8px;margin:4px 0;border:1px solid #cbd5e1;border-radius:6px;font-size:13px">';
-    it.appendChild(kw);
-    if(p.requires_base_url){
-      var uw=El("div");
-      uw.innerHTML='<input id="icu-'+X(p.key)+'" type="text" placeholder="Base URL" value="'+X((rec&&rec.base_url)||"")+'" style="width:100%;padding:8px;margin:2px 0;border:1px solid #cbd5e1;border-radius:6px;font-size:13px">';
-      it.appendChild(uw);
+    var fid=p.key.replace(/[^a-z0-9]/g,"");
+    if(connected){
+      var m=El("div");
+      m.innerHTML='<p style="font-size:12px;color:#047857;margin:6px 0">Connected — key '+X(rec.api_key_masked||"stored")+'</p>';
+      var cb=El("div",{style:"display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"});
+      cb.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:function(){ICT(p.key)}},"Test connection"));
+      cb.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:function(){ICD(p.key)}},"Disconnect"));
+      cb.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:function(){var f=$("ic-form-"+fid); if(f) f.style.display=f.style.display==="none"?"block":"none";}},"Change key"));
+      it.appendChild(m); it.appendChild(cb);
+      it.appendChild(buildIcForm(p,rec,true));
+    } else {
+      var ob=El("div",{style:"display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"});
+      ob.appendChild(El("button",{"class":"btn btn-sm",onclick:function(){var f=$("ic-form-"+fid); if(f) f.style.display="block";}},"Connect"));
+      if(p.key==="coreswift"){
+        ob.appendChild(El("button",{"class":"btn btn-sm","id":"li-cs-connect-me","title":"Mint and store a CoreSwift key for this workspace's own company — no key to paste",onclick:ICA},"Connect for me"));
+        ob.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:ICLS},"Lists"));
+        ob.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:ICPUSH},"Push a lead now"));
+      }
+      it.appendChild(ob);
+      it.appendChild(buildIcForm(p,null,false));
     }
-    var btns=El("div",{style:"display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"});
-    btns.appendChild(El("button",{"class":"btn btn-sm",onclick:function(){ICC(p.key)}},"Connect"));
-    btns.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:function(){ICT(p.key)}},"Test connection"));
-    if(connected) btns.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:function(){ICD(p.key)}},"Disconnect"));
-    if(p.key==="coreswift"){
-      btns.appendChild(El("button",{"class":"btn btn-sm","id":"li-cs-connect-me","title":"Mint and store a CoreSwift key for this workspace's own company — no key to paste",onclick:ICA},"Connect for me"));
-      btns.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:ICLS},"Lists"));
-      btns.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:ICPUSH},"Push a lead now"));
-    }
-    it.appendChild(btns);
     grd.appendChild(it);
   });
   api("/api/v1/integrations/coreswift/status").then(function(s){
@@ -239,6 +220,32 @@ function LIC(){
     var el=$("li-cs-status"); if(el) el.innerHTML="CoreSwift status unavailable: "+X(e.message||"");
     ICSFILL(null);
   });
+}
+/* fleet rule 2026-12-15: clicking Connect opens the provider config form IN PLACE — name,
+   category, one-line description, labelled field(s), Save/Cancel, and Test where supported. */
+function buildIcForm(p,rec,connected){
+  var fid=p.key.replace(/[^a-z0-9]/g,"");
+  var f=El("div",{id:"ic-form-"+fid,style:"display:none;margin-top:8px;padding:12px;border:1px solid #ddd6fe;border-radius:8px;background:#fff"});
+  f.innerHTML='<p style="font-size:13px;font-weight:600;margin:0 0 2px">'+X(p.name)+'</p>'
+    +'<p style="font-size:11px;color:#64748b;margin:0 0 8px">'+(p.category?X(p.category)+" &middot; ":"")+X(p.description||"")+'</p>';
+  f.appendChild(El("label",{style:"font-size:12px;font-weight:600"},"API key"));
+  f.appendChild(El("input",{id:"ick-"+p.key,type:"password",autocomplete:"new-password",placeholder:(connected?X(rec.api_key_masked||"key stored"):"Provider key"),style:"width:100%;padding:8px;margin:4px 0;border:1px solid #cbd5e1;border-radius:6px;font-size:13px"}));
+  if(p.requires_base_url){
+    f.appendChild(El("label",{style:"font-size:12px;font-weight:600"},"Base URL"));
+    f.appendChild(El("input",{id:"icu-"+p.key,type:"text",placeholder:"Base URL",value:(rec&&rec.base_url)||"",style:"width:100%;padding:8px;margin:4px 0;border:1px solid #cbd5e1;border-radius:6px;font-size:13px"}));
+  }
+  var btns=El("div",{style:"display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"});
+  btns.appendChild(El("button",{"class":"btn btn-sm",onclick:function(){ICC(p.key)}},"Save"));
+  btns.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:function(){var f=$("ic-form-"+fid); if(f) f.style.display="none";}},"Cancel"));
+  btns.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:function(){ICT(p.key)}},"Test connection"));
+  f.appendChild(btns);
+  return f;
+}
+function ICCAT(cat){
+  window._icCat=cat;
+  var wrap=$("li-ic-cats");
+  if(wrap){ var bs=wrap.querySelectorAll("button"); for(var i=0;i<bs.length;i++){ bs[i].classList.toggle("btn-o", bs[i].getAttribute("data-cat")!==cat); } }
+  LIC();
 }
 function LI(){
   // (kanban t_5a3c2d9c) The RETIRED key-mint leg and the "Your API Key" box were REMOVED here
@@ -255,7 +262,15 @@ function LI(){
     var root=$("li-section");
 
     // Integration Center — the LIVE available_providers catalogue (CoreSwift pinned first)
-    var ic_div=El("div",{"class":"cc"},'<h3>Integration Center</h3><p style="color:#64748b;font-size:13px;margin-bottom:10px">Connect FunnelSwift to the tools you already use. With CoreSwift CRM connected and lead sync switched on, every captured lead lands there as a contact — in the list and with the tags you choose.</p><div id="li-ic-msg" style="display:none"></div><div class="grd" id="li-ic-grd"></div>');
+    // (fleet rule 2026-12-15) catalogue grid modelled on Global Control: header + subtitle, a live
+    // N-connected count, a category filter, and cards whose Connect opens the config form IN PLACE.
+    var connectedCount=0; Object.keys(pkeys).forEach(function(k){ if(pkeys[k].is_active!==false) connectedCount++; });
+    var cats={}; prov.forEach(function(p){ if(p.coming_soon!==true) cats[p.category||"Other"]=1; });
+    var catList=Object.keys(cats);
+    var chips='<div id="li-ic-cats" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px"><button class="btn btn-sm" data-cat="all" onclick="ICCAT(\'all\')">All</button>';
+    catList.forEach(function(c){ chips+='<button class="btn btn-sm btn-o" data-cat="'+X(c)+'" onclick="ICCAT(\''+c.replace(/'/g,"\\'")+'\')">'+X(c)+'</button>'; });
+    chips+='</div>';
+    var ic_div=El("div",{"class":"cc"},'<h3>Integration Center</h3><p style="color:#64748b;font-size:13px;margin-bottom:10px">Connect FunnelSwift to the tools you already use. <strong>'+connectedCount+' connected</strong>. With CoreSwift CRM connected and lead sync switched on, every captured lead lands there as a contact — in the list and with the tags you choose.</p>'+chips+'<div id="li-ic-msg" style="display:none"></div><div class="grd" id="li-ic-grd"></div>');
     root.appendChild(ic_div);
     LIC();
     // Re-apply the last integration outcome: LI() rebuilds this whole section, so a message written
