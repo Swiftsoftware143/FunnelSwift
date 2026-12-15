@@ -199,6 +199,8 @@
       <a href="#webhooks" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🔗</span> Webhooks</a>
       <a href="#mcp" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🤖</span> MCP</a>
       <a href="#integration-center" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🔌</span> Integration Center</a>
+      <a href="#legal-library" class="section-title" onclick="closeMobile()">Library</a>
+      <a href="#legal-library" class="nav-item" onclick="closeMobile()"><span class="nav-icon">⚖️</span> Legal Library</a>
       <a href="#plans" class="section-title" onclick="closeMobile()">Administration</a>
       <a href="#plans" class="nav-item" onclick="closeMobile()"><span class="nav-icon">💳</span> Plans</a>
       <a href="#settings" class="nav-item" onclick="closeMobile()"><span class="nav-icon">⚙️</span> Settings</a>
@@ -258,14 +260,15 @@
       </div>
 
       <h2 id="navigation">🧭 The sidebar</h2>
-      <p>Everything you can do in FunnelSwift lives in the sidebar on the left. It is organised into <strong>three labelled sections</strong>, shown as a flat list:</p>
+      <p>Everything you can do in FunnelSwift lives in the sidebar on the left. It is organised into <strong>four labelled sections</strong>, shown as a flat list:</p>
       <ul>
         <li><strong>Overview (daily)</strong> — Dashboard, Leads, Analytics and Insights: the screens you check every day.</li>
-        <li><strong>Workspace &amp; Brand</strong> — Funnels, Lead Forms, Kinetic Cards, Campaigns, Playbooks, Tags and Tag Groups, Tag Automation, Lead Stages, Card Scanner, Inbox, Workspaces, and your Affiliate programme.</li>
+        <li><strong>Workspace &amp; Brand</strong> — Funnels, Lead Forms, Kinetic Cards, Campaigns, Tags and Tag Groups, Tag Automation, Lead Stages, Card Scanner, Inbox, Workspaces, and your Affiliate programme.</li>
+        <li><strong>Library</strong> — Legal and Playbooks: the text and the strategies your pages inherit.</li>
         <li><strong>Developer &amp; Account</strong> — Integrations, Webhooks, MCP (AI tools), Settings, your plan (⭐ Upgrade), Do Not Mail, Compliance, and Support.</li>
       </ul>
       <p>Your <strong>profile</strong> is not a menu item — click your name or avatar in the top-right corner to open your account menu (Profile and Sign Out). The <strong>day/night</strong> switch sits in the top bar, outside the sidebar, and the console follows your browser's light/dark setting by default (no white flash).</p>
-      <p>If your account is a platform operator, a <strong>[ My Workspace | Admin ]</strong> toggle appears at the top of the sidebar. <em>My Workspace</em> is the three sections above; <em>Admin</em> switches the sidebar to the operator's six-pillar menu (see the Admin Guide). Workspace accounts never see the toggle, and the admin screens still answer a refusal if called directly.</p>
+      <p>If your account is a platform operator, a <strong>[ My Workspace | Admin ]</strong> toggle appears at the top of the sidebar. <em>My Workspace</em> is the four sections above; <em>Admin</em> switches the sidebar to the operator's six-pillar menu (see the Admin Guide). Workspace accounts never see the toggle, and the admin screens still answer a refusal if called directly.</p>
 
       <h2 id="integration-center">🔌 Integration Center</h2>
       <p>The <strong>Integration Center</strong> (sidebar → Developer &amp; Account → Integrations) is the one place you connect FunnelSwift to the tools it actually talks to. It shows a live count of connected integrations, a category filter, and a card per integration. Each card names the provider, its category, and a <em>Sign up</em> link where one exists; <strong>Connect</strong> opens the setup form right on the card (key, and a test).</p>
@@ -1033,6 +1036,17 @@ window.FunnelSwiftConfig = {
       come back &mdash; both screens read the same key, so they can never disagree. If a client says it cannot
       reach the server, check that the key is the one this screen lists: a regenerated or revoked key stops
       working immediately, by design.</p>
+
+      <h2 id="legal-library">⚖️ Legal Library</h2>
+      <p>The <strong>Legal Library</strong> (sidebar → Library → Legal) stores your legal text <strong>once</strong> and every public page, lead form and email inherits it automatically. You never paste the same privacy policy into each page again.</p>
+      <ul>
+        <li><strong>Store once, inherit</strong> — campaign rules, privacy policy, terms of service, affiliate disclosure, GDPR notice and cookie consent each live in one place.</li>
+        <li><strong>One edit point</strong> — change the default and every page and email that has not been changed individually updates at once, with no redeploy.</li>
+        <li><strong>An override if you need one</strong> — a single card or form can carry its own text; everything else keeps the account default.</li>
+        <li><strong>Who edits what</strong> — the account owner sets the default; a team member can set their <em>own</em> override, which applies to the pages they own and falls back to the default otherwise.</li>
+        <li><strong>At the point of use</strong> — a visitor opens your legal text in a pop-up on the page, and the cookie banner explains what cookies you use. Each document also links to its one shared page you can hand out.</li>
+      </ul>
+      <p>New accounts start with sample text ready to edit — save it to make it yours.</p>
 
       <h2 id="plans">💳 Plans</h2>
       <p>Configure subscription plans for your tenants. Plans define feature access, credit limits, commissions, and pricing. Each plan can have custom features (analytics, import/export, Kinetic card limits, QR code limits, template access, etc.).</p>
