@@ -550,29 +550,21 @@ pub(crate) async fn upsert_doc_core(
     // Store ONCE. A blank body + blank ack_line still writes a row (an explicit "clear this doc"),
     // because an empty override must be able to fall back to nothing rather than resurrect a sample.
     // Each scope has its own partial unique index, so the conflict target names that index's
-    // predicate: (tenant_id, doc_key) WHERE user_id IS NULL for the account default, and
-    // (tenant_id, doc_key, user_id) WHERE user_id IS NOT NULL for a user override.
-    let (conflict_target, effective_user_id) = if scope_user {
-        (
-            "(tenant_id, doc_key, user_id) WHERE user_id IS NOT NULL",
-            Some(user_id),
+    // predicate. Two fully-static statements (never assembled from a variable — gate rule 5d) so a
+    // user-scope write conflicts on (tenant_id, doc_key, user_id) WHERE user_id IS NOT NULL and the
+    // account default on (tenant_id, doc_key) WHERE user_id IS NULL.
+    let row = if scope_user {
+        sqlx::query_as::<_, (Uuid, i32, String)>(
+            r#"INSERT INTO legal_documents
+                   (id, tenant_id, user_id, doc_key, title, body, ack_line, version, updated_by, created_at, updated_at)
+               VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, 1, $7, now(), now())
+               ON CONFLICT (tenant_id, doc_key, user_id) WHERE user_id IS NOT NULL
+               DO UPDATE SET title = EXCLUDED.title, body = EXCLUDED.body, ack_line = EXCLUDED.ack_line,
+                             version = legal_documents.version + 1, updated_by = EXCLUDED.updated_by, updated_at = now()
+               RETURNING id, version, body"#,
         )
-    } else {
-        ("(tenant_id, doc_key) WHERE user_id IS NULL", None)
-    };
-    let sql = format!(
-        r#"INSERT INTO legal_documents
-               (id, tenant_id, user_id, doc_key, title, body, ack_line, version, updated_by, created_at, updated_at)
-           VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, 1, $7, now(), now())
-           ON CONFLICT {conflict_target}
-           DO UPDATE SET title = EXCLUDED.title, body = EXCLUDED.body, ack_line = EXCLUDED.ack_line,
-                         version = legal_documents.version + 1, updated_by = EXCLUDED.updated_by, updated_at = now()
-           RETURNING id, version, body"#,
-        conflict_target = conflict_target,
-    );
-    let (id, version, stored_body) = sqlx::query_as::<_, (Uuid, i32, String)>(&sql)
         .bind(tenant_id)
-        .bind(effective_user_id)
+        .bind(Some(user_id))
         .bind(&payload.doc_key)
         .bind(&title)
         .bind(&body)
@@ -580,10 +572,30 @@ pub(crate) async fn upsert_doc_core(
         .bind(user_id)
         .fetch_one(pool)
         .await
-        .map_err(|e| {
-            tracing::warn!(error = %e, doc_key = %payload.doc_key, scope = %payload.scope, "legal library upsert failed");
-            AppError::Internal(e.to_string())
-        })?;
+    } else {
+        sqlx::query_as::<_, (Uuid, i32, String)>(
+            r#"INSERT INTO legal_documents
+                   (id, tenant_id, user_id, doc_key, title, body, ack_line, version, updated_by, created_at, updated_at)
+               VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, 1, $7, now(), now())
+               ON CONFLICT (tenant_id, doc_key) WHERE user_id IS NULL
+               DO UPDATE SET title = EXCLUDED.title, body = EXCLUDED.body, ack_line = EXCLUDED.ack_line,
+                             version = legal_documents.version + 1, updated_by = EXCLUDED.updated_by, updated_at = now()
+               RETURNING id, version, body"#,
+        )
+        .bind(tenant_id)
+        .bind(None::<Uuid>)
+        .bind(&payload.doc_key)
+        .bind(&title)
+        .bind(&body)
+        .bind(&ack_line)
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+    };
+    let (id, version, stored_body) = row.map_err(|e| {
+        tracing::warn!(error = %e, doc_key = %payload.doc_key, scope = %payload.scope, "legal library upsert failed");
+        AppError::Internal(e.to_string())
+    })?;
 
     Ok(json!({
         "status": "saved",
