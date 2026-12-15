@@ -12,6 +12,8 @@
 use serde_json::Value;
 
 pub const EMAIL_SENTENCE: &str = "Please enter an email address like name@example.com.";
+pub const DISPOSABLE_EMAIL_SENTENCE: &str =
+    "Please use a real email address you check — temporary mailboxes can't receive our reply.";
 pub const PHONE_SENTENCE: &str =
     "Please enter a phone number — a phone number can only contain digits.";
 pub const NAME_SENTENCE: &str = "Please enter your name.";
@@ -184,6 +186,64 @@ pub fn check_email(raw: &str) -> Result<String, &'static str> {
         return Err(EMAIL_SENTENCE);
     }
     Ok(value)
+}
+
+/// Domains that exist only to be thrown away. A capture from one of these is not a person. The
+/// list is deliberately short and obvious — it is data, not a guess (the sibling IncentiveSwift
+/// `anti_fraud` list is the reference, and the task's examples are all here).
+const DISPOSABLE_DOMAINS: &[&str] = &[
+    "mailinator.com",
+    "mailinator.net",
+    "guerrillamail.com",
+    "guerrillamail.net",
+    "guerrillamail.org",
+    "guerrillamail.de",
+    "grr.la",
+    "sharklasers.com",
+    "10minutemail.com",
+    "10minutemail.net",
+    "tempmail.com",
+    "temp-mail.org",
+    "tempail.com",
+    "throwawaymail.com",
+    "yopmail.com",
+    "yopmail.fr",
+    "yopmail.net",
+    "getnada.com",
+    "nada.email",
+    "nada.ltd",
+    "dispostable.com",
+    "trashmail.com",
+    "maildrop.cc",
+    "mintemail.com",
+    "fakeinbox.com",
+    "spam4.me",
+    "mailnesia.com",
+    "emailondeck.com",
+    "discard.email",
+    "mailcatch.com",
+    "tempinbox.com",
+];
+
+/// Refuse a capture address whose domain is a known throwaway/burner provider (2026-12-15). The
+/// fleet's own probe domains (`maxxspace.com`, `fldubai.com`, `euploading.com` — resolved by
+/// `security::probe_addr::attribution_domain`) are NEVER disposable, so a harness probe must pass.
+/// A value with no `@` passes here — `check_email` already refused its shape.
+pub fn check_disposable(email: &str) -> Result<(), &'static str> {
+    if crate::security::probe_addr::attribution_domain(email).is_some() {
+        return Ok(());
+    }
+    let Some((_, domain)) = email.rsplit_once('@') else {
+        return Ok(());
+    };
+    let d = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    if DISPOSABLE_DOMAINS
+        .iter()
+        .any(|bad| d == *bad || d.ends_with(&format!(".{bad}")))
+    {
+        return Err(DISPOSABLE_EMAIL_SENTENCE);
+    }
+    Ok(())
 }
 
 /// Digits with an optional leading `+`; spaces, dashes, dots and brackets as formatting; at least
@@ -582,5 +642,50 @@ mod tests {
         let err = harvest(&body, &[]).unwrap_err();
         assert_eq!(err.0, "email");
         assert_eq!(err.1, EMAIL_SENTENCE);
+    }
+
+    #[test]
+    fn disposable_domains_are_refused_including_subdomains() {
+        for bad in [
+            "x@mailinator.com",
+            "x@inbox.mailinator.com",
+            "x@guerrillamail.com",
+            "x@10minutemail.com",
+            "x@temp-mail.org",
+            "x@yopmail.com",
+            "x@sharklasers.com",
+        ] {
+            assert_eq!(
+                check_disposable(bad),
+                Err(DISPOSABLE_EMAIL_SENTENCE),
+                "disposable {bad:?}"
+            );
+        }
+        for ok in [
+            "x@gmail.com",
+            "x@yahoo.com",
+            "x@swiftsoftware.com",
+            "x@zaarhub.com",
+        ] {
+            assert_eq!(check_disposable(ok), Ok(()), "real {ok:?}");
+        }
+        // Not an address: check_email already decides, this must not panic or refuse.
+        assert_eq!(check_disposable("no-at-sign"), Ok(()));
+    }
+
+    #[test]
+    fn fleet_probe_domains_are_never_disposable() {
+        for d in ["maxxspace.com", "fldubai.com", "euploading.com"] {
+            assert_eq!(
+                check_disposable(&format!("probe-attr@{}", d)),
+                Ok(()),
+                "probe domain {d}"
+            );
+            assert_eq!(
+                check_disposable(&format!("x@sub.{}", d)),
+                Ok(()),
+                "probe subdomain {d}"
+            );
+        }
     }
 }

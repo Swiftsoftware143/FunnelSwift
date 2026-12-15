@@ -3855,6 +3855,13 @@ pub async fn submit_lead(
         ],
     )
     .map_err(|(_, sentence)| AppError::UnprocessableEntity(sentence))?;
+    // DISPOSABLE EMAIL (2026-12-15): same fleet rule as the funnel/web-to-lead doors — a throwaway
+    // inbox cannot receive a follow-up, so the capture is refused with the fleet's sentence. The
+    // fleet's own probe domains (maxxspace.com, fldubai.com, euploading.com) are never blocked.
+    if let Some(e) = email.as_deref() {
+        crate::security::lead_capture::check_disposable(e)
+            .map_err(|s| AppError::UnprocessableEntity(s.to_string()))?;
+    }
     let name = match (first_name, last_name) {
         (Some(first), Some(last)) => Some(format!("{first} {last}")),
         (Some(first), None) => Some(first),

@@ -1430,6 +1430,12 @@ pub async fn submit_funnel_lead(
             ))
         }
     };
+    // DISPOSABLE EMAIL (2026-12-15): a throwaway inbox cannot receive a follow-up, so the capture is
+    // refused with the fleet's sentence. The fleet's own probe domains (maxxspace.com, fldubai.com,
+    // euploading.com) are never blocked — `check_disposable` resolves them via `probe_addr`.
+    if let Err(sentence) = crate::security::lead_capture::check_disposable(&email) {
+        return Err(AppError::UnprocessableEntity(sentence.to_string()));
+    }
     let name = match (harvested.first_name, harvested.last_name) {
         (Some(first), Some(last)) => format!("{first} {last}"),
         (Some(first), None) => first,

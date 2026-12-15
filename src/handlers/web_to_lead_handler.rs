@@ -22,6 +22,47 @@ pub struct CreateWebToLeadConfig {
     /// assigned to a tag when it's created"*. The column existed and this field did not, so a caller
     /// could send `tag_ids` all day and it was silently dropped on the floor.
     pub tag_ids: Option<Vec<Uuid>>,
+    /// Presentation style (2026-12-15): how the snippet renders on the host page. `inline` (today's
+    /// plain form), `age_gate` (full-screen 21+/DOB/geo overlay) or `slide_in` (bottom-corner card).
+    pub presentation: Option<String>,
+    /// Age-gate mode: `confirm` (21+ Yes/Exit), `dob` (MM/DD/YYYY computed client-side), `geo`
+    /// (lightweight IP lookup switches 18+/21+). Only read when `presentation = "age_gate"`.
+    pub gate_mode: Option<String>,
+    /// Slide-in corner: `bottom_right` or `bottom_left`. Only read when `presentation = "slide_in"`.
+    pub slide_position: Option<String>,
+    /// Age-gate "Exit" target. An absolute http(s) URL only; empty falls back to a safe default.
+    pub exit_url: Option<String>,
+}
+
+/// Trim + lower-case a presentation option so the stored value and the snippet agree.
+fn lower(raw: Option<&str>) -> Option<String> {
+    raw.map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+}
+
+/// Canonical presentation value. Anything unrecognised falls back to `inline` (today's plain form),
+/// so a stored doc that predates this feature keeps rendering exactly as it did.
+fn normalise_presentation(raw: Option<&str>) -> &'static str {
+    match lower(raw).as_deref() {
+        Some("age_gate") | Some("age gate") | Some("agegate") => "age_gate",
+        Some("slide_in") | Some("slide in") | Some("slidein") | Some("slide-in") => "slide_in",
+        _ => "inline",
+    }
+}
+
+fn normalise_gate_mode(raw: Option<&str>) -> &'static str {
+    match lower(raw).as_deref() {
+        Some("dob") | Some("date of birth") | Some("birthday") => "dob",
+        Some("geo") | Some("geo-aware") | Some("geoaware") | Some("18or21") => "geo",
+        _ => "confirm",
+    }
+}
+
+fn normalise_slide_position(raw: Option<&str>) -> &'static str {
+    match lower(raw).as_deref() {
+        Some("bottom_left") | Some("bottom-left") | Some("left") => "bottom_left",
+        _ => "bottom_right",
+    }
 }
 
 pub async fn list_web_to_lead_configs(
@@ -69,6 +110,16 @@ pub async fn list_web_to_lead_configs(
                     .get("redirect_url")
                     .cloned()
                     .unwrap_or(json!("")),
+                "presentation": mapping
+                    .get("presentation")
+                    .cloned()
+                    .unwrap_or(json!("inline")),
+                "gate_mode": mapping.get("gate_mode").cloned().unwrap_or(json!("confirm")),
+                "slide_position": mapping
+                    .get("slide_position")
+                    .cloned()
+                    .unwrap_or(json!("bottom_right")),
+                "exit_url": mapping.get("exit_url").cloned().unwrap_or(json!("")),
                 "tag_ids": tag_ids
                     .unwrap_or_default()
                     .iter()
@@ -130,11 +181,23 @@ pub async fn create_web_to_lead_config(
     // in a jsonb document and are echoed into the public snippet.
     let clip =
         |v: Option<&str>| -> String { v.map(str::trim).unwrap_or("").chars().take(500).collect() };
+    // A real Exit redirect only for an absolute http(s) URL: the text is operator-supplied (the same
+    // rule `redirect_url` gets). `javascript:`/`data:`/relative paths are cleared to the safe default.
+    let exit_url_raw = payload.exit_url.as_deref().map(str::trim).unwrap_or("");
+    let exit_url = if exit_url_raw.starts_with("http://") || exit_url_raw.starts_with("https://") {
+        exit_url_raw.chars().take(500).collect::<String>()
+    } else {
+        String::new()
+    };
     let field_mapping = json!({
         "form_title": payload.form_title.as_deref().unwrap_or("Get Started"),
         "fields": fields,
         "thank_you_message": clip(payload.thank_you_message.as_deref()),
         "redirect_url": clip(payload.redirect_url.as_deref()),
+        "presentation": normalise_presentation(payload.presentation.as_deref()),
+        "gate_mode": normalise_gate_mode(payload.gate_mode.as_deref()),
+        "slide_position": normalise_slide_position(payload.slide_position.as_deref()),
+        "exit_url": exit_url,
     });
     let public_key: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO web_to_lead_configs (id, tenant_id, name, default_source, field_mapping, tag_ids) \
@@ -187,6 +250,25 @@ pub async fn update_web_to_lead_config(
         if let Some(v) = payload.get(key).and_then(|v| v.as_str()) {
             mapping[key] = json!(v.trim().chars().take(500).collect::<String>());
         }
+    }
+    // Presentation style (2026-12-15). Normalised the same way as create, so a stray value can never
+    // render a half-built snippet.
+    if let Some(v) = payload.get("presentation").and_then(|v| v.as_str()) {
+        mapping["presentation"] = json!(normalise_presentation(Some(v)));
+    }
+    if let Some(v) = payload.get("gate_mode").and_then(|v| v.as_str()) {
+        mapping["gate_mode"] = json!(normalise_gate_mode(Some(v)));
+    }
+    if let Some(v) = payload.get("slide_position").and_then(|v| v.as_str()) {
+        mapping["slide_position"] = json!(normalise_slide_position(Some(v)));
+    }
+    if let Some(v) = payload.get("exit_url").and_then(|v| v.as_str()) {
+        let v = v.trim();
+        mapping["exit_url"] = if v.starts_with("http://") || v.starts_with("https://") {
+            json!(v.chars().take(500).collect::<String>())
+        } else {
+            json!("")
+        };
     }
     let affected = sqlx::query(
         "UPDATE web_to_lead_configs SET \
@@ -278,45 +360,268 @@ pub async fn get_web_to_lead_embed(
     } else {
         String::new()
     };
-    // The public endpoint resolves the tenant from public_key, so a snippet without the key
-    // (and pointing at a /embed.js that does not exist) could never capture a lead.
-    let embed_code = format!(
-        "<div id=\"fsw-wtl-{id}\">\n<form id=\"fsw-wtl-{id}-form\" onsubmit=\"return fswWtl(event,this,'{public_key}')\">\n  <input name=\"name\" autocomplete=\"given-name\" placeholder=\"Name\" required />\n  <input name=\"email\" type=\"email\" autocomplete=\"email\" placeholder=\"Email\" required />\n  <input name=\"phone\" type=\"tel\" inputmode=\"tel\" autocomplete=\"tel\" placeholder=\"Phone (optional)\" />\n  <button type=\"submit\">Send</button>\n</form>\n<p class=\"fsw-wtl-msg\" style=\"font:14px/1.4 system-ui,sans-serif;margin:6px 0\"></p>\n</div>\n"
-    ) + r#"<script>
-function fswWtl(e,f,k){
-  e.preventDefault();
-  var m=f.parentNode.querySelector('.fsw-wtl-msg');
-  m.textContent='Sending...';m.style.color='#475569';
-  fetch('https://funnelswift.net/api/v1/web-to-lead',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({public_key:k,name:f.name.value,email:f.email.value,phone:f.phone.value})})
-  .then(function(r){return r.json().catch(function(){return{};}).then(function(j){
-    if(!r.ok){
-      var raw = j.error || ('Error ' + r.status);
-      var addrProblem = raw.indexOf('email:') === 0 || raw.indexOf('email ') === 0
-        || raw.toLowerCase().indexOf('domain must contain a dot') >= 0;
-      throw new Error(addrProblem
-        ? 'That email address does not look right — please check the part after the @, like name@example.com.'
-        : raw);
-    }
-    f.reset();m.style.color='#15803d';m.textContent=__THANKS__;__REDIRECT__
-  });})
-  .catch(function(err){
-    m.style.color='#b91c1c';
-    var msg = String((err && err.message) || '');
-    // The friendly address sentence reads badly behind "Sorry, that did not send:" -- every other
-    // reply (a closed form, a server fault) keeps the prefix so the visitor knows nothing was stored.
-    m.textContent = /does not look right/.test(msg) ? msg : 'Sorry, that did not send: ' + msg;
-  });
-  return false;
-}
-</script>"#;
-    let embed_code = embed_code
-        .replace("__THANKS__", &thanks_js)
-        .replace("__REDIRECT__", &redirect_js);
+    let embed_code = build_embed_code(&id, &public_key, &mapping, &thanks_js, &redirect_js);
     Ok(Json(json!({
         "embed_code": embed_code,
         "public_key": public_key.to_string(),
         "endpoint": "https://funnelswift.net/api/v1/web-to-lead",
     })))
+}
+
+const WTL_ENDPOINT: &str = "https://funnelswift.net/api/v1/web-to-lead";
+
+/// The one submit routine every presentation shares. `PK`, `EP` and `THANKS` are in scope from the
+/// wrapping IIFE; `__REDIRECT__` is a JS statement substituted by the caller (empty when none).
+/// The lead posts ONLY to FunnelSwift's own web-to-lead door — never to a third party.
+const SUBMIT_JS: &str = r#"function submit(form,msg){
+  msg.textContent='Sending...';msg.style.color='#475569';
+  var d={public_key:PK};
+  if(form.name)d.name=form.name.value;
+  if(form.email)d.email=form.email.value;
+  if(form.phone)d.phone=form.phone.value;
+  if(form.website)d.website=(form.website.value||'');
+  if(form.sms_consent&&form.sms_consent.checked)d.sms_consent='yes';
+  fetch(EP,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)})
+  .then(function(r){return r.json().catch(function(){return{};}).then(function(j){
+    if(!r.ok){
+      var raw=j.error||('Error '+r.status);
+      var addr=raw.indexOf('email:')===0||raw.indexOf('email ')===0||raw.toLowerCase().indexOf('domain must contain a dot')>=0;
+      throw new Error(addr?'That email address does not look right — please check the part after the @, like name@example.com.':raw);
+    }
+    if(form.reset)form.reset();
+    msg.style.color='#15803d';msg.textContent=THANKS;__REDIRECT__
+  });})
+  .catch(function(err){
+    msg.style.color='#b91c1c';
+    var m=String((err&&err.message)||'');
+    msg.textContent=(/does not look right|real email address/.test(m))?m:('Sorry, that did not send: '+m);
+  });
+}
+"#;
+
+/// The lead form shared by every presentation. The hidden `website` input is the bot trap (a real
+/// visitor never fills it; the server drops a submission that carries a value). `consent` adds the
+/// TCPA/SMS consent checkbox the slide-in uses.
+fn form_html(id: &str, consent: bool) -> String {
+    let consent_html = if consent {
+        r#"<label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:#475569;margin:10px 0">
+  <input type="checkbox" name="sms_consent" style="margin-top:2px">
+  <span>I agree to receive text messages at this number. Consent is not required to purchase. Msg &amp; data rates may apply.</span>
+</label>
+"#
+    } else {
+        ""
+    };
+    format!(
+        r#"<form id="__ID__-form" novalidate>
+  <input name="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden">
+  <input name="name" autocomplete="given-name" placeholder="Name" required>
+  <input name="email" type="email" autocomplete="email" placeholder="Email" required>
+  <input name="phone" id="__ID__-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="Phone (optional)">
+{consent}  <button type="submit">Send</button>
+</form>
+<p id="__ID__-msg" style="font:14px/1.4 system-ui,sans-serif;margin:6px 0"></p>"#,
+        consent = consent_html
+    )
+    .replace("__ID__", id)
+}
+
+/// Wrap the shared submit routine + a variant's init into a self-contained IIFE, so two snippets on
+/// one page never collide.
+fn wrap_script(public_key: &str, thanks_js: &str, redirect_js: &str, init: &str) -> String {
+    format!(
+        "<script>\n(function(){{\nvar PK={pk},EP={ep},THANKS={thanks};\n{submit}\n{init}\n}})();\n</script>",
+        pk = serde_json::to_string(public_key).unwrap_or_default(),
+        ep = serde_json::to_string(WTL_ENDPOINT).unwrap_or_default(),
+        thanks = thanks_js,
+        submit = SUBMIT_JS,
+        init = init,
+    )
+    .replace("__REDIRECT__", redirect_js)
+}
+
+fn inline_snippet(id: &str, public_key: &str, thanks_js: &str, redirect_js: &str) -> String {
+    let html = format!(
+        "<div id=\"fsw-wtl-__ID__\">\n{form}\n</div>\n",
+        form = form_html(id, false)
+    )
+    .replace("__ID__", id);
+    let init = r#"var form=document.getElementById('__ID__-form'),msg=document.getElementById('__ID__-msg');
+if(form&&msg)form.addEventListener('submit',function(e){e.preventDefault();submit(form,msg);});"#
+        .replace("__ID__", id);
+    html + &wrap_script(public_key, thanks_js, redirect_js, &init)
+}
+
+// --- age-gate inner content (per mode) ---------------------------------------------------------
+
+const CONFIRM_INNER: &str = r#"    <div style="font-size:21px;font-weight:800;margin-bottom:8px">You must be 21+ to enter</div>
+    <p style="font-size:14px;color:#475569;margin:0 0 22px">Please confirm your age to continue.</p>
+    <button id="__ID__-yes" style="display:block;width:100%;padding:12px;border:0;border-radius:999px;background:#111827;color:#fff;font-size:15px;font-weight:700;cursor:pointer;margin-bottom:10px">Yes, I'm 21+</button>"#;
+
+const CONFIRM_PASS: &str = r#"var yes=document.getElementById('__ID__-yes');if(yes)yes.addEventListener('click',showForm);"#;
+
+const GEO_INNER: &str = r#"    <div id="__ID__-gate-title" style="font-size:21px;font-weight:800;margin-bottom:8px">You must be 21+ to enter</div>
+    <p style="font-size:14px;color:#475569;margin:0 0 22px">Please confirm your age to continue.</p>
+    <button id="__ID__-yes" style="display:block;width:100%;padding:12px;border:0;border-radius:999px;background:#111827;color:#fff;font-size:15px;font-weight:700;cursor:pointer;margin-bottom:10px">Yes, I'm 21+</button>"#;
+
+const GEO_PASS: &str = r#"var title=document.getElementById('__ID__-gate-title'),yes=document.getElementById('__ID__-yes');
+if(yes)yes.addEventListener('click',showForm);
+// Lightweight IP lookup switches 18+/21+ (fail strict at 21+). The lead still posts only to FunnelSwift.
+fetch('https://api.country.is/',{mode:'cors'}).then(function(r){return r.json();}).then(function(j){
+  var cc=String((j&&j.country)||'').toUpperCase();
+  var age=(/^(US|AE|SA|ID|LK|KW|QA|BH|OM)$/.test(cc))?21:18;
+  if(title)title.textContent='You must be '+age+'+ to enter';
+  if(yes)yes.textContent="Yes, I'm "+age+'+';
+}).catch(function(){});"#;
+
+const DOB_INNER: &str = r#"    <div style="font-size:21px;font-weight:800;margin-bottom:8px">You must be 21+ to enter</div>
+    <p style="font-size:14px;color:#475569;margin:0 0 18px">Enter your date of birth to continue.</p>
+    <div style="display:flex;gap:8px;justify-content:center;margin-bottom:12px">
+      <input id="__ID__-mm" inputmode="numeric" maxlength="2" placeholder="MM" aria-label="Month" style="width:64px;padding:11px;text-align:center;border:1px solid #cbd5e1;border-radius:8px;font-size:15px">
+      <input id="__ID__-dd" inputmode="numeric" maxlength="2" placeholder="DD" aria-label="Day" style="width:64px;padding:11px;text-align:center;border:1px solid #cbd5e1;border-radius:8px;font-size:15px">
+      <input id="__ID__-yyyy" inputmode="numeric" maxlength="4" placeholder="YYYY" aria-label="Year" style="width:84px;padding:11px;text-align:center;border:1px solid #cbd5e1;border-radius:8px;font-size:15px">
+    </div>
+    <p id="__ID__-dob-err" style="display:none;color:#b91c1c;font-size:13px;margin:0 0 10px"></p>
+    <button id="__ID__-dob-go" style="display:block;width:100%;padding:12px;border:0;border-radius:999px;background:#111827;color:#fff;font-size:15px;font-weight:700;cursor:pointer;margin-bottom:10px">Continue</button>"#;
+
+const DOB_PASS: &str = r#"var go=document.getElementById('__ID__-dob-go'),mm=document.getElementById('__ID__-mm'),dd=document.getElementById('__ID__-dd'),yyyy=document.getElementById('__ID__-yyyy'),derr=document.getElementById('__ID__-dob-err');
+function computeAge(){
+  var m=parseInt(mm.value,10),d=parseInt(dd.value,10),y=parseInt(yyyy.value,10);
+  if(!m||!d||!y||y<1900||y>(new Date()).getFullYear()||m<1||m>12||d<1||d>31){derr.style.display='block';derr.textContent='Please enter a valid date (MM/DD/YYYY).';return false;}
+  var t=new Date(),bd=new Date(y,m-1,d),age=t.getFullYear()-bd.getFullYear();
+  var mo=t.getMonth()-bd.getMonth();if(mo<0||(mo===0&&t.getDate()<bd.getDate()))age--;
+  if(age<21){derr.style.display='block';derr.textContent='You must be 21 or older to enter.';return false;}
+  return true;
+}
+if(go)go.addEventListener('click',function(){if(computeAge())showForm();});"#;
+
+fn age_gate_snippet(
+    id: &str,
+    public_key: &str,
+    mode: &str,
+    exit_url: &str,
+    thanks_js: &str,
+    redirect_js: &str,
+) -> String {
+    let exit = if exit_url.is_empty() {
+        "https://www.google.com/"
+    } else {
+        exit_url
+    };
+    let exit_js = serde_json::to_string(exit).unwrap_or_default();
+
+    let (inner, pass) = match mode {
+        "dob" => (DOB_INNER, DOB_PASS),
+        "geo" => (GEO_INNER, GEO_PASS),
+        _ => (CONFIRM_INNER, CONFIRM_PASS),
+    };
+
+    let html = format!(
+        "<div id=\"fsw-wtl-__ID__\">\n<div id=\"__ID__-gate\" style=\"display:none;position:fixed;inset:0;z-index:2147483000;background:rgba(15,23,42,.92);align-items:center;justify-content:center;padding:16px\">\n  <div style=\"background:#fff;color:#111827;max-width:420px;width:100%;border-radius:14px;padding:30px 26px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.4)\">\n{inner}\n    <button id=\"__ID__-exit\" style=\"display:block;width:100%;padding:10px;border:0;background:transparent;color:#475569;font-size:13px;cursor:pointer;text-decoration:underline\">Exit</button>\n  </div>\n</div>\n<div id=\"__ID__-body\" style=\"display:none\">\n{form}\n</div>\n</div>\n",
+        inner = inner.replace("__ID__", id),
+        form = form_html(id, false),
+    )
+    .replace("__ID__", id);
+
+    let pass_js = pass.replace("__ID__", id);
+    let init = r#"var gate=document.getElementById('__ID__-gate'),body=document.getElementById('__ID__-body');
+var form=document.getElementById('__ID__-form'),msg=document.getElementById('__ID__-msg');
+var isBot=/googlebot|bingbot|slurp|duckduckbot|baiduspider|yandex/i.test(navigator.userAgent||'');
+function showForm(){gate.style.display='none';body.style.display='block';document.body.style.overflow='';}
+function exitNow(){document.body.style.overflow='';window.location.href=__EXIT__;}
+if(gate)gate.addEventListener('keydown',function(e){
+  if(e.key==='Tab'){var els=gate.querySelectorAll('button,input,a[href]');if(!els.length)return;
+    var first=els[0],last=els[els.length-1];
+    if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+    else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}
+});
+var eb=document.getElementById('__ID__-exit');if(eb)eb.addEventListener('click',exitNow);
+if(form&&msg)form.addEventListener('submit',function(e){e.preventDefault();submit(form,msg);});
+if(isBot)return;
+gate.style.display='flex';document.body.style.overflow='hidden';
+__PASS__"#
+        .replace("__ID__", id)
+        .replace("__EXIT__", &exit_js)
+        .replace("__PASS__", &pass_js);
+
+    html + &wrap_script(public_key, thanks_js, redirect_js, &init)
+}
+
+fn slide_in_snippet(
+    id: &str,
+    public_key: &str,
+    position: &str,
+    form_title: &str,
+    thanks_js: &str,
+    redirect_js: &str,
+) -> String {
+    let pos = if position == "bottom_left" {
+        "left:16px;bottom:16px"
+    } else {
+        "right:16px;bottom:16px"
+    };
+    let offer = crate::templates::html_escape(form_title);
+    let html = format!(
+        "<div id=\"fsw-wtl-__ID__-card\" style=\"display:none;position:fixed;__POS__;z-index:2147483000;width:320px;max-width:calc(100vw - 24px);background:#fff;color:#111827;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.25);padding:20px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif\">\n  <button id=\"__ID__-close\" aria-label=\"Close\" style=\"position:absolute;top:10px;right:12px;border:0;background:transparent;font-size:22px;line-height:1;cursor:pointer;color:#94a3b8\">&times;</button>\n  <div id=\"__ID__-step1\">\n    <div style=\"font-size:16px;font-weight:700;margin-bottom:6px\">__OFFER__</div>\n    <p style=\"font-size:13px;color:#475569;margin:0 0 14px\">Enter your details and we'll be in touch — no spam, ever.</p>\n    <button id=\"__ID__-cta\" style=\"width:100%;padding:12px;border:0;border-radius:999px;background:#111827;color:#fff;font-size:14px;font-weight:700;cursor:pointer\">Get started</button>\n  </div>\n  <div id=\"__ID__-step2\" style=\"display:none\">\n{form}\n  </div>\n</div>\n",
+        form = form_html(id, true)
+    )
+    .replace("__ID__", id)
+    .replace("__POS__", pos)
+    .replace("__OFFER__", &offer);
+
+    let init = r#"var card=document.getElementById('__ID__-card'),shown=false;
+function show(){if(shown)return;shown=true;card.style.display='block';}
+var ph=document.getElementById('__ID__-phone');
+if(ph){ph.addEventListener('input',function(){var d=ph.value.replace(/\D/g,'').slice(0,10),o='';if(d.length>6)o='('+d.slice(0,3)+') '+d.slice(3,6)+'-'+d.slice(6);else if(d.length>3)o='('+d.slice(0,3)+') '+d.slice(3);else o=d;ph.value=o;});}
+var cta=document.getElementById('__ID__-cta');
+if(cta)cta.addEventListener('click',function(){document.getElementById('__ID__-step1').style.display='none';document.getElementById('__ID__-step2').style.display='block';});
+var cl=document.getElementById('__ID__-close');
+if(cl)cl.addEventListener('click',function(){card.style.display='none';shown=true;});
+var form=document.getElementById('__ID__-form'),msg=document.getElementById('__ID__-msg');
+if(form&&msg)form.addEventListener('submit',function(e){e.preventDefault();submit(form,msg);});
+window.addEventListener('scroll',function(){var h=document.documentElement;if((h.scrollTop+window.innerHeight)>=h.scrollHeight*0.5)show();});
+document.addEventListener('mouseout',function(e){if(e.clientY<=0)show();});
+setTimeout(show,20000);"#
+        .replace("__ID__", id);
+
+    html + &wrap_script(public_key, thanks_js, redirect_js, &init)
+}
+
+/// Build the full self-contained snippet for the stored presentation. The architecture rule is
+/// fixed: the snippet posts ONLY to FunnelSwift's own web-to-lead door (no third-party webhook).
+fn build_embed_code(
+    id: &Uuid,
+    public_key: &Uuid,
+    mapping: &Value,
+    thanks_js: &str,
+    redirect_js: &str,
+) -> String {
+    let id = id.to_string();
+    let pk = public_key.to_string();
+    let presentation = normalise_presentation(mapping.get("presentation").and_then(|v| v.as_str()));
+    match presentation {
+        "age_gate" => {
+            let mode = normalise_gate_mode(mapping.get("gate_mode").and_then(|v| v.as_str()));
+            let exit_url = mapping
+                .get("exit_url")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            age_gate_snippet(&id, &pk, mode, exit_url, thanks_js, redirect_js)
+        }
+        "slide_in" => {
+            let position =
+                normalise_slide_position(mapping.get("slide_position").and_then(|v| v.as_str()));
+            let form_title = mapping
+                .get("form_title")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Get Started");
+            slide_in_snippet(&id, &pk, position, form_title, thanks_js, redirect_js)
+        }
+        _ => inline_snippet(&id, &pk, thanks_js, redirect_js),
+    }
 }
 pub async fn handle_web_to_lead(
     State(state): State<AppState>,
@@ -334,19 +639,41 @@ pub async fn handle_web_to_lead(
             .fetch_optional(&state.pool)
             .await?;
     let tenant_id = tenant_id.ok_or_else(|| AppError::BadRequest("Unknown public_key".into()))?;
+    // A BOT THAT FILLS THE HIDDEN FIELD IS NOT A VISITOR (2026-12-15). The snippet renders one
+    // off-screen `website` input (the same trap the funnel/kinetic doors use); a scripted filler sets
+    // it. Dropped with the SAME 201 a real visitor gets — a bot told it failed simply retries — but
+    // nothing is written. Checked BEFORE validation, because a bot's other fields are not worth
+    // interpreting.
+    if let Some(trap) = payload.get("website").and_then(|v| v.as_str()) {
+        if !trap.trim().is_empty() {
+            tracing::info!(
+                public_key = %public_key,
+                "web-to-lead submission DROPPED — the hidden bot-trap field was filled"
+            );
+            return Ok((StatusCode::CREATED, Json(json!({ "status": "ok" }))));
+        }
+    }
     // CONTRACT CONSTANT (2026-12-07): harvest the posted body through `security::lead_capture`.
     // A bad email/phone is refused with the fleet's sentence (422) while the visitor is on the
     // page, and every unmapped posted key is kept in `leads.custom_fields` under its own label —
-    // never dropped. `public_key` is this door's own key and is skipped.
+    // never dropped. `public_key` is this door's own key and `website` is its bot trap — both skipped.
     let payload_obj = payload.as_object().cloned().unwrap_or_default();
-    let harvested = crate::security::lead_capture::harvest(&payload_obj, &["public_key"])
-        .map_err(|(_, sentence)| AppError::UnprocessableEntity(sentence))?;
+    let harvested =
+        crate::security::lead_capture::harvest(&payload_obj, &["public_key", "website"])
+            .map_err(|(_, sentence)| AppError::UnprocessableEntity(sentence))?;
     let lead_name = match (harvested.first_name, harvested.last_name) {
         (Some(first), Some(last)) => format!("{first} {last}"),
         (Some(first), None) => first,
         (None, _) => String::new(),
     };
     let lead_email = harvested.email;
+    // DISPOSABLE EMAIL (2026-12-15): a throwaway inbox cannot receive a follow-up, so the capture is
+    // refused with the fleet's sentence. The fleet's own probe domains (maxxspace.com, fldubai.com,
+    // euploading.com) are never blocked — `check_disposable` resolves them via `probe_addr`.
+    if let Some(e) = lead_email.as_deref() {
+        crate::security::lead_capture::check_disposable(e)
+            .map_err(|s| AppError::UnprocessableEntity(s.to_string()))?;
+    }
     let lead_phone = harvested.phone;
     let lead_company = harvested.business_name;
     let lead_website = harvested.website;
