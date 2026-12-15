@@ -1030,6 +1030,12 @@ function MWTL(id){
     mb.appendChild(El("p",{style:"color:#64748b;font-size:12px;margin:2px 0 10px"},"The tag is what credits the affiliate who hands the form out, so pick one when this form belongs to an affiliate."));
     mb.appendChild(ff("Thank-you message",El("input",{id:"wtl-thanks",value:(f&&f.thank_you_message)||"",placeholder:"Thanks - we got your details."})));
     mb.appendChild(ff("Redirect after submit (optional)",El("input",{id:"wtl-redir",value:(f&&f.redirect_url)||"",placeholder:"https://your-site.com/thanks"})));
+    /* Legal text (2026-12-15): ONE per-form override of the account default (Settings -> Privacy & terms).
+       Blank = use the default; no default and blank = no privacy/terms link is rendered at all. */
+    var legalTa=El("textarea",{id:"wtl-legal",rows:"4",placeholder:"Leave blank to use your account default."});
+    legalTa.value=(f&&f.legal_text)||"";
+    mb.appendChild(ff("Privacy & terms (this form only)",legalTa));
+    mb.appendChild(El("p",{style:"color:#64748b;font-size:12px;margin:2px 0 10px"},"Opens in a pop-up on the form. Blank falls back to the account default you set in Settings."));
     /* Presentation style (2026-12-15): how the snippet renders on the host page. The lead always posts
        to the same FunnelSwift door; only the wrapper the visitor sees changes. */
     var presSel=El("select",{id:"wtl-pres"});
@@ -1057,11 +1063,18 @@ function MWTL(id){
     posRow.appendChild(ff("Slide-in position",posSel));
     mb.appendChild(posRow);
 
+    /* CTA (2026-12-15): the slide-in button label — separate from the headline (form_title, the offer).
+       Blank falls back to "Get started". */
+    var ctaRow=El("div",{id:"wtl-cta-row",style:"margin:0 0 10px"});
+    ctaRow.appendChild(ff("Slide-in button text",El("input",{id:"wtl-cta",value:(f&&f.cta_text)||"",placeholder:"Get started",maxlength:"120"})));
+    mb.appendChild(ctaRow);
+
     var toggle=function(){
       var v=($("wtl-pres")||{}).value||"inline";
-      var gr=$("wtl-gate-row"),pr=$("wtl-slidepos-row");
+      var gr=$("wtl-gate-row"),pr=$("wtl-slidepos-row"),cr=$("wtl-cta-row");
       if(gr)gr.style.display=(v==="age_gate")?"":"none";
       if(pr)pr.style.display=(v==="slide_in")?"":"none";
+      if(cr)cr.style.display=(v==="slide_in")?"":"none";
     };
     presSel.onchange=toggle;
     toggle();
@@ -1096,6 +1109,8 @@ function SWTL(id){
   d.presentation=($("wtl-pres")||{}).value||"inline";
   d.gate_mode=($("wtl-gate")||{}).value||"confirm";
   d.slide_position=($("wtl-slidepos")||{}).value||"bottom_right";
+  d.cta_text=(($("wtl-cta")||{}).value||"").trim();
+  d.legal_text=(($("wtl-legal")||{}).value||"").trim();
   var tag=($("wtl-tag")||{}).value||"";
   if(tag)d.tag_ids=[tag];
   var m=id?"PUT":"POST", u=id?("/api/v1/web-to-lead/configs/"+id):"/api/v1/web-to-lead/configs";

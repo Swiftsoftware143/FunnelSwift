@@ -514,6 +514,28 @@ function LM(){
     lnDiv.appendChild(lnRow);
     list.appendChild(lnDiv);
 
+    /* Privacy & terms default (2026-12-15): ONE account-level legal text every web-to-lead form
+       falls back to. A per-form override in the form editor beats it for that form only. Blank
+       default = no privacy/terms link is rendered at all. Stored as a plain string under
+       tenant_settings key `legal_text` — the same shape the snippet generator reads. */
+    var legalSet=d.find(function(s){return s.key==="legal_text"});
+    var legalVal=(legalSet&&typeof legalSet.value==="string")?legalSet.value:"";
+    var plDiv=El("div",{style:"border:1px solid #e2e8f0;border-radius:8px;padding:14px;margin-bottom:10px"});
+    plDiv.appendChild(El("strong",{style:"font-size:13px"},"Privacy & terms"));
+    plDiv.appendChild(El("p",{style:"font-size:11px;color:#94a3b8;margin:4px 0 10px"},"One default legal text for every lead form on this workspace. It opens in a pop-up on the form, and any form can override it with its own text in the form editor. Leave blank and no privacy/terms link is shown."));
+    var plTa=El("textarea",{id:"lm-legal",rows:"6",placeholder:"Your privacy policy and terms of service...",style:"width:100%;padding:6px 8px;font-size:12px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box"});
+    plTa.value=legalVal;
+    plDiv.appendChild(plTa);
+    var plRow=El("div",{style:"display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap"});
+    plRow.appendChild(El("button",{"class":"btn btn-sm",onclick:function(){
+      var txt=((document.getElementById("lm-legal")||{}).value||"").trim();
+      api("/api/v1/settings",{method:"PUT",body:JSON.stringify({key:"legal_text",value:txt})})
+        .then(function(){showMsg(txt?"Saved — this default now shows on every form with no override.":"Saved — blank, so forms show no privacy/terms link.","ms");})
+        .catch(function(e){showMsg((e&&e.message)||"That setting could not be saved","me");});
+    }},"Save default"));
+    plDiv.appendChild(plRow);
+    list.appendChild(plDiv);
+
     /* Your team — the customer adds their own teammate (2026-10-31). Built LAST like the panes above,
        and its dynamic half renders into its own #lm-team container so nothing re-parses a parent
        (the t_7caf7873 trap). The seat allowance is the plan's `max_team_members`: when it is full the

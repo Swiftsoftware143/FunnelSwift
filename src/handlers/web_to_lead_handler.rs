@@ -32,7 +32,19 @@ pub struct CreateWebToLeadConfig {
     pub slide_position: Option<String>,
     /// Age-gate "Exit" target. An absolute http(s) URL only; empty falls back to a safe default.
     pub exit_url: Option<String>,
+    /// Slide-in button label (2026-12-15). The headline (`form_title` → `__OFFER__`) is the offer;
+    /// this is the button text. Blank falls back to "Get started".
+    pub cta_text: Option<String>,
+    /// Per-form legal override (2026-12-15). Empty = use the account default. The account default is
+    /// ONE privacy+terms text in `tenant_settings` key `legal_text`; this field overrides it here.
+    pub legal_text: Option<String>,
 }
+
+/// A CTA is a button label, not a paragraph — clipped tight so it cannot break the card's layout.
+const CTA_TEXT_CHARS: usize = 120;
+/// Legal text (privacy + terms) is free text and can run longer than a field label; this is the
+/// ceiling the per-form override is clipped to before it lands in a snippet.
+const LEGAL_TEXT_CHARS: usize = 4000;
 
 /// Trim + lower-case a presentation option so the stored value and the snippet agree.
 fn lower(raw: Option<&str>) -> Option<String> {
@@ -120,6 +132,8 @@ pub async fn list_web_to_lead_configs(
                     .cloned()
                     .unwrap_or(json!("bottom_right")),
                 "exit_url": mapping.get("exit_url").cloned().unwrap_or(json!("")),
+                "cta_text": mapping.get("cta_text").cloned().unwrap_or(json!("")),
+                "legal_text": mapping.get("legal_text").cloned().unwrap_or(json!("")),
                 "tag_ids": tag_ids
                     .unwrap_or_default()
                     .iter()
@@ -198,6 +212,22 @@ pub async fn create_web_to_lead_config(
         "gate_mode": normalise_gate_mode(payload.gate_mode.as_deref()),
         "slide_position": normalise_slide_position(payload.slide_position.as_deref()),
         "exit_url": exit_url,
+        "cta_text": payload
+            .cta_text
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .chars()
+            .take(CTA_TEXT_CHARS)
+            .collect::<String>(),
+        "legal_text": payload
+            .legal_text
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .chars()
+            .take(LEGAL_TEXT_CHARS)
+            .collect::<String>(),
     });
     let public_key: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO web_to_lead_configs (id, tenant_id, name, default_source, field_mapping, tag_ids) \
@@ -269,6 +299,14 @@ pub async fn update_web_to_lead_config(
         } else {
             json!("")
         };
+    }
+    // CTA + legal override (2026-12-15). Same "explicit empty clears / omitted leaves it" contract
+    // as thank_you_message above. `legal_text` is the ONE per-form override of the account default.
+    if let Some(v) = payload.get("cta_text").and_then(|v| v.as_str()) {
+        mapping["cta_text"] = json!(v.trim().chars().take(CTA_TEXT_CHARS).collect::<String>());
+    }
+    if let Some(v) = payload.get("legal_text").and_then(|v| v.as_str()) {
+        mapping["legal_text"] = json!(v.trim().chars().take(LEGAL_TEXT_CHARS).collect::<String>());
     }
     let affected = sqlx::query(
         "UPDATE web_to_lead_configs SET \
@@ -360,7 +398,25 @@ pub async fn get_web_to_lead_embed(
     } else {
         String::new()
     };
-    let embed_code = build_embed_code(&id, &public_key, &mapping, &thanks_js, &redirect_js);
+    // Account-level legal default (2026-12-15): ONE privacy+terms text the tenant sets once, stored
+    // under `tenant_settings` key `legal_text`. A per-form `legal_text` in field_mapping overrides it;
+    // neither (or a blank default) renders no legal link at all.
+    let legal_default: Option<String> = sqlx::query_scalar::<_, serde_json::Value>(
+        "SELECT value FROM tenant_settings WHERE tenant_id = $1 AND key = 'legal_text'",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .and_then(|v| v.as_str().map(|s| s.trim().to_string()))
+    .filter(|s| !s.is_empty());
+    let embed_code = build_embed_code(
+        &id,
+        &public_key,
+        &mapping,
+        &thanks_js,
+        &redirect_js,
+        legal_default.as_deref(),
+    );
     Ok(Json(json!({
         "embed_code": embed_code,
         "public_key": public_key.to_string(),
@@ -401,8 +457,9 @@ const SUBMIT_JS: &str = r#"function submit(form,msg){
 
 /// The lead form shared by every presentation. The hidden `website` input is the bot trap (a real
 /// visitor never fills it; the server drops a submission that carries a value). `consent` adds the
-/// TCPA/SMS consent checkbox the slide-in uses.
-fn form_html(id: &str, consent: bool) -> String {
+/// TCPA/SMS consent checkbox the slide-in uses. `legal` (when `Some`) adds the muted privacy+terms
+/// line at the bottom of the form and the pop-up modal it opens — never a separate page.
+fn form_html(id: &str, consent: bool, legal: Option<&str>) -> String {
     let consent_html = if consent {
         r#"<label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:#475569;margin:10px 0">
   <input type="checkbox" name="sms_consent" style="margin-top:2px">
@@ -412,6 +469,22 @@ fn form_html(id: &str, consent: bool) -> String {
     } else {
         ""
     };
+    // The privacy+terms line and its pop-up modal. Two links ("Privacy Policy", "Terms of Service")
+    // both open the ONE legal text (the combined policy), so a consent box is never shown without a
+    // privacy link. The text is user-supplied free text, so it is HTML-escaped and rendered with
+    // `white-space:pre-wrap` to preserve the operator's line breaks.
+    let (legal_line, legal_modal) = match legal {
+        Some(text) => {
+            let escaped = crate::templates::html_escape(text);
+            let line = r##"<div style="font-size:11px;color:#94a3b8;margin-top:10px;text-align:center">By submitting, you agree to our <a href="#" id="__ID__-legal-privacy" style="color:#64748b;text-decoration:underline;cursor:pointer">Privacy Policy</a> and <a href="#" id="__ID__-legal-terms" style="color:#64748b;text-decoration:underline;cursor:pointer">Terms of Service</a>.</div>"##.to_string();
+            let modal = format!(
+                r#"<div id="__ID__-legal-modal" style="display:none;position:fixed;inset:0;z-index:2147483100;background:rgba(15,23,42,.6);align-items:center;justify-content:center;padding:16px"><div style="background:#fff;color:#111827;max-width:520px;width:100%;max-height:80vh;border-radius:12px;padding:22px 20px;box-shadow:0 20px 60px rgba(0,0,0,.4);display:flex;flex-direction:column;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><div style="font-size:16px;font-weight:700">Privacy &amp; Terms</div><button id="__ID__-legal-close" aria-label="Close" style="border:0;background:transparent;font-size:22px;line-height:1;cursor:pointer;color:#94a3b8">&times;</button></div><div style="overflow:auto;font-size:13px;line-height:1.5;color:#334155;white-space:pre-wrap">{escaped}</div></div></div>"#,
+                escaped = escaped,
+            );
+            (line, modal)
+        }
+        None => (String::new(), String::new()),
+    };
     format!(
         r#"<form id="__ID__-form" novalidate>
   <input name="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden">
@@ -419,11 +492,20 @@ fn form_html(id: &str, consent: bool) -> String {
   <input name="email" type="email" autocomplete="email" placeholder="Email" required>
   <input name="phone" id="__ID__-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="Phone (optional)">
 {consent}  <button type="submit">Send</button>
-</form>
-<p id="__ID__-msg" style="font:14px/1.4 system-ui,sans-serif;margin:6px 0"></p>"#,
-        consent = consent_html
+{legal_line}</form>
+<p id="__ID__-msg" style="font:14px/1.4 system-ui,sans-serif;margin:6px 0"></p>
+{legal_modal}"#,
+        consent = consent_html,
+        legal_line = legal_line,
+        legal_modal = legal_modal,
     )
     .replace("__ID__", id)
+}
+
+/// The pop-up modal open/close wiring. Emitted as its own `<script>` block whenever a form carries a
+/// legal text; it no-ops when the modal is absent, so one helper serves every presentation.
+fn legal_script(id: &str) -> String {
+    "<script>\n(function(){\nvar lm=document.getElementById('__ID__-legal-modal');\nif(lm){\nfunction openLegal(){lm.style.display='flex';}\nfunction closeLegal(){lm.style.display='none';}\nvar lp=document.getElementById('__ID__-legal-privacy'),lt=document.getElementById('__ID__-legal-terms'),lc=document.getElementById('__ID__-legal-close');\nif(lp)lp.addEventListener('click',function(e){e.preventDefault();openLegal();});\nif(lt)lt.addEventListener('click',function(e){e.preventDefault();openLegal();});\nif(lc)lc.addEventListener('click',closeLegal);\nlm.addEventListener('click',function(e){if(e.target===lm)closeLegal();});\ndocument.addEventListener('keydown',function(e){if(e.key==='Escape')closeLegal();});\n}\n})();\n</script>".replace("__ID__", id)
 }
 
 /// Wrap the shared submit routine + a variant's init into a self-contained IIFE, so two snippets on
@@ -443,7 +525,7 @@ fn wrap_script(public_key: &str, thanks_js: &str, redirect_js: &str, init: &str)
 fn inline_snippet(id: &str, public_key: &str, thanks_js: &str, redirect_js: &str) -> String {
     let html = format!(
         "<div id=\"fsw-wtl-__ID__\">\n{form}\n</div>\n",
-        form = form_html(id, false)
+        form = form_html(id, false, None)
     )
     .replace("__ID__", id);
     let init = r#"var form=document.getElementById('__ID__-form'),msg=document.getElementById('__ID__-msg');
@@ -502,6 +584,7 @@ fn age_gate_snippet(
     exit_url: &str,
     thanks_js: &str,
     redirect_js: &str,
+    legal: Option<&str>,
 ) -> String {
     let exit = if exit_url.is_empty() {
         "https://www.google.com/"
@@ -519,7 +602,7 @@ fn age_gate_snippet(
     let html = format!(
         "<div id=\"fsw-wtl-__ID__\">\n<div id=\"__ID__-gate\" style=\"display:none;position:fixed;inset:0;z-index:2147483000;background:rgba(15,23,42,.92);align-items:center;justify-content:center;padding:16px\">\n  <div style=\"background:#fff;color:#111827;max-width:420px;width:100%;border-radius:14px;padding:30px 26px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.4)\">\n{inner}\n    <button id=\"__ID__-exit\" style=\"display:block;width:100%;padding:10px;border:0;background:transparent;color:#475569;font-size:13px;cursor:pointer;text-decoration:underline\">Exit</button>\n  </div>\n</div>\n<div id=\"__ID__-body\" style=\"display:none\">\n{form}\n</div>\n</div>\n",
         inner = inner.replace("__ID__", id),
-        form = form_html(id, false),
+        form = form_html(id, false, legal),
     )
     .replace("__ID__", id);
 
@@ -544,16 +627,20 @@ __PASS__"#
         .replace("__EXIT__", &exit_js)
         .replace("__PASS__", &pass_js);
 
-    html + &wrap_script(public_key, thanks_js, redirect_js, &init)
+    let legal_js = legal.map(|_| legal_script(id)).unwrap_or_default();
+    html + &wrap_script(public_key, thanks_js, redirect_js, &init) + &legal_js
 }
 
+#[allow(clippy::too_many_arguments)]
 fn slide_in_snippet(
     id: &str,
     public_key: &str,
     position: &str,
     form_title: &str,
+    cta_text: &str,
     thanks_js: &str,
     redirect_js: &str,
+    legal: Option<&str>,
 ) -> String {
     let pos = if position == "bottom_left" {
         "left:16px;bottom:16px"
@@ -561,13 +648,21 @@ fn slide_in_snippet(
         "right:16px;bottom:16px"
     };
     let offer = crate::templates::html_escape(form_title);
+    // The CTA is the button label (a separate input from the headline); blank falls back to
+    // "Get started" so a stored form that predates the field keeps rendering exactly as it did.
+    let cta = crate::templates::html_escape(if cta_text.trim().is_empty() {
+        "Get started"
+    } else {
+        cta_text
+    });
     let html = format!(
-        "<div id=\"fsw-wtl-__ID__-card\" style=\"display:none;position:fixed;__POS__;z-index:2147483000;width:320px;max-width:calc(100vw - 24px);background:#fff;color:#111827;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.25);padding:20px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif\">\n  <button id=\"__ID__-close\" aria-label=\"Close\" style=\"position:absolute;top:10px;right:12px;border:0;background:transparent;font-size:22px;line-height:1;cursor:pointer;color:#94a3b8\">&times;</button>\n  <div id=\"__ID__-step1\">\n    <div style=\"font-size:16px;font-weight:700;margin-bottom:6px\">__OFFER__</div>\n    <p style=\"font-size:13px;color:#475569;margin:0 0 14px\">Enter your details and we'll be in touch — no spam, ever.</p>\n    <button id=\"__ID__-cta\" style=\"width:100%;padding:12px;border:0;border-radius:999px;background:#111827;color:#fff;font-size:14px;font-weight:700;cursor:pointer\">Get started</button>\n  </div>\n  <div id=\"__ID__-step2\" style=\"display:none\">\n{form}\n  </div>\n</div>\n",
-        form = form_html(id, true)
+        "<div id=\"fsw-wtl-__ID__-card\" style=\"display:none;position:fixed;__POS__;z-index:2147483000;width:320px;max-width:calc(100vw - 24px);background:#fff;color:#111827;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.25);padding:20px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif\">\n  <button id=\"__ID__-close\" aria-label=\"Close\" style=\"position:absolute;top:10px;right:12px;border:0;background:transparent;font-size:22px;line-height:1;cursor:pointer;color:#94a3b8\">&times;</button>\n  <div id=\"__ID__-step1\">\n    <div style=\"font-size:16px;font-weight:700;margin-bottom:6px\">__OFFER__</div>\n    <p style=\"font-size:13px;color:#475569;margin:0 0 14px\">Enter your details and we'll be in touch — no spam, ever.</p>\n    <button id=\"__ID__-cta\" style=\"width:100%;padding:12px;border:0;border-radius:999px;background:#111827;color:#fff;font-size:14px;font-weight:700;cursor:pointer\">__CTA__</button>\n  </div>\n  <div id=\"__ID__-step2\" style=\"display:none\">\n{form}\n  </div>\n</div>\n",
+        form = form_html(id, true, legal)
     )
     .replace("__ID__", id)
     .replace("__POS__", pos)
-    .replace("__OFFER__", &offer);
+    .replace("__OFFER__", &offer)
+    .replace("__CTA__", &cta);
 
     let init = r#"var card=document.getElementById('fsw-wtl-__ID__-card'),shown=false;
 function show(){if(shown)return;shown=true;card.style.display='block';}
@@ -595,10 +690,19 @@ fn build_embed_code(
     mapping: &Value,
     thanks_js: &str,
     redirect_js: &str,
+    legal_default: Option<&str>,
 ) -> String {
     let id = id.to_string();
     let pk = public_key.to_string();
     let presentation = normalise_presentation(mapping.get("presentation").and_then(|v| v.as_str()));
+    // The effective legal text: a per-form `legal_text` overrides the account default; neither (or a
+    // blank override that falls through to a blank default) renders no privacy/terms line at all.
+    let legal: Option<&str> = mapping
+        .get("legal_text")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(legal_default.map(str::trim).filter(|s| !s.is_empty()));
     match presentation {
         "age_gate" => {
             let mode = normalise_gate_mode(mapping.get("gate_mode").and_then(|v| v.as_str()));
@@ -607,7 +711,7 @@ fn build_embed_code(
                 .and_then(|v| v.as_str())
                 .map(str::trim)
                 .unwrap_or("");
-            age_gate_snippet(&id, &pk, mode, exit_url, thanks_js, redirect_js)
+            age_gate_snippet(&id, &pk, mode, exit_url, thanks_js, redirect_js, legal)
         }
         "slide_in" => {
             let position =
@@ -618,7 +722,21 @@ fn build_embed_code(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or("Get Started");
-            slide_in_snippet(&id, &pk, position, form_title, thanks_js, redirect_js)
+            let cta_text = mapping
+                .get("cta_text")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            slide_in_snippet(
+                &id,
+                &pk,
+                position,
+                form_title,
+                cta_text,
+                thanks_js,
+                redirect_js,
+                legal,
+            )
         }
         _ => inline_snippet(&id, &pk, thanks_js, redirect_js),
     }
@@ -909,7 +1027,7 @@ mod tests {
         let thanks = "\"Thanks\"".to_string();
         let redirect = String::new();
 
-        let inline = build_embed_code(&id, &pk, &mapping("inline", &[]), &thanks, &redirect);
+        let inline = build_embed_code(&id, &pk, &mapping("inline", &[]), &thanks, &redirect, None);
         assert!(inline.contains("https://funnelswift.net/api/v1/web-to-lead"));
         assert!(inline.contains("fetch(EP,{method:'POST'"));
         assert!(
@@ -924,6 +1042,7 @@ mod tests {
             &mapping("age_gate", &[("gate_mode", "confirm")]),
             &thanks,
             &redirect,
+            None,
         );
         assert!(confirm.contains("You must be 21+ to enter"));
         assert!(confirm.contains("googlebot"), "SEO bot is whitelisted");
@@ -935,6 +1054,7 @@ mod tests {
             &mapping("age_gate", &[("gate_mode", "dob")]),
             &thanks,
             &redirect,
+            None,
         );
         assert!(
             dob.contains("computeAge"),
@@ -948,6 +1068,7 @@ mod tests {
             &mapping("age_gate", &[("gate_mode", "geo")]),
             &thanks,
             &redirect,
+            None,
         );
         assert!(
             geo.contains("api.country.is"),
@@ -960,6 +1081,7 @@ mod tests {
             &mapping("slide_in", &[("slide_position", "bottom_left")]),
             &thanks,
             &redirect,
+            None,
         );
         assert!(
             slide.contains("sms_consent"),
@@ -994,5 +1116,77 @@ mod tests {
             assert!(!code.contains("hooks.slack"), "no slack in: {code}");
             assert!(code.contains("name=\"website\""), "honeypot in: {code}");
         }
+    }
+
+    #[test]
+    fn cta_label_and_legal_modal_respect_override_then_default() {
+        let id = Uuid::new_v4();
+        let pk = Uuid::new_v4();
+        let thanks = "\"Thanks\"".to_string();
+        let redirect = String::new();
+
+        // (1) A custom CTA replaces the hardcoded "Get started" button.
+        let slide = build_embed_code(
+            &id,
+            &pk,
+            &mapping("slide_in", &[("cta_text", "Get my 15% code")]),
+            &thanks,
+            &redirect,
+            None,
+        );
+        assert!(slide.contains("Get my 15% code"), "custom CTA rendered");
+        assert!(!slide.contains("Get started"), "hardcoded CTA replaced");
+
+        // (2) The per-form override beats the account default (slide-in).
+        let overridden = build_embed_code(
+            &id,
+            &pk,
+            &mapping("slide_in", &[("legal_text", "FORM LEGAL OVERRIDE")]),
+            &thanks,
+            &redirect,
+            Some("ACCOUNT DEFAULT LEGAL"),
+        );
+        assert!(overridden.contains("FORM LEGAL OVERRIDE"));
+        assert!(!overridden.contains("ACCOUNT DEFAULT LEGAL"));
+        assert!(
+            overridden.contains("-legal-modal"),
+            "slide-in renders the pop-up modal"
+        );
+        assert!(
+            overridden.contains("Privacy Policy"),
+            "privacy link present"
+        );
+        assert!(
+            overridden.contains("Terms of Service"),
+            "terms link present"
+        );
+
+        // (3) The age-gate also carries the legal line + modal, falling back to the default.
+        let age_gate = build_embed_code(
+            &id,
+            &pk,
+            &mapping("age_gate", &[("gate_mode", "confirm")]),
+            &thanks,
+            &redirect,
+            Some("ACCOUNT DEFAULT LEGAL"),
+        );
+        assert!(age_gate.contains("ACCOUNT DEFAULT LEGAL"));
+        assert!(
+            age_gate.contains("-legal-modal"),
+            "age-gate renders the modal"
+        );
+
+        // (4) Neither a default nor an override renders no legal line at all.
+        let none = build_embed_code(
+            &id,
+            &pk,
+            &mapping("slide_in", &[]),
+            &thanks,
+            &redirect,
+            None,
+        );
+        assert!(!none.contains("-legal-modal"));
+        assert!(!none.contains("Privacy Policy"));
+        assert!(!none.contains("Terms of Service"));
     }
 }
