@@ -1030,6 +1030,41 @@ function MWTL(id){
     mb.appendChild(El("p",{style:"color:#64748b;font-size:12px;margin:2px 0 10px"},"The tag is what credits the affiliate who hands the form out, so pick one when this form belongs to an affiliate."));
     mb.appendChild(ff("Thank-you message",El("input",{id:"wtl-thanks",value:(f&&f.thank_you_message)||"",placeholder:"Thanks - we got your details."})));
     mb.appendChild(ff("Redirect after submit (optional)",El("input",{id:"wtl-redir",value:(f&&f.redirect_url)||"",placeholder:"https://your-site.com/thanks"})));
+    /* Presentation style (2026-12-15): how the snippet renders on the host page. The lead always posts
+       to the same FunnelSwift door; only the wrapper the visitor sees changes. */
+    var presSel=El("select",{id:"wtl-pres"});
+    [["inline","Inline form (default)"],["age_gate","Age gate (21+)"],["slide_in","Slide-in card"]].forEach(function(p){
+      presSel.appendChild(El("option",{value:p[0]},p[1]));
+    });
+    if(f&&f.presentation)presSel.value=f.presentation;
+    mb.appendChild(ff("Presentation style",presSel));
+
+    var gateSel=El("select",{id:"wtl-gate"});
+    [["confirm","21+ Yes / Exit"],["dob","Date of birth (MM/DD/YYYY)"],["geo","Geo-aware (18+ / 21+)"]].forEach(function(p){
+      gateSel.appendChild(El("option",{value:p[0]},p[1]));
+    });
+    if(f&&f.gate_mode)gateSel.value=f.gate_mode;
+    var gateRow=El("div",{id:"wtl-gate-row",style:"margin:0 0 10px"});
+    gateRow.appendChild(ff("Age-gate mode",gateSel));
+    mb.appendChild(gateRow);
+
+    var posSel=El("select",{id:"wtl-slidepos"});
+    [["bottom_right","Bottom right"],["bottom_left","Bottom left"]].forEach(function(p){
+      posSel.appendChild(El("option",{value:p[0]},p[1]));
+    });
+    if(f&&f.slide_position)posSel.value=f.slide_position;
+    var posRow=El("div",{id:"wtl-slidepos-row",style:"margin:0 0 10px"});
+    posRow.appendChild(ff("Slide-in position",posSel));
+    mb.appendChild(posRow);
+
+    var toggle=function(){
+      var v=($("wtl-pres")||{}).value||"inline";
+      var gr=$("wtl-gate-row"),pr=$("wtl-slidepos-row");
+      if(gr)gr.style.display=(v==="age_gate")?"":"none";
+      if(pr)pr.style.display=(v==="slide_in")?"":"none";
+    };
+    presSel.onchange=toggle;
+    toggle();
     $("mf").appendChild(El("button",{"class":"btn btn-o",onclick:C},"Cancel"));
     $("mf").appendChild(El("button",{"class":"btn",onclick:function(){SWTL(id)}},(id?"Save":"Create")));
   });
@@ -1056,6 +1091,11 @@ function SWTL(id){
      "clear it", so a field the operator empties has to reach the server. */
   d.thank_you_message=(($("wtl-thanks")||{}).value||"").trim();
   d.redirect_url=(($("wtl-redir")||{}).value||"").trim();
+  /* Presentation style (2026-12-15). Sent unconditionally like the two fields above: an omitted key
+     is "leave it alone" and the normalised value is what the snippet generator reads. */
+  d.presentation=($("wtl-pres")||{}).value||"inline";
+  d.gate_mode=($("wtl-gate")||{}).value||"confirm";
+  d.slide_position=($("wtl-slidepos")||{}).value||"bottom_right";
   var tag=($("wtl-tag")||{}).value||"";
   if(tag)d.tag_ids=[tag];
   var m=id?"PUT":"POST", u=id?("/api/v1/web-to-lead/configs/"+id):"/api/v1/web-to-lead/configs";
