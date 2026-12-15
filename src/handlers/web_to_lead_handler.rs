@@ -569,7 +569,7 @@ fn slide_in_snippet(
     .replace("__POS__", pos)
     .replace("__OFFER__", &offer);
 
-    let init = r#"var card=document.getElementById('__ID__-card'),shown=false;
+    let init = r#"var card=document.getElementById('fsw-wtl-__ID__-card'),shown=false;
 function show(){if(shown)return;shown=true;card.style.display='block';}
 var ph=document.getElementById('__ID__-phone');
 if(ph){ph.addEventListener('input',function(){var d=ph.value.replace(/\D/g,'').slice(0,10),o='';if(d.length>6)o='('+d.slice(0,3)+') '+d.slice(3,6)+'-'+d.slice(6);else if(d.length>3)o='('+d.slice(0,3)+') '+d.slice(3);else o=d;ph.value=o;});}
@@ -970,6 +970,16 @@ mod tests {
         assert!(
             slide.contains("left:16px;bottom:16px"),
             "position is honoured"
+        );
+        // The slide-in card container is named `fsw-wtl-<id>-card`, and its show/close handler must
+        // reference THAT id (a prefix mismatch leaves `card` null and the trigger dead).
+        assert!(
+            slide.contains(&format!("fsw-wtl-{id}-card")),
+            "card container id present"
+        );
+        assert!(
+            slide.contains(&format!("getElementById('fsw-wtl-{id}-card')")),
+            "card is referenced by its real id"
         );
 
         // The lead posts only to FunnelSwift's own door: exactly one POST, and no third-party hook.
