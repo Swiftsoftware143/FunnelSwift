@@ -818,6 +818,7 @@ pub fn flag_jsonb_key(feature_key: &str) -> Option<&'static str> {
         // lets `plan_row_flag` and the admin feature registry resolve it through the same rule as
         // every other boolean instead of special-casing it.
         "premium_themes" => Some("premium_themes"),
+        "custom_code" => Some("custom_code"),
         _ => None,
     }
 }

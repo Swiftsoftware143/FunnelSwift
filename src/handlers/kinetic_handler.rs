@@ -576,7 +576,7 @@ pub async fn list_cards(
         .parse()
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
     let rows = sqlx::query(
-        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, created_at, updated_at FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
+        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, header_code, footer_code, body_code, created_at, updated_at FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
     ).bind(tenant_id).fetch_all(&state.pool).await?;
     use sqlx::Row;
     let cards: Vec<Value> = rows.iter().map(|r| json!({
@@ -627,6 +627,12 @@ pub async fn list_cards(
         "tiktok_url": r.try_get::<Option<String>, _>("tiktok_url").unwrap_or_default(),
         "youtube_url": r.try_get::<Option<String>, _>("youtube_url").unwrap_or_default(),
         "facebook_url": r.try_get::<Option<String>, _>("facebook_url").unwrap_or_default(),
+        // Custom code (header / footer / body) — the editor's Custom code tab prefills from these.
+        // Nullable and stored verbatim (scripts allowed); the RENDER gates them (plan + verified
+        // custom domain + iframe sandbox), not the read. kanban t_7c3a96d3.
+        "header_code": r.try_get::<Option<String>, _>("header_code").unwrap_or_default(),
+        "footer_code": r.try_get::<Option<String>, _>("footer_code").unwrap_or_default(),
+        "body_code": r.try_get::<Option<String>, _>("body_code").unwrap_or_default(),
         "theme": r.try_get::<Option<String>, _>("theme").unwrap_or_default(),
         "video_provider": r.try_get::<Option<String>, _>("video_provider").unwrap_or_default(),
         "video_id": r.try_get::<Option<String>, _>("video_id").unwrap_or_default(),
@@ -846,6 +852,21 @@ pub async fn create_card(
     let seo_noindex = body["seo_noindex"].as_bool().unwrap_or(false);
     let seo_keywords =
         crate::security::lead_fields::strip_nul(body["seo_keywords"].as_str().unwrap_or(""));
+    // Custom code (header / footer / body) — third-party widget embeds (chatbot / ADA). SCRIPTS ARE
+    // ALLOWED, so the code is stored VERBATIM; the only scrub is the NUL strip every free-text field
+    // gets (a NUL cannot be stored in a TEXT column). The security boundary is the RENDER: code
+    // renders ONLY inside an <iframe sandbox>, and only when the plan grants `custom_code` AND the
+    // card is served on a VERIFIED custom domain (kanban t_7c3a96d3). The plan half is enforced at
+    // this write too, so a free plan can never store code it could never see render.
+    let header_code = body["header_code"]
+        .as_str()
+        .map(crate::security::lead_fields::strip_nul);
+    let footer_code = body["footer_code"]
+        .as_str()
+        .map(crate::security::lead_fields::strip_nul);
+    let body_code = body["body_code"]
+        .as_str()
+        .map(crate::security::lead_fields::strip_nul);
     // kanban t_114b706b — HONEST KEYS. This route used to take the block array out of
     // `body["social_links"]`; blocks now come from `layout_blocks` (the misnamed key survives only
     // as a documented legacy alias for an array — see `blocks_from_body`). The card's six social
@@ -941,6 +962,16 @@ pub async fn create_card(
     {
         crate::features::enforce_template_access(&state, tenant_id, Some(candidate)).await?;
     }
+    // Plan gate for custom code: a non-empty header/footer/body block can only be stored by a plan
+    // that grants `custom_code` (paid tier). The RENDER re-checks the same flag plus the verified
+    // custom domain, so this write gate is the first half of "a free-plan card never carries code".
+    let has_custom_code = header_code.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || footer_code.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || body_code.as_deref().is_some_and(|s| !s.trim().is_empty());
+    if has_custom_code {
+        crate::features::enforce_feature_flag(&state, tenant_id, "custom_code", "Custom code")
+            .await?;
+    }
 
     // A DOUBLE PRESS OF "CREATE" IS ONE CARD, NOT AN ERROR (measured live 2026-11-16). The free
     // address is reserved by a SELECT above, but that reservation is not atomic: two creates for the
@@ -957,12 +988,13 @@ pub async fn create_card(
     let mut outcome: Option<(StatusCode, Value)> = None;
     let mut last_err: Option<sqlx::Error> = None;
     for _attempt in 0..3u32 {
-        let insert = sqlx::query("INSERT INTO kinetic_cards (id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, is_active, seo_title, seo_description, seo_image, seo_noindex, seo_keywords) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38)")
+        let insert = sqlx::query("INSERT INTO kinetic_cards (id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, is_active, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, header_code, footer_code, body_code) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41)")
             .bind(id).bind(tenant_id).bind(id).bind(title).bind(&attempt_slug).bind(&bio).bind(bg_color).bind(accent_color).bind(text_color).bind(button_bg_color).bind(button_text_color).bind(&template_type).bind(&tagline).bind(&meta_desc).bind(avatar).bind(&blocks).bind(theme).bind(video_provider).bind(video_id)
             .bind(&socials[0]).bind(&socials[1]).bind(&socials[2]).bind(&socials[3]).bind(&socials[4]).bind(&socials[5])
             .bind(scheme).bind(base_color).bind(gradient_type).bind(gradient_from).bind(gradient_to).bind(pattern).bind(motion)
             .bind(publish_ready)
             .bind(&seo_title).bind(&seo_description).bind(seo_image).bind(seo_noindex).bind(&seo_keywords)
+            .bind(header_code.clone()).bind(footer_code.clone()).bind(body_code.clone())
             .execute(&state.pool)
             .await;
         match insert {
@@ -1152,6 +1184,28 @@ pub async fn update_card(
     let seo_keywords = body["seo_keywords"]
         .as_str()
         .map(crate::security::lead_fields::strip_nul);
+    // Custom code (header / footer / body) — same VERBATIM-store shape as create (scripts allowed,
+    // NUL-stripped only). An ABSENT key leaves the column alone (COALESCE below) and an explicit ""
+    // clears it, so the Custom code tab can blank one field without a second call. kanban t_7c3a96d3.
+    let header_code = body["header_code"]
+        .as_str()
+        .map(crate::security::lead_fields::strip_nul);
+    let footer_code = body["footer_code"]
+        .as_str()
+        .map(crate::security::lead_fields::strip_nul);
+    let body_code = body["body_code"]
+        .as_str()
+        .map(crate::security::lead_fields::strip_nul);
+    // Plan gate for custom code (the same flag the render re-checks): a non-empty code block can
+    // only be written by a plan granting `custom_code`. Clearing or leaving the fields untouched is
+    // never gated, so a downgraded plan can still edit its other card fields. kanban t_7c3a96d3.
+    if header_code.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || footer_code.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || body_code.as_deref().is_some_and(|s| !s.trim().is_empty())
+    {
+        crate::features::enforce_feature_flag(&state, tenant_id, "custom_code", "Custom code")
+            .await?;
+    }
     let seo_noindex_change: Option<bool> = match body.get("seo_noindex") {
         None | Some(Value::Null) => None,
         Some(Value::Bool(b)) => Some(*b),
@@ -1368,7 +1422,7 @@ pub async fn update_card(
         .unwrap_or("#ffffff");
     crate::color_scheme::check_readable(eff_bg, eff_text, eff_accent, eff_bbg, eff_btc)
         .map_err(AppError::UnprocessableEntity)?;
-    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active), scheme=COALESCE($27,scheme), base_color=COALESCE($28,base_color), gradient_type=COALESCE($29,gradient_type), gradient_from=COALESCE($30,gradient_from), gradient_to=COALESCE($31,gradient_to), pattern=COALESCE($32,pattern), motion=COALESCE($33::varchar,motion), seo_title=COALESCE($34,seo_title), seo_description=COALESCE($35,seo_description), seo_image=COALESCE($36,seo_image), seo_keywords=COALESCE($37,seo_keywords), seo_noindex=COALESCE($38,seo_noindex) WHERE id=$1 AND tenant_id=$2 RETURNING slug")
+    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active), scheme=COALESCE($27,scheme), base_color=COALESCE($28,base_color), gradient_type=COALESCE($29,gradient_type), gradient_from=COALESCE($30,gradient_from), gradient_to=COALESCE($31,gradient_to), pattern=COALESCE($32,pattern), motion=COALESCE($33::varchar,motion), seo_title=COALESCE($34,seo_title), seo_description=COALESCE($35,seo_description), seo_image=COALESCE($36,seo_image), seo_keywords=COALESCE($37,seo_keywords), seo_noindex=COALESCE($38,seo_noindex), header_code=COALESCE($39,header_code), footer_code=COALESCE($40,footer_code), body_code=COALESCE($41,body_code) WHERE id=$1 AND tenant_id=$2 RETURNING slug")
         .bind(id).bind(tenant_id)
         .bind(body["title"].as_str())
         .bind(bio)
@@ -1394,6 +1448,7 @@ pub async fn update_card(
         .bind(scheme).bind(base_color).bind(gradient_type).bind(gradient_from).bind(gradient_to).bind(pattern)
         .bind(motion)
         .bind(seo_title).bind(seo_description).bind(seo_image).bind(seo_keywords).bind(seo_noindex_change)
+        .bind(header_code).bind(footer_code).bind(body_code)
         .fetch_optional(&state.pool).await;
     // THE ADDRESS WAS TAKEN BETWEEN THE CHECK AND THE WRITE (measured live 2026-11-17).
     // The pre-check above reads a free address and then this UPDATE writes it, so two saves that
@@ -2722,6 +2777,30 @@ fn card_not_found_page(status: StatusCode) -> axum::response::Response {
     (status, axum::response::Html(CARD_NOT_FOUND_HTML)).into_response()
 }
 
+/// Build ONE `<iframe sandbox>` for a custom-code block (kanban t_7c3a96d3).
+///
+/// The code is injected VERBATIM into a minimal document — scripts are ALLOWED (the chatbot/ADA
+/// widget use case) — and the WHOLE document is then HTML-attribute-escaped for `srcdoc`. The
+/// `sandbox` set carries NO `allow-same-origin`, so the frame gets an OPAQUE origin: its scripts run
+/// but cannot reach the parent page, other cards, the console or the parent domain (no parent DOM,
+/// no same-origin cookies/storage). `allow-scripts` (the widget must run), `allow-forms` (ADA widgets
+/// have forms) and `allow-popups`/`allow-modals` are the only permissions granted. An empty block
+/// returns the empty string, so a card with no code renders exactly as it always did.
+fn sandboxed_code_frame(code: &str, slot: &str) -> String {
+    if code.trim().is_empty() {
+        return String::new();
+    }
+    let doc = format!(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>html,body{{margin:0;padding:0;background:transparent;font-family:sans-serif}}</style></head><body>{}</body></html>",
+        code
+    );
+    let escaped = html_escape(&doc);
+    let height = if slot == "body" { "360px" } else { "120px" };
+    format!(
+        "<iframe class=\"cc-embed cc-{slot}\" sandbox=\"allow-scripts allow-forms allow-popups allow-modals\" srcdoc=\"{escaped}\" title=\"custom code\" style=\"width:100%;min-height:{height};border:0;display:block;background:transparent\"></iframe>"
+    )
+}
+
 pub async fn render_card(
     axum::extract::Path(slug): axum::extract::Path<String>,
     axum::extract::Host(host): axum::extract::Host,
@@ -2784,7 +2863,7 @@ pub async fn render_card(
         // a claimed host answers only its own workspace's cards, and anything else is 404. The
         // fallback still applies where there is no scope at all (the product domain), which is the
         // only place it was ever meant to keep a printed link working.
-        "SELECT k.id, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.user_id, k.legal_overrides, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.seo_title, k.seo_description, k.seo_image, k.seo_noindex, k.seo_keywords, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding, EXISTS(SELECT 1 FROM tenant_logos tl WHERE tl.tenant_id = k.tenant_id) AS has_logo FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active AND ($2::uuid IS NULL OR k.tenant_id = $2) ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
+        "SELECT k.id, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.user_id, k.legal_overrides, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.seo_title, k.seo_description, k.seo_image, k.seo_noindex, k.seo_keywords, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, k.header_code, k.footer_code, k.body_code, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding, EXISTS(SELECT 1 FROM tenant_logos tl WHERE tl.tenant_id = k.tenant_id) AS has_logo FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active AND ($2::uuid IS NULL OR k.tenant_id = $2) ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
     )
     .bind(&slug)
     .bind(scope)
@@ -2975,6 +3054,52 @@ pub async fn render_card(
             );
         }
     }
+    // ── Custom code (header / footer / body) — kanban t_7c3a96d3 ──
+    // Scripts ARE allowed, so the stored code is verbatim. It renders ONLY when BOTH gates pass:
+    //   (1) the plan grants the `custom_code` flag, and (2) this request is on the card's VERIFIED
+    //   custom domain — never a *.kntcrd.com subdomain, never the shared funnelswift redirect host.
+    // On any fallback host the code is NEITHER rendered NOR dropped: it stays on the row and the
+    // editor explains why it is not visible there. Each block renders in its OWN <iframe sandbox>
+    // (opaque origin — no allow-same-origin), so a malicious script cannot reach this page, other
+    // cards, the console or the parent domain.
+    let header_code: Option<String> = r.try_get("header_code").unwrap_or(None);
+    let footer_code: Option<String> = r.try_get("footer_code").unwrap_or(None);
+    let body_code: Option<String> = r.try_get("body_code").unwrap_or(None);
+    let has_custom_code = header_code.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || footer_code.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || body_code.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let public_host = clean_host(
+        headers
+            .get("x-forwarded-host")
+            .and_then(|v| v.to_str().ok())
+            .filter(|h| !h.trim().is_empty())
+            .unwrap_or(&host),
+    );
+    let on_custom_domain = has_custom_code
+        && verified_custom_domain(&state, served_tenant)
+            .await
+            .is_some_and(|domain| domain == public_host);
+    let render_custom_code = on_custom_domain
+        && crate::features::enforce_feature_flag(
+            &state,
+            served_tenant,
+            "custom_code",
+            "Custom code",
+        )
+        .await
+        .is_ok();
+    // Each block renders in its OWN sandboxed frame (or the empty string), so a card with no code —
+    // or one served on a fallback host — renders exactly as it always did.
+    let (custom_header_html, custom_body_html, custom_footer_html) = if render_custom_code {
+        (
+            sandboxed_code_frame(header_code.as_deref().unwrap_or(""), "header"),
+            sandboxed_code_frame(body_code.as_deref().unwrap_or(""), "body"),
+            sandboxed_code_frame(footer_code.as_deref().unwrap_or(""), "footer"),
+        )
+    } else {
+        (String::new(), String::new(), String::new())
+    };
+
     // ── Load tenant-level site meta (overrides card-level OG tags for their subdomain) ──
     let tenant_id_for_meta: Uuid = r.try_get::<Uuid, _>("tenant_id").unwrap_or_default();
     let tenant_site_meta: Value = sqlx::query_as::<_, (Value,)>(
@@ -3637,6 +3762,7 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 <div class="noise"></div>
 <div class="glow"></div>
 <div class="pattern"></div>
+{custom_header}
 {branding_html}
 <div class="card">
 {av_html}
@@ -3646,9 +3772,10 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 {cta_html}
 {social_html}
 </div>{blocks_section}
+{custom_body}
 <script>
 (function(){{try{{var c="{card_id_tracker}";if(!c||c.length<10)return;var a="https://funnelswift.net";var u=navigator.userAgent||"";if(/bot|crawler|spider/i.test(u))return;var s=(function(){{try{{var k="fs_sid",v=sessionStorage.getItem(k);if(!v){{v=Date.now().toString(36)+Math.random().toString(36).slice(2,10);sessionStorage.setItem(k,v)}}return v}}catch(e){{return""}}}})();function t(e,x){{var b={{event_type:e||"view",session_id:s.substring(0,64),user_agent:u.substring(0,500),referrer_url:document.referrer||"",device_type:screen.width<768?"mobile":screen.width<1024?"tablet":"desktop",screen_size:(screen.width||0)+"x"+(screen.height||0)}};var p=new URLSearchParams(location.search);["utm_source","utm_medium","utm_campaign","utm_content","utm_term"].forEach(function(k){{var v=p.get(k);if(v)b[k]=v}});if(x)Object.assign(b,x);try{{if(window.fetch){{fetch(a+"/card/"+c+"/track",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(b),keepalive:!0}});return}}}}catch(e){{}}var r=new XMLHttpRequest();r.open("POST",a+"/card/"+c+"/track",!0);r.setRequestHeader("Content-Type","application/json");r.send(JSON.stringify(b))}}setTimeout(function(){{t("view")}},100);var lv=0;document.addEventListener("visibilitychange",function(){{if(document.visibilityState==="hidden"&&!lv){{lv=1;t("leave")}}}});document.querySelectorAll("a[href]").forEach(function(e){{e.addEventListener("click",function(){{t("click",{{click_label:(e.textContent||"").trim().substring(0,100),click_url:e.getAttribute("href")||""}})}})}})}}catch(e){{}}}})();
-</script>{blocks_script}{legal_footer}
+</script>{blocks_script}{legal_footer}{custom_footer}
 </body>
 </html>"#,
         page_title_display = page_title_display,
@@ -3679,7 +3806,10 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
         blocks_script = blocks_script,
         branding_html = branding_html,
         motion = motion,
-        legal_footer = legal_footer
+        legal_footer = legal_footer,
+        custom_header = custom_header_html,
+        custom_body = custom_body_html,
+        custom_footer = custom_footer_html
     ))
     .into_response()
 }
@@ -4949,6 +5079,37 @@ mod tests {
 
     fn cid() -> Uuid {
         Uuid::parse_str("8f1a1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b").unwrap()
+    }
+
+    // kanban t_7c3a96d3 — the sandbox is the security boundary for custom code. Scripts must be
+    // PRESERVED (a chatbot/ADA widget is a <script> tag) and the frame must have an opaque origin:
+    // `sandbox` carries `allow-scripts` but NEVER `allow-same-origin` (the pair lets a script shed
+    // its own sandbox). Empty code renders nothing, so a code-less card is byte-identical to before.
+    #[test]
+    fn custom_code_frame_sandboxes_and_preserves_scripts() {
+        let empty = sandboxed_code_frame("", "header");
+        assert!(empty.is_empty());
+        assert!(sandboxed_code_frame("   \n  ", "body").is_empty());
+
+        let code = "<script>window.parent.document.title = 'pwn'</script><div id=\"chat\">hi</div>";
+        let frame = sandboxed_code_frame(code, "header");
+        assert!(frame.contains("<iframe"));
+        assert!(frame.contains("sandbox=\"allow-scripts"));
+        assert!(
+            !frame.contains("allow-same-origin"),
+            "frame must stay opaque: {frame}"
+        );
+        assert!(frame.contains("srcdoc="));
+        // the script is ESCAPED for the attribute, never stripped — the browser decodes it back and
+        // runs it inside the frame.
+        assert!(
+            frame.contains("&lt;script&gt;"),
+            "script must survive as escaped text: {frame}"
+        );
+        assert!(frame.contains("&lt;/script&gt;"));
+        // the raw script must NOT appear unescaped inside the srcdoc attribute (it would break the
+        // attribute and leak into the parent markup).
+        assert!(!frame.contains("<script>window.parent"));
     }
 
     #[test]

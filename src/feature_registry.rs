@@ -309,6 +309,19 @@ pub const SPECS: &[Spec] = &[
         read_by_gate: false,
     },
     Spec {
+        key: "custom_code",
+        label: "Custom code (header / footer / body embeds)",
+        kind: Kind::Boolean,
+        unit: "",
+        jsonb_key: Some("custom_code"),
+        column: None,
+        // A jsonb-ONLY flag (like `premium_themes`): the render AND the write both read it through
+        // `features::enforce_feature_flag` (the single source of truth), and the RENDER additionally
+        // requires the card to be served on the tenant's VERIFIED custom domain. kanban t_7c3a96d3.
+        enforced_by: "card render + write (kinetic_handler) — verified custom domain + plan flag",
+        read_by_gate: true,
+    },
+    Spec {
         key: "has_remove_branding",
         label: "Remove branding",
         kind: Kind::Boolean,
