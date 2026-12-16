@@ -144,6 +144,7 @@ html[data-theme="light"] .mobile-menu-btn{box-shadow:0 1px 3px rgba(15,23,42,.10
       <a href="#library" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">📚</span> Library</a>
       <a href="#library-legal" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">⚖️</span> Legal</a>
       <a href="#library-playbooks" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">🧩</span> Playbooks</a>
+      <a href="#library-media" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">🖼️</span> Media</a>
       <a href="#system-tags" class="section-title" onclick="closeMobile()">System Tags</a>
       <a href="#system-tags" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">🏷️</span> What System Tags Do</a>
       <a href="#system-settings" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">⚡</span> System Settings (installation-wide)</a>
@@ -1345,8 +1346,8 @@ POST /api/v1/bulk/products     — Delete multiple products</pre>
       </div>
 
       <!-- ============ LIBRARY (fleet standard 6129/6149) ============ -->
-      <h2 id="library">📚 Library — Legal &amp; Playbooks</h2>
-      <p>The Library is the one place a workspace stores the two things its public surfaces inherit: the <strong>legal text</strong> every page, form and email reads at runtime, and the <strong>playbooks</strong> the app runs as records rather than code. It is a single console section with two tabs — <strong>⚖️ Legal</strong> and <strong>🧩 Playbooks</strong> — and both write to the stores that already exist, never a second copy.</p>
+      <h2 id="library">📚 Library — Legal, Playbooks &amp; Media</h2>
+      <p>The Library is the one place a workspace stores the three things its public surfaces inherit: the <strong>legal text</strong> every page, form and email reads at runtime, the <strong>playbooks</strong> the app runs as records rather than code, and the <strong>media</strong> (images and short video) the pages actually show. It is a single console section with three tabs — <strong>⚖️ Legal</strong>, <strong>🧩 Playbooks</strong> and <strong>🖼️ Media</strong> — and each writes to its own store, never a second copy.</p>
 
       <div class="card">
         <h3 id="library-legal">⚖️ Legal</h3>
@@ -1360,6 +1361,13 @@ POST /api/v1/bulk/products     — Delete multiple products</pre>
         <h3 id="library-playbooks">🧩 Playbooks</h3>
         <p>The Playbooks tab lists, creates, edits and switches on/off the workspace's playbooks in the existing playbooks store. A playbook is a <strong>versioned record</strong> the app runs — one goal, an audience rule, and a sequence of wait/send steps — never a code path, so editing one writes a new version with no deploy.</p>
         <p>Every playbook carries the four mandatory stop conditions — <strong>purchase</strong>, <strong>opt-out</strong>, <strong>reply</strong> and <strong>manual exit</strong> — and the app re-checks them at the moment each message is due, so a purchase that lands between two steps cancels the rest. Three starters ship with every workspace, switched off, and the list shows each playbook's last-30-days result against its one goal.</p>
+      </div>
+
+      <div class="card">
+        <h3 id="library-media">🖼️ Media</h3>
+        <p>The Media tab is the workspace's <strong>account media store</strong>: images and short video the pages actually show. Every asset is stored in <strong>Cloudflare R2</strong> (never on this server) — an upload writes the bytes to the bucket under <code>funnelswift/&lt;account_id&gt;/&lt;asset&gt;.&lt;ext&gt;</code> and the row in <code>media_assets</code> keeps the <strong>key</strong> and metadata only (kind, mime, filename, size), never the bytes.</p>
+        <p>The screen is role-aware: an <strong>owner or admin</strong> uploads and deletes; a <strong>team member</strong> can browse the store. Each asset shows its bucket key and a link that serves it straight from R2 (a <strong>signed URL</strong>, since the bucket is private). <strong>Deleting</strong> removes both the row and the bucket object — nothing is left on this server.</p>
+        <p>Media is <strong>account-level and shared</strong>: an item (a page, card or email) references an asset by its id — it is never copied per item, so replacing one asset updates every surface that points at it.</p>
       </div>
 
       <!-- ============ TOOLS SCREENS (added 2026-10-28, cron `default`) ============ -->

@@ -22,10 +22,10 @@ use crate::handlers::{
     coreswift_integration_handler, coreswift_push, cross_app_webhook_handler, dashboard_handler,
     destinations_handler, email_template_handler, funnel_handler, incentiveswift_handler,
     insight_handler, invoice_handler, kinetic_handler, lead_handler, legal_library, linkedin,
-    mobile_notify_handler, ocr, plan_handler, plan_request_handler, platform_settings_handler,
-    playbook_handler, portfolio_handler, product_category_handler, provider_keys_handler,
-    public_signup_handler, qr_handler, seo_handler, settings_handler, site_handler,
-    site_settings_handler, support_request_handler, tag_group_handler, tag_handler,
+    media_library, mobile_notify_handler, ocr, plan_handler, plan_request_handler,
+    platform_settings_handler, playbook_handler, portfolio_handler, product_category_handler,
+    provider_keys_handler, public_signup_handler, qr_handler, seo_handler, settings_handler,
+    site_handler, site_settings_handler, support_request_handler, tag_group_handler, tag_handler,
     tag_rule_handler, template_gating_handler, tenant_handler, theme_endpoint, web_to_lead_handler,
     webhook_handler,
 };
@@ -950,6 +950,22 @@ pub fn create_router(
         .route(
             "/api/v1/legal-library",
             get(legal_library::list_legal_library).put(legal_library::upsert_legal_document),
+        )
+        // The account MEDIA library → Cloudflare R2 (David 2026-12-16). Bytes live in the bucket
+        // (`media_assets.r2_key`); the row carries metadata only. The upload route raises its body
+        // envelope (a video may be up to 25 MB) and the deadline middleware's arm for this path
+        // raises the pre-route read to match — see `media_library::MAX_BODY_BYTES`.
+        .route(
+            "/api/v1/media",
+            get(media_library::list_media)
+                .post(media_library::upload_media)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    media_library::MAX_BODY_BYTES,
+                )),
+        )
+        .route(
+            "/api/v1/media/:id",
+            get(media_library::get_media).delete(media_library::delete_media),
         )
         // The workspace's OWN mail trail: whether the mail it triggered actually left. Scoped to
         // recipients that are this workspace's people or leads, and to no other workspace's — the

@@ -218,6 +218,8 @@ pub async fn body_read_deadline_middleware(
     // this read is the one that would otherwise refuse first.
     let raised_limit: Option<usize> = if parts.uri.path() == crate::handlers::ocr::PATH {
         Some(crate::handlers::ocr::MAX_BODY_BYTES)
+    } else if parts.uri.path() == crate::handlers::media_library::PATH {
+        Some(crate::handlers::media_library::MAX_BODY_BYTES)
     } else if parts.uri.path() == INBOX_WEBHOOK_PATH {
         Some(INBOX_WEBHOOK_MAX_BODY_BYTES)
     } else {

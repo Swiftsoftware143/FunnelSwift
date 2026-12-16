@@ -44,7 +44,10 @@ pub mod lead_handler;
 // The ONE legal resolver + the account-level Legal Library (fleet standard 2026-12-15): store
 // once, inherit, per-item override, pop-up at point of use, one shared page per doc kind.
 pub mod legal_library;
+// The account MEDIA library → Cloudflare R2 (David 2026-12-16): upload/list/serve/delete, bytes in
+// the bucket, metadata on the row.
 pub mod linkedin;
+pub mod media_library;
 // RETIRED (2026-11-10): `pub mod linkedin_auth_handler;` — three routes that stored nothing while
 // answering success (see the note at their old mount point in `api_router`). `linkedin_auths`
 // (migration 009) is left in place: dropping an applied table is a migration decision, and it is

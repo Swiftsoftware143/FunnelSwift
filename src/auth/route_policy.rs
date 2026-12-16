@@ -805,7 +805,12 @@ mod tests {
             // (`GET|PUT /api/v1/legal-library`, the store-once library the tenant's session reads and
             // writes). The public/internal buckets did NOT move. 304 mounts, 304 unique, 278 on the
             // API surface, 32 public, 3 internal, 243 private, 26 served.
-            (304, 304, 278, 32, 3, 243, 26),
+            // 2026-12-16 (kanban t_08f6049c, the account MEDIA library → Cloudflare R2): +2 mounted
+            // routes, both PRIVATE — `GET|POST /api/v1/media` and `GET|DELETE /api/v1/media/:id`.
+            // Each takes its tenant from the session (no id in the body/path to spoof), so both
+            // belong in `private`. 306 mounts, 306 unique, 280 on the API surface, 32 public,
+            // 3 internal, 245 private, 26 served.
+            (306, 306, 280, 32, 3, 245, 26),
             "the census in the module docs no longer matches the router"
         );
     }

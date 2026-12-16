@@ -73,6 +73,7 @@ mod secret_box;
 mod security;
 mod smtp;
 mod state;
+mod storage;
 mod system_tenant;
 mod tag_logic;
 mod templates;

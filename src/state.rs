@@ -16,6 +16,9 @@ pub struct AppState {
     pub internal_sync_key: String,
     pub workflowswift_url: String,
     pub coreswift_url: String,
+    /// Cloudflare R2 media store (`R2::from_env()` = None when no bucket is wired). The Library
+    /// MEDIA tab uses it; a missing bucket makes uploads refuse with an honest message.
+    pub r2: Option<crate::storage::R2>,
 }
 
 impl AppState {
@@ -36,6 +39,7 @@ impl AppState {
             internal_sync_key,
             workflowswift_url,
             coreswift_url,
+            r2: crate::storage::R2::from_env(),
         }
     }
 }

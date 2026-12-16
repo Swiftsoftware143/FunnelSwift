@@ -1,13 +1,15 @@
 "use strict";
 
 // ── LIBRARY (fleet standard 6129/6149) ─────────────────────────────────────────────
-// Top-level "Library" (singular) section with TWO tabs wired to the two EXISTING stores —
-// no second store is built here:
+// Top-level "Library" (singular) section with THREE tabs:
 //   • Legal     -> GET /api/v1/legal-library (list) and PUT /api/v1/legal-library (upsert).
 //                  The store is `legal_documents` keyed (tenant_id, doc_key); the ONE resolver
 //                  (src/handlers/legal_library.rs::resolve) reads it at runtime for every surface.
 //   • Playbooks -> GET/POST /api/v1/playbooks, PUT /api/v1/playbooks/:id and
 //                  POST /api/v1/playbooks/:id/enabled. The store is the existing playbooks system.
+//   • Media     -> GET/POST /api/v1/media and GET/DELETE /api/v1/media/:id (kanban t_08f6049c).
+//                  The store is Cloudflare R2: the row carries the bucket key, the bytes never
+//                  touch this box. Images and short video, referenced by items by id.
 // A surface stores a REFERENCE or an override, never its own copy: editing the account default
 // here updates every surface with no redeploy.
 
@@ -27,13 +29,16 @@ let LIB_LEGAL = { documents: [], user_overrides: {} };
 // ── VIEW ────────────────────────────────────────────────────────────────────────────
 async function renderLibrary() {
   const tab = (STATE.data && STATE.data.libraryTab) || 'legal';
-  const body = tab === 'playbooks' ? await libraryPlaybooksBody() : await libraryLegalBody();
+  const body = tab === 'playbooks' ? await libraryPlaybooksBody()
+    : tab === 'media' ? await libraryMediaBody()
+    : await libraryLegalBody();
   return `<div>
     <h1 style="font-size:22px;font-weight:700;margin-bottom:4px">Library</h1>
-    <div style="font-size:13px;color:var(--muted);margin-bottom:16px">The text and the strategies your pages inherit — stored once, read everywhere.</div>
+    <div style="font-size:13px;color:var(--muted);margin-bottom:16px">The text, strategies and media your pages inherit — stored once, read everywhere.</div>
     <div class="tabs">
       <div class="tab ${tab === 'legal' ? 'active' : ''}" data-lib-tab="legal">⚖️ Legal</div>
       <div class="tab ${tab === 'playbooks' ? 'active' : ''}" data-lib-tab="playbooks">🧩 Playbooks</div>
+      <div class="tab ${tab === 'media' ? 'active' : ''}" data-lib-tab="media">🖼️ Media</div>
     </div>
     ${body}
   </div>`;
@@ -46,7 +51,9 @@ function bindLibrary() {
       renderView();
     });
   });
-  if ((STATE.data && STATE.data.libraryTab) === 'playbooks') bindPlaybooksTab();
+  const tab = STATE.data && STATE.data.libraryTab;
+  if (tab === 'playbooks') bindPlaybooksTab();
+  else if (tab === 'media') bindMediaTab();
   else bindLegalTab();
 }
 
@@ -425,3 +432,105 @@ function pbBuildDoc(origDoc) {
     learnings: (origDoc && origDoc.learnings) ? origDoc.learnings : {},
   };
 }
+
+// ── MEDIA TAB (Cloudflare R2, kanban t_08f6049c) ────────────────────────────────────
+let LIB_MEDIA = { items: [], r2_configured: true };
+
+function mediaSize(n) {
+  n = Number(n) || 0;
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
+
+async function libraryMediaBody() {
+  let data = { items: [], r2_configured: true };
+  try { data = await api('/media'); } catch (e) {
+    return '<div class="empty"><div class="icon">⚠️</div><div class="title">Could not load Media</div><div class="desc">' + x(e.message || '') + '</div></div>';
+  }
+  const items = Array.isArray(data.items) ? data.items : [];
+  LIB_MEDIA.items = items;
+  LIB_MEDIA.r2_configured = data.r2_configured !== false;
+  const canEdit = canEditAccountDefault();
+
+  const uploadRow = canEdit
+    ? `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <input type="file" id="media-file" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm" style="display:none">
+        <button class="btn btn-primary btn-sm" onclick="document.getElementById('media-file').click()">+ Upload media</button>
+        <span style="font-size:12px;color:var(--muted)">PNG, JPEG, WebP or GIF (≤ 10 MB) · MP4/WebM (≤ 25 MB). Stored in Cloudflare R2 — never on this server.</span>
+      </div>`
+    : '<div style="font-size:12px;color:var(--muted)">Only the account owner or an admin can add or remove media.</div>';
+
+  if (!LIB_MEDIA.r2_configured) {
+    return `<div style="font-size:12px;color:var(--muted);margin-bottom:14px">${uploadRow}</div>
+      <div class="empty"><div class="icon">☁️</div><div class="title">Cloud storage is not configured</div><div class="desc">This install has no R2 bucket wired, so uploads are refused. Nothing is stored locally.</div></div>`;
+  }
+
+  const grid = items.length === 0
+    ? '<div class="empty"><div class="icon">🖼️</div><div class="title">No media yet</div><div class="desc">Upload an image or a short clip. Every asset lives in Cloudflare R2 and is referenced by your pages — never copied per item.</div></div>'
+    : `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px">${items.map(function (m) {
+        const isVideo = m.kind === 'video';
+        const preview = isVideo
+          ? '<div style="width:100%;height:120px;background:#0f172a;border-radius:8px 8px 0 0;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:26px">🎬</div>'
+          : '<img src="' + x(m.url || '') + '" alt="' + x(m.filename || m.id) + '" loading="lazy" style="width:100%;height:120px;object-fit:cover;border-radius:8px 8px 0 0;background:#0f172a">';
+        return `<div class="card" style="padding:0;overflow:hidden;display:flex;flex-direction:column">
+          ${preview}
+          <div style="padding:10px 12px 12px">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+              <span class="badge badge-${isVideo ? 'purple' : 'blue'}">${isVideo ? 'video' : 'image'}</span>
+              <span style="font-size:11px;color:var(--muted)">${mediaSize(m.byte_size)}</span>
+            </div>
+            <div style="font-size:12px;font-weight:600;word-break:break-all;margin-bottom:4px" title="${x(m.filename || '')}">${x(m.filename || m.mime)}</div>
+            <div style="font-size:10px;color:var(--muted);font-family:monospace;word-break:break-all;margin-bottom:8px" title="${x(m.r2_key)}">${x(m.r2_key)}</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <a class="btn btn-secondary btn-xs" href="${x(m.url || '')}" target="_blank" rel="noopener">Open ↗</a>
+              ${canEdit ? '<button class="btn btn-danger btn-xs" onclick="window._mediaDelete(\'' + x(m.id) + '\')">Delete</button>' : ''}
+            </div>
+          </div>
+        </div>`;
+      }).join('')}</div>`;
+
+  return `<div style="font-size:12px;color:var(--muted);margin-bottom:14px">Account media, stored once in Cloudflare R2 (key <code>funnelswift/&lt;account&gt;/&lt;asset&gt;</code>) and referenced by items by id. Deleting removes the bucket object and the row — nothing is left on this server.</div>
+    ${uploadRow}
+    <div style="margin-top:14px">${grid}</div>`;
+}
+
+function bindMediaTab() {
+  const input = document.getElementById('media-file');
+  if (input) {
+    input.addEventListener('change', function () { window._mediaUpload(); });
+  }
+}
+
+window._mediaUpload = async function () {
+  const f = document.getElementById('media-file');
+  const file = f && f.files ? f.files[0] : null;
+  if (!file) return;
+  const isVideo = /^video\//.test(file.type);
+  const cap = isVideo ? 25 * 1024 * 1024 : 10 * 1024 * 1024;
+  if (file.size > cap) { showToast('That file is too large — ' + (isVideo ? '25 MB' : '10 MB') + ' maximum.', 'error'); f.value = ''; return; }
+  // Multipart, so NOT through api(): that helper pins Content-Type: application/json.
+  const fd = new FormData();
+  fd.append('file', file, file.name || (isVideo ? 'clip' : 'image'));
+  try {
+    const r = await fetch(API_BASE + '/media', {
+      method: 'POST',
+      headers: TOKEN ? { 'Authorization': 'Bearer ' + TOKEN } : {},
+      body: fd,
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.message || (typeof d.error === 'string' ? d.error : '') || ('Error ' + r.status));
+    showToast('Media stored in Cloudflare R2.', 'success');
+    f.value = '';
+    renderView();
+  } catch (e) { showToast(e.message || 'Upload failed', 'error'); f.value = ''; }
+};
+
+window._mediaDelete = async function (id) {
+  if (!confirm('Delete this media? The Cloudflare R2 object and the record are both removed.')) return;
+  try {
+    await api('/media/' + id, { method: 'DELETE' });
+    showToast('Media deleted (R2 object + record).', 'success');
+    renderView();
+  } catch (e) { showToast(e.message || 'Delete failed', 'error'); }
+};
