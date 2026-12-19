@@ -1322,8 +1322,11 @@ async fn apply_lead_tags(
     req_tags: &[String],
     req_remove: &[String],
     triggered_by: &str,
-    // The caller's `X-Swift-Harness` marker, carried through to the cross-app sync below.
-    probe_harness: Option<&str>,
+    // The caller's `X-Swift-Harness` marker. No longer forwarded: the cross-app sync now goes
+    // through the contact writer (`POST /api/external/contacts`), which neither auto-creates a
+    // hub tenant nor needs a harness marker, and `pushable_body` already refuses reserved test
+    // addresses. Kept in the signature so callers are untouched (kanban t_1ba76eeb).
+    _probe_harness: Option<&str>,
     // WHO set the tag (the caller's user account), for the attribution triad (t_c9efd489).
     tagged_by: Option<Uuid>,
 ) -> AppResult<(Vec<String>, usize)> {
@@ -1432,6 +1435,14 @@ async fn apply_lead_tags(
         }
     }
 
+    // ── TEMPERATURE RULE (David 2026-12-19, kanban t_1ba76eeb) ─────────────────────────────────
+    // A lead carries AT MOST ONE temperature tag: hot, warm and cold are one axis, not three
+    // labels. Applying one drops the others IN THE SAME WRITE, and the hottest present wins
+    // (hot > warm > cold) — so tagging a warm lead hot never leaves both, and a warm tag can never
+    // cool a lead that is already hot. The dropped names fold into `removed_tags` below, so the
+    // cross-app sync tells CoreSwift to cool the same contact.
+    let temperature_drops = crate::tag_logic::enforce_temperature_exclusivity(&mut current_tags);
+
     let tags_json: serde_json::Value = serde_json::Value::Array(
         current_tags
             .iter()
@@ -1451,6 +1462,11 @@ async fn apply_lead_tags(
     // the lead, so the attribution it produced is no longer true.
     let mut removed_tags: Vec<String> = explicitly_removed;
     for t in &to_remove {
+        if !removed_tags.contains(t) {
+            removed_tags.push(t.clone());
+        }
+    }
+    for t in &temperature_drops {
         if !removed_tags.contains(t) {
             removed_tags.push(t.clone());
         }
@@ -1515,73 +1531,45 @@ async fn apply_lead_tags(
             .await?;
     }
 
-    // The hub AUTO-CREATES a tenant when the `tenant_id` below is unknown to it, and it stamps
-    // `tenants.probe_harness` ONLY from the `X-Swift-Harness` header (CoreSwift-CRM
-    // src/webhooks/cross_app_tag_sync.rs). This client used to send just `x-internal-key`, so a
-    // harness-driven tag change minted an unmarked CoreSwift tenant named `FS-<company>` — which
-    // the nightly key-gap watchdog then reported as "a customer with no API key" (kanban
-    // t_e45d4d2d, 2026-11-29). Carry the caller's marker through, exactly as the caller sent it.
-    let sync_harness = probe_harness.map(str::to_string);
-    if !state.coreswift_url.is_empty() {
-        // leads.company is NULLABLE and holds NULL for 43 of the 53 live rows;
-        // leads.email likewise for 2. The hub's TagSyncLead wants a required String
-        // email and an Option<String> company
-        // (CoreSwift-CRM src/webhooks/cross_app_tag_sync.rs:32), so email is
-        // COALESCEd to '' (a JSON null would be refused with a 422) while company
-        // decodes as Option and travels as null.
-        let lead = sqlx::query_as::<_, (String, String, Option<String>)>(
-            "SELECT name, COALESCE(email, '') AS email, company FROM leads WHERE id = $1",
+    // ── CROSS-APP TAG SYNC (David 2026-12-19, kanban t_1ba76eeb) ────────────────────────────────
+    // A tag add/remove on the lead reaches CoreSwift's CONTACT through the contact writer
+    // (`POST /api/external/contacts`) — the same door lead capture uses, never a second writer.
+    // The lead's full CURRENT tag list travels as `tags`; the names this write took OFF travel as
+    // `remove_tags`. The per-workspace connection (BYOK) resolves inside, so a workspace that never
+    // connected CoreSwift simply does not sync ("when connected, sync automatically"), and the
+    // reserved-test-email guard lives in `pushable_body` so harness residue never enters the hub.
+    if !current_tags.is_empty() || !removed_tags.is_empty() {
+        let lead_row = sqlx::query_as::<_, (String, String, String, Option<String>, Option<String>)>(
+            "SELECT COALESCE(name, ''), COALESCE(email, ''), COALESCE(phone, ''), company, source \
+             FROM leads WHERE id = $1",
         )
         .bind(id)
         .fetch_optional(&state.pool)
         .await?;
 
-        if let Some((lname, lemail, lcompany)) = lead {
-            let sync_payload = serde_json::json!({
-                "event": "tag_sync",
-                "source_app": "funnelswift",
-                "tenant_id": tenant_id,
-                "lead": {
-                    "id": id,
-                    "name": lname,
-                    "email": lemail,
-                    "company": lcompany
-                },
-                "tags": current_tags,
-                "added_tags": req_tags,
-                "removed_tags": removed_tags,
-                "triggered_by": triggered_by
+        if let Some((lname, lemail, lphone, lcompany, lsource)) = lead_row {
+            let payload = crate::coreswift::LeadPayload {
+                email: (!lemail.is_empty()).then_some(lemail),
+                phone: (!lphone.is_empty()).then_some(lphone),
+                name: (!lname.is_empty()).then_some(lname),
+                company: lcompany,
+                tags: current_tags.clone(),
+                source: lsource.filter(|s| !s.trim().is_empty()),
+                list_id: None,
+                fields: Default::default(),
+            };
+            let removed_sync = removed_tags.clone();
+            let pool = state.pool.clone();
+            let tid = tenant_id;
+            tokio::spawn(async move {
+                let _ = crate::coreswift::push_tag_change_to_coreswift(
+                    &pool,
+                    tid,
+                    payload,
+                    &removed_sync,
+                )
+                .await;
             });
-
-            // Fire and forget — don't block the response
-            let url = format!("{}/api/v1/webhooks/cross-app/tag-sync", state.coreswift_url);
-            let internal_sync_key = state.internal_sync_key.clone();
-            let client = reqwest::Client::new();
-            // HARNESS RESIDUE STAYS OUT OF THE HUB. This arm is the one that actually wrote probe
-            // people into CoreSwift-CRM's contact list (measured 2026-10-20: tagging a
-            // `probe-...@example.invalid` lead created a contact there within 22 ms, and it
-            // outlived the lead's deletion — 360 such contacts had accumulated). A reserved test
-            // address can never belong to a customer, so the sync is skipped and said out loud
-            // instead of quietly filling the operator's CRM with fake people.
-            if crate::coreswift::is_reserved_test_email(&lemail) {
-                tracing::info!(
-                    lead = %id,
-                    "[coreswift] cross-app tag sync skipped: {} is a reserved test address",
-                    lemail
-                );
-            } else {
-                tokio::spawn(async move {
-                    let mut push = client
-                        .post(&url)
-                        .header("x-internal-key", &internal_sync_key)
-                        .json(&sync_payload)
-                        .timeout(std::time::Duration::from_secs(5));
-                    if let Some(marker) = sync_harness {
-                        push = push.header("x-swift-harness", marker);
-                    }
-                    let _ = push.send().await;
-                });
-            }
         }
     }
 

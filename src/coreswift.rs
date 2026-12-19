@@ -883,6 +883,40 @@ pub async fn push_body_to_coreswift(
     Ok(true)
 }
 
+/// Push a TAG CHANGE (add/remove) to the workspace's CoreSwift contact through the SAME
+/// `/api/external/contacts` door the lead capture uses — never a second writer (David 2026-12-19,
+/// kanban t_1ba76eeb). `lead` carries the identity plus the lead's FULL current tag list (sent as
+/// `tags`); `removed_tags` names the tags taken OFF in this write, sent as the `remove_tags`
+/// contract field so the hub clears them (CoreSwift reconcile, the reverse of its `apply_tags`).
+///
+/// `Ok(false)` = the tenant has no usable CoreSwift credential, or the lead has no identity to
+/// key on — the same two silent no-ops the capture push has, so a workspace that never connected
+/// CoreSwift simply does not sync (the task's "when connected, sync automatically").
+pub async fn push_tag_change_to_coreswift(
+    db: &PgPool,
+    tenant_id: Uuid,
+    lead: LeadPayload,
+    removed_tags: &[String],
+) -> Result<bool, String> {
+    let Some(mut body) = pushable_body(&lead) else {
+        return Ok(false);
+    };
+    if !removed_tags.is_empty() {
+        body.as_object_mut()
+            .expect("lead_body always returns an object")
+            .insert(
+                "remove_tags".into(),
+                Value::Array(
+                    removed_tags
+                        .iter()
+                        .map(|t| Value::String(t.clone()))
+                        .collect(),
+                ),
+            );
+    }
+    push_body_to_coreswift(db, tenant_id, &body).await
+}
+
 // ───────────────────────── affiliate roster sync (2026-12-12) ─────────────────────────
 //
 // A DIFFERENT pipe from the lead sync above. A workspace's lead capture flows to that workspace's

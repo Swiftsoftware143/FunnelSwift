@@ -1,10 +1,8 @@
 use crate::error::AppError;
 use rust_decimal::Decimal;
-use serde_json::{json, Value};
+use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
-
-// reqwest is used for cross-app sync — already in Cargo.toml dependencies
 
 /// Evaluates tag rules when tags change on a lead.
 /// Returns (tags_to_remove, tags_to_add) based on active rules.
@@ -88,6 +86,43 @@ pub const SOLD_TAG_ID: &str = "3b008e4a-dbc8-5558-8762-2e1787ec7c2c";
 pub const QUALIFIED_TAG_ID: &str = "15698a9a-67fe-5bf1-9aac-1dcd7a1ccd9e";
 pub const SOLD_TAG_NAME: &str = "Sold";
 pub const QUALIFIED_TAG_NAME: &str = "Qualified";
+
+/// The shared temperature vocabulary (David 2026-12-19, kanban t_1ba76eeb). Seeded as system tags
+/// by migration 192 and by CoreSwift's matching seed, so the two apps speak the SAME three names
+/// and the standard tags sync 1:1 by name. Ordered HOTTEST FIRST: `hot` > `warm` > `cold`.
+pub const TEMPERATURE_TAGS: [&str; 3] = ["hot", "warm", "cold"];
+
+/// Enforce the temperature rule: a lead carries AT MOST ONE temperature tag.
+///
+/// `hot`, `warm` and `cold` are one axis, not three independent labels. When more than one is
+/// present the HOTTEST wins (`hot` > `warm` > `cold`) and the others are dropped IN THE SAME
+/// WRITE — so tagging a warm lead hot cools nothing and never leaves both on the lead, and a
+/// `warm` tag can never cool a lead that is already hot (first paid deal -> hot).
+///
+/// Matching is case/space-insensitive; the returned names are the EXACT strings dropped, for the
+/// change log and the cross-app `remove_tags` sync.
+pub fn enforce_temperature_exclusivity(tags: &mut Vec<String>) -> Vec<String> {
+    let winner = TEMPERATURE_TAGS
+        .iter()
+        .find(|t| tags.iter().any(|x| x.trim().eq_ignore_ascii_case(t)))
+        .copied();
+    let Some(winner) = winner else {
+        return vec![];
+    };
+    let mut dropped = Vec::new();
+    tags.retain(|x| {
+        let is_temperature = TEMPERATURE_TAGS
+            .iter()
+            .any(|t| x.trim().eq_ignore_ascii_case(t));
+        if is_temperature && !x.trim().eq_ignore_ascii_case(winner) {
+            dropped.push(x.clone());
+            false
+        } else {
+            true
+        }
+    });
+    dropped
+}
 
 /// Is this a tag whose row the APP ITSELF reads — i.e. deleting or renaming it silently switches a
 /// documented behaviour off?
@@ -214,8 +249,11 @@ pub async fn apply_sold_to_tenant_leads(
             continue; // Already has Sold
         }
 
-        // Add Sold tag
+        // Add Sold tag — a paid plan is a first paid deal, so the lead is now HOT, not warm
+        // (David 2026-12-19, kanban t_1ba76eeb). Both are applied here and the temperature rule
+        // below drops any warm/cold in the SAME write.
         current_tags.push(sold_tag_name.clone());
+        current_tags.push("hot".to_string());
 
         // Evaluate tag rules (this will auto-remove Qualified if the rule is active)
         let newly_assigned_ids =
@@ -239,6 +277,10 @@ pub async fn apply_sold_to_tenant_leads(
             }
         }
 
+        // Temperature rule: hot wins over warm/cold — the ones dropped are folded into the change
+        // log and the cross-app `remove_tags` sync below, so CoreSwift cools the same contact.
+        let temperature_drops = enforce_temperature_exclusivity(&mut current_tags);
+
         let tags_json: Value = Value::Array(
             current_tags
                 .iter()
@@ -252,64 +294,63 @@ pub async fn apply_sold_to_tenant_leads(
             .execute(pool)
             .await?;
 
-        // Log changes
+        // Log changes — added is Sold AND hot (a paid plan is a first paid deal -> hot), removed is
+        // the rule-driven removals plus any warm/cold the temperature rule dropped in this write.
+        let added = vec![sold_tag_name.clone(), "hot".to_string()];
+        let mut removed = to_remove.clone();
+        for d in &temperature_drops {
+            if !removed.contains(d) {
+                removed.push(d.clone());
+            }
+        }
         log_tag_change(
             pool,
             tenant_id,
             *lead_id,
-            std::slice::from_ref(&sold_tag_name),
-            &to_remove,
+            &added,
+            &removed,
             "plan_upgrade",
             None,
         )
         .await?;
 
-        // Fire cross-app sync to CoreSwift
-        let cs_url = std::env::var("CORESWIFT_URL").unwrap_or_default();
-        let internal_sync_key = std::env::var("INTERNAL_SYNC_KEY").unwrap_or_default();
-        tracing::info!(
-            "apply_sold: cross-app sync cs_url='{}' key_len={}",
-            cs_url,
-            internal_sync_key.len()
-        );
-        if !cs_url.is_empty() {
-            let lead_info: Option<(String, String, String)> = sqlx::query_as(
-                "SELECT COALESCE(name, ''), COALESCE(email, ''), COALESCE(company, '') FROM leads WHERE id = $1"
+        // Fire cross-app sync to CoreSwift through the CONTACT WRITER (POST /api/external/contacts)
+        // — the same door lead capture uses, never a second writer (David 2026-12-19, kanban
+        // t_1ba76eeb). The lead's full current tag list travels as `tags`; the names this write took
+        // off (warm/cold and rule removals) travel as `remove_tags` so the hub cools the same
+        // contact. Fire-and-forget; `pushable_body` refuses harness-residue addresses.
+        let lead_info: Option<(String, String, String, Option<String>, Option<String>)> =
+            sqlx::query_as(
+                "SELECT COALESCE(name, ''), COALESCE(email, ''), COALESCE(phone, ''), company, source \
+                 FROM leads WHERE id = $1",
             )
             .bind(lead_id)
             .fetch_optional(pool)
             .await
             .unwrap_or(None);
 
-            if let Some((lname, lemail, lcompany)) = lead_info {
-                let sync_payload = json!({
-                    "event": "tag_sync",
-                    "source_app": "funnelswift",
-                    "tenant_id": tenant_id,
-                    "lead": {
-                        "id": lead_id,
-                        "name": lname,
-                        "email": lemail,
-                        "company": lcompany
-                    },
-                    "tags": current_tags,
-                    "added_tags": [sold_tag_name.clone()],
-                    "removed_tags": to_remove,
-                    "triggered_by": "plan_upgrade"
-                });
-
-                let url = format!("{}/api/v1/webhooks/cross-app/tag-sync", cs_url);
-                tokio::spawn(async move {
-                    let client = reqwest::Client::new();
-                    let _ = client
-                        .post(&url)
-                        .header("x-internal-key", &internal_sync_key)
-                        .json(&sync_payload)
-                        .timeout(std::time::Duration::from_secs(5))
-                        .send()
-                        .await;
-                });
-            }
+        if let Some((lname, lemail, lphone, lcompany, lsource)) = lead_info {
+            let payload = crate::coreswift::LeadPayload {
+                email: (!lemail.is_empty()).then_some(lemail),
+                phone: (!lphone.is_empty()).then_some(lphone),
+                name: (!lname.is_empty()).then_some(lname),
+                company: lcompany,
+                tags: current_tags.clone(),
+                source: lsource.filter(|s| !s.trim().is_empty()),
+                list_id: None,
+                fields: Default::default(),
+            };
+            let removed_sync = removed.clone();
+            let db = (*pool).clone();
+            tokio::spawn(async move {
+                let _ = crate::coreswift::push_tag_change_to_coreswift(
+                    &db,
+                    tenant_id,
+                    payload,
+                    &removed_sync,
+                )
+                .await;
+            });
         }
 
         updated_count += 1;
