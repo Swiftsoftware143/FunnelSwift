@@ -1436,11 +1436,11 @@ async fn apply_lead_tags(
     }
 
     // ── TEMPERATURE RULE (David 2026-12-19, kanban t_1ba76eeb) ─────────────────────────────────
-    // A lead carries AT MOST ONE temperature tag: hot, warm and cold are one axis, not three
-    // labels. Applying one drops the others IN THE SAME WRITE, and the hottest present wins
-    // (hot > warm > cold) — so tagging a warm lead hot never leaves both, and a warm tag can never
-    // cool a lead that is already hot. The dropped names fold into `removed_tags` below, so the
-    // cross-app sync tells CoreSwift to cool the same contact.
+    // A lead carries AT MOST ONE temperature tag: hot and warm are one axis, not two labels, and
+    // WARM IS THE DEFAULT (a lead not tagged hot is warm). Applying one drops the other IN THE SAME
+    // WRITE, and the hottest present wins (hot > warm) — so tagging a warm lead hot never leaves
+    // both, and a warm tag can never cool a lead that is already hot. The dropped names fold into
+    // `removed_tags` below, so the cross-app sync tells CoreSwift to cool the same contact.
     let temperature_drops = crate::tag_logic::enforce_temperature_exclusivity(&mut current_tags);
 
     let tags_json: serde_json::Value = serde_json::Value::Array(

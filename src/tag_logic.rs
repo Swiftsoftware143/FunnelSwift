@@ -87,17 +87,20 @@ pub const QUALIFIED_TAG_ID: &str = "15698a9a-67fe-5bf1-9aac-1dcd7a1ccd9e";
 pub const SOLD_TAG_NAME: &str = "Sold";
 pub const QUALIFIED_TAG_NAME: &str = "Qualified";
 
-/// The shared temperature vocabulary (David 2026-12-19, kanban t_1ba76eeb). Seeded as system tags
-/// by migration 192 and by CoreSwift's matching seed, so the two apps speak the SAME three names
-/// and the standard tags sync 1:1 by name. Ordered HOTTEST FIRST: `hot` > `warm` > `cold`.
-pub const TEMPERATURE_TAGS: [&str; 3] = ["hot", "warm", "cold"];
+/// The shared temperature vocabulary. Seeded as system tags by migration 192, so the two apps
+/// speak the SAME names and the standard tags sync 1:1 by name. WARM IS THE DEFAULT and `hot` is
+/// the one temperature tag a lead carries — the word `cold` is retired (David 2026-12-20: "the
+/// software is for warm and hot leads; if it's not tagged for hot then it's automatically warm").
+/// Ordered HOTTEST FIRST: `hot` > `warm`.
+pub const TEMPERATURE_TAGS: [&str; 2] = ["hot", "warm"];
 
 /// Enforce the temperature rule: a lead carries AT MOST ONE temperature tag.
 ///
-/// `hot`, `warm` and `cold` are one axis, not three independent labels. When more than one is
-/// present the HOTTEST wins (`hot` > `warm` > `cold`) and the others are dropped IN THE SAME
-/// WRITE — so tagging a warm lead hot cools nothing and never leaves both on the lead, and a
-/// `warm` tag can never cool a lead that is already hot (first paid deal -> hot).
+/// `hot` and `warm` are one axis, not two independent labels. WARM IS THE DEFAULT — a lead that
+/// is not tagged `hot` is warm. When both are present the HOTTEST wins (`hot` > `warm`) and the
+/// cooler is dropped IN THE SAME WRITE — so tagging a warm lead hot cools nothing and never leaves
+/// both on the lead, and a `warm` tag can never cool a lead that is already hot (first paid deal
+/// -> hot). The retired word `cold` is not a temperature tag at all, so it neither wins nor drops.
 ///
 /// Matching is case/space-insensitive; the returned names are the EXACT strings dropped, for the
 /// change log and the cross-app `remove_tags` sync.
@@ -251,7 +254,7 @@ pub async fn apply_sold_to_tenant_leads(
 
         // Add Sold tag — a paid plan is a first paid deal, so the lead is now HOT, not warm
         // (David 2026-12-19, kanban t_1ba76eeb). Both are applied here and the temperature rule
-        // below drops any warm/cold in the SAME write.
+        // below drops any warm in the SAME write.
         current_tags.push(sold_tag_name.clone());
         current_tags.push("hot".to_string());
 
@@ -277,7 +280,7 @@ pub async fn apply_sold_to_tenant_leads(
             }
         }
 
-        // Temperature rule: hot wins over warm/cold — the ones dropped are folded into the change
+        // Temperature rule: hot wins over warm — the ones dropped are folded into the change
         // log and the cross-app `remove_tags` sync below, so CoreSwift cools the same contact.
         let temperature_drops = enforce_temperature_exclusivity(&mut current_tags);
 
@@ -295,7 +298,7 @@ pub async fn apply_sold_to_tenant_leads(
             .await?;
 
         // Log changes — added is Sold AND hot (a paid plan is a first paid deal -> hot), removed is
-        // the rule-driven removals plus any warm/cold the temperature rule dropped in this write.
+        // the rule-driven removals plus any warm the temperature rule dropped in this write.
         let added = vec![sold_tag_name.clone(), "hot".to_string()];
         let mut removed = to_remove.clone();
         for d in &temperature_drops {
@@ -317,7 +320,7 @@ pub async fn apply_sold_to_tenant_leads(
         // Fire cross-app sync to CoreSwift through the CONTACT WRITER (POST /api/external/contacts)
         // — the same door lead capture uses, never a second writer (David 2026-12-19, kanban
         // t_1ba76eeb). The lead's full current tag list travels as `tags`; the names this write took
-        // off (warm/cold and rule removals) travel as `remove_tags` so the hub cools the same
+        // off (warm and rule removals) travel as `remove_tags` so the hub cools the same
         // contact. Fire-and-forget; `pushable_body` refuses harness-residue addresses.
         let lead_info: Option<(String, String, String, Option<String>, Option<String>)> =
             sqlx::query_as(
