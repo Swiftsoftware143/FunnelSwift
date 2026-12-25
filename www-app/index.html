@@ -470,6 +470,7 @@ html[data-theme="dark"] [style*="border-left:3px"]{border-left-color:#818cf8!imp
      `renderCheckoutReturn()` instead of the dashboard. -->
 <script src="/checkout-return.js?v=20261015c"></script>
 <script src="/core.js?v=20261215nav"></script>
+<script src="/modules/support-chat.min.js?v=2aba218d94"></script>
 <script src="/shell-brand.js?v=20261205u"></script>
 <script src="/modules/dashboard.min.js?v=20261205u"></script>
 <script src="/modules/campaigns.min.js?v=20261205u"></script>
@@ -840,7 +841,10 @@ window.appGuidePages = {
 
   function syncVisibility() {
     ensureMounted();
-    fab.style.display = token() ? 'flex' : 'none';
+    // One corner, one button (2026-12-25): the in-app support chat bubble (support-chat.js) owns
+    // the floating slot while a session is live. Send feedback stays reachable from Settings.
+    var chat = document.getElementById('funnelswift-support-chat');
+    fab.style.display = (token() && !chat) ? 'flex' : 'none';
   }
 
   // Every console in this fleet re-renders `document.body` at boot (the SPA paints its shell

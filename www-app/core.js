@@ -477,6 +477,9 @@ else if(T){
       if(want && want!=="dashboard" && TI[want]){try{history.replaceState({},"","/app");}catch(e){}S(want);}
       else{S("dashboard");}
       affBanner();   // David: banner the user can X out of, back on next login
+      /* One corner, one button (2026-12-25): the in-app support chat bubble (support-chat.js)
+         owns the floating slot while a session is live, above the guide/help buttons. */
+      fsSupportChatLoad();
     }
   });
 }else{
