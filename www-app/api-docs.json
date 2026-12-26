@@ -15,7 +15,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Your workspace API key (Settings \u2192 API keys). Never share it."
+        "description": "Your workspace API key \u2014 create or rotate it in the console under API keys. Never share it."
       }
     }
   },
@@ -34,11 +34,7 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
+        "security": []
       }
     },
     "/admin/plans": {
@@ -55,18 +51,14 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
+        "security": []
       }
     },
     "/api/health": {
       "get": {
         "summary": "GET /api/health",
         "tags": [
-          "Other"
+          "Public & system"
         ],
         "responses": {
           "200": {
@@ -76,11 +68,7 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
+        "security": []
       }
     },
     "/api/personal-api-keys": {
@@ -116,6 +104,25 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "account_id": {
+                    "type": "string",
+                    "description": "Platform admins only: mint into ANOTHER account (`tenants.id`). A customer sending this is refused 403 rather than silently ignored \u2014 a typo must never mint a credential elsewhere."
+                  }
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -137,6 +144,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -158,6 +175,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -179,18 +206,80 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
           }
         ]
+      }
+    },
+    "/api/public/consent/withdraw/{token}": {
+      "get": {
+        "summary": "GET /api/public/consent/withdraw/{token}",
+        "tags": [
+          "Public & system"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": []
+      },
+      "post": {
+        "summary": "POST /api/public/consent/withdraw/{token}",
+        "tags": [
+          "Public & system"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": []
       }
     },
     "/api/public/playbook-events/{token}": {
       "post": {
         "summary": "POST /api/public/playbook-events/{token}",
         "tags": [
-          "Analytics"
+          "Public & system"
         ],
         "responses": {
           "200": {
@@ -200,18 +289,36 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "security": []
       }
     },
     "/api/public/unsubscribe/{token}": {
       "get": {
         "summary": "GET /api/public/unsubscribe/{token}",
         "tags": [
-          "Other"
+          "Public & system"
         ],
         "responses": {
           "200": {
@@ -221,16 +328,22 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "security": []
       },
       "post": {
         "summary": "POST /api/public/unsubscribe/{token}",
         "tags": [
-          "Other"
+          "Public & system"
         ],
         "responses": {
           "200": {
@@ -240,1086 +353,22 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "security": []
       }
     },
     "/api/v1/account/export": {
       "get": {
         "summary": "GET /api/v1/account/export",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/email-config": {
-      "get": {
-        "summary": "GET /api/v1/admin/email-config",
-        "tags": [
-          "Email"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "post": {
-        "summary": "POST /api/v1/admin/email-config",
-        "tags": [
-          "Email"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/email-config/test": {
-      "post": {
-        "summary": "POST /api/v1/admin/email-config/test",
-        "tags": [
-          "Email"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/email-log": {
-      "get": {
-        "summary": "GET /api/v1/admin/email-log",
-        "tags": [
-          "Email"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/email-log/send-reset": {
-      "post": {
-        "summary": "POST /api/v1/admin/email-log/send-reset",
-        "tags": [
-          "Email"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/email-templates": {
-      "get": {
-        "summary": "GET /api/v1/admin/email-templates",
-        "tags": [
-          "Cards & pages"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "post": {
-        "summary": "POST /api/v1/admin/email-templates",
-        "tags": [
-          "Cards & pages"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/email-templates/types": {
-      "get": {
-        "summary": "GET /api/v1/admin/email-templates/types",
-        "tags": [
-          "Cards & pages"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/email-templates/{id}": {
-      "delete": {
-        "summary": "DELETE /api/v1/admin/email-templates/{id}",
-        "tags": [
-          "Cards & pages"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "get": {
-        "summary": "GET /api/v1/admin/email-templates/{id}",
-        "tags": [
-          "Cards & pages"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "put": {
-        "summary": "PUT /api/v1/admin/email-templates/{id}",
-        "tags": [
-          "Cards & pages"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/impersonate": {
-      "post": {
-        "summary": "POST /api/v1/admin/impersonate",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/kinetic-cards": {
-      "get": {
-        "summary": "GET /api/v1/admin/kinetic-cards",
-        "tags": [
-          "Cards & pages"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/mobile-interest": {
-      "get": {
-        "summary": "GET /api/v1/admin/mobile-interest",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/plan-requests": {
-      "get": {
-        "summary": "GET /api/v1/admin/plan-requests",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/plan-requests/{id}": {
-      "put": {
-        "summary": "PUT /api/v1/admin/plan-requests/{id}",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/plans": {
-      "get": {
-        "summary": "GET /api/v1/admin/plans",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "post": {
-        "summary": "POST /api/v1/admin/plans",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/plans/assign": {
-      "post": {
-        "summary": "POST /api/v1/admin/plans/assign",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/plans/entitlement": {
-      "put": {
-        "summary": "PUT /api/v1/admin/plans/entitlement",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/plans/grant-top-tier": {
-      "post": {
-        "summary": "POST /api/v1/admin/plans/grant-top-tier",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/plans/payment-pages/check": {
-      "post": {
-        "summary": "POST /api/v1/admin/plans/payment-pages/check",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/plans/registry": {
-      "get": {
-        "summary": "GET /api/v1/admin/plans/registry",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/plans/{id}": {
-      "delete": {
-        "summary": "DELETE /api/v1/admin/plans/{id}",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "get": {
-        "summary": "GET /api/v1/admin/plans/{id}",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "put": {
-        "summary": "PUT /api/v1/admin/plans/{id}",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/plans/{id}/features": {
-      "put": {
-        "summary": "PUT /api/v1/admin/plans/{id}/features",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/plans/{id}/listing": {
-      "put": {
-        "summary": "PUT /api/v1/admin/plans/{id}/listing",
-        "tags": [
-          "Billing & plans"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/plans/{id}/templates": {
-      "get": {
-        "summary": "GET /api/v1/admin/plans/{id}/templates",
-        "tags": [
-          "Cards & pages"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "put": {
-        "summary": "PUT /api/v1/admin/plans/{id}/templates",
-        "tags": [
-          "Cards & pages"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/platform-settings": {
-      "get": {
-        "summary": "GET /api/v1/admin/platform-settings",
-        "tags": [
-          "Leads"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "put": {
-        "summary": "PUT /api/v1/admin/platform-settings",
-        "tags": [
-          "Leads"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/portfolio-sync": {
-      "post": {
-        "summary": "POST /api/v1/admin/portfolio-sync",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/provisioning-log": {
-      "get": {
-        "summary": "GET /api/v1/admin/provisioning-log",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/site": {
-      "get": {
-        "summary": "GET /api/v1/admin/site",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "put": {
-        "summary": "PUT /api/v1/admin/site",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/sites": {
-      "get": {
-        "summary": "GET /api/v1/admin/sites",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/sites/{slug}": {
-      "get": {
-        "summary": "GET /api/v1/admin/sites/{slug}",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "put": {
-        "summary": "PUT /api/v1/admin/sites/{slug}",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/stats": {
-      "get": {
-        "summary": "GET /api/v1/admin/stats",
-        "tags": [
-          "Analytics"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/stop-impersonation": {
-      "post": {
-        "summary": "POST /api/v1/admin/stop-impersonation",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/support-requests": {
-      "get": {
-        "summary": "GET /api/v1/admin/support-requests",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/support-requests/{id}": {
-      "put": {
-        "summary": "PUT /api/v1/admin/support-requests/{id}",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/system-tags": {
-      "get": {
-        "summary": "GET /api/v1/admin/system-tags",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/tag-groups": {
-      "get": {
-        "summary": "GET /api/v1/admin/tag-groups",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/tenants/{id}/feature-override": {
-      "post": {
-        "summary": "POST /api/v1/admin/tenants/{id}/feature-override",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/tenants/{id}/feature-overrides": {
-      "get": {
-        "summary": "GET /api/v1/admin/tenants/{id}/feature-overrides",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/tenants/{id}/users": {
-      "post": {
-        "summary": "POST /api/v1/admin/tenants/{id}/users",
-        "tags": [
-          "Team & keys"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/users": {
-      "post": {
-        "summary": "POST /api/v1/admin/users",
-        "tags": [
-          "Team & keys"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/users/{id}": {
-      "delete": {
-        "summary": "DELETE /api/v1/admin/users/{id}",
-        "tags": [
-          "Team & keys"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/users/{id}/resend-credentials": {
-      "post": {
-        "summary": "POST /api/v1/admin/users/{id}/resend-credentials",
-        "tags": [
-          "Team & keys"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/users/{id}/role": {
-      "post": {
-        "summary": "POST /api/v1/admin/users/{id}/role",
         "tags": [
           "Team & keys"
         ],
@@ -1392,6 +441,21 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -1413,6 +477,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -1434,6 +508,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -1455,6 +539,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -1516,11 +610,17 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "security": []
       }
     },
     "/api/v1/auth/close-account": {
@@ -1537,6 +637,29 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  },
+                  "confirm": {
+                    "type": "string",
+                    "description": "The word the console asks them to type. Judged HERE as well as in the browser, so a bare API call cannot close an account with one careless request."
+                  }
+                },
+                "required": [
+                  "password",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -1548,7 +671,7 @@
       "post": {
         "summary": "POST /api/v1/auth/email-change",
         "tags": [
-          "Email"
+          "Team & keys"
         ],
         "responses": {
           "200": {
@@ -1556,6 +679,24 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "new_email": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "new_email"
+                ]
+              }
+            }
           }
         },
         "security": [
@@ -1569,7 +710,7 @@
       "post": {
         "summary": "POST /api/v1/auth/email-change/confirm",
         "tags": [
-          "Email"
+          "Team & keys"
         ],
         "responses": {
           "200": {
@@ -1579,11 +720,25 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ]
+              }
+            }
           }
-        ]
+        },
+        "security": []
       }
     },
     "/api/v1/auth/erase-data": {
@@ -1598,6 +753,29 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  },
+                  "confirm": {
+                    "type": "string",
+                    "description": "The literal word `DELETE`, judged HERE as well as in the browser (fleet standard \u00a77): a bare POST that skips the dialog cannot skip the word."
+                  }
+                },
+                "required": [
+                  "password",
+                  "confirm"
+                ]
+              }
+            }
           }
         },
         "security": [
@@ -1621,11 +799,25 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "email"
+                ]
+              }
+            }
           }
-        ]
+        },
+        "security": []
       }
     },
     "/api/v1/auth/initial-password": {
@@ -1640,6 +832,24 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "password"
+                ]
+              }
+            }
           }
         },
         "security": [
@@ -1663,18 +873,36 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "email",
+                  "password"
+                ]
+              }
+            }
           }
-        ]
+        },
+        "security": []
       }
     },
     "/api/v1/auth/logout-all": {
       "post": {
         "summary": "POST /api/v1/auth/logout-all",
         "tags": [
-          "Domains & branding"
+          "Team & keys"
         ],
         "responses": {
           "200": {
@@ -1726,6 +954,28 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "current_password": {
+                    "type": "string"
+                  },
+                  "new_password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "current_password",
+                  "new_password"
+                ]
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -1745,6 +995,28 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  },
+                  "company": {
+                    "type": "string",
+                    "description": "The Company the profile screen collects. Nothing else in the product writes it (signup is NAME + EMAIL only), so this is its only writer."
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1768,11 +1040,40 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "description": "OPTIONAL: the fleet's signup model is NAME + EMAIL only, and the four sibling apps mint a password when this is absent (kanban cron 2026-10-27). This door used to require it, so an integration or the native app's fallback posting the documented shape was refused 422 \"Enter your password.\" while /api/v1/auth/signup the same second answered 201. Absent or empty now mints one and mails it; a SUPPLIED password keeps the 6-character policy below."
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "tenant_name": {
+                    "type": "string"
+                  },
+                  "plan_slug": {
+                    "type": "string",
+                    "description": "The plan/product the visitor picked before signing up.  The public signup page forwards it as `plan` (`/signup.html?plan=kinetic-pro` \u2014 the pricing cards have carried the slug since 2026-10-21), while API callers have always used `plan_slug`. BOTH names are accepted here, because a field that only one of the two callers can fill is a field that silently does nothing: measured live 2026-10-21, the page posted `plan: \"kinetic-pro\"` and this struct ignored it, so `register` seated the visitor on the Capture free tier while the page had just told them they picked Kinetic."
+                  }
+                },
+                "required": [
+                  "email",
+                  "name"
+                ]
+              }
+            }
           }
-        ]
+        },
+        "security": []
       }
     },
     "/api/v1/auth/reset-password": {
@@ -1789,11 +1090,29 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  },
+                  "new_password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token",
+                  "new_password"
+                ]
+              }
+            }
           }
-        ]
+        },
+        "security": []
       }
     },
     "/api/v1/auth/signup": {
@@ -1810,18 +1129,26 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
+                "additionalProperties": true
+              }
+            }
           }
-        ]
+        },
+        "security": []
       }
     },
     "/api/v1/available-providers": {
       "get": {
         "summary": "GET /api/v1/available-providers",
         "tags": [
-          "Other"
+          "Team & keys"
         ],
         "responses": {
           "200": {
@@ -1852,11 +1179,17 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "tenant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "security": []
       }
     },
     "/api/v1/bulk/leads": {
@@ -1871,6 +1204,27 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
           }
         },
         "security": [
@@ -1894,6 +1248,27 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -1915,6 +1290,27 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -1926,7 +1322,7 @@
       "get": {
         "summary": "GET /api/v1/campaigns",
         "tags": [
-          "Other"
+          "Campaigns & sequences"
         ],
         "responses": {
           "200": {
@@ -1945,7 +1341,7 @@
       "post": {
         "summary": "POST /api/v1/campaigns",
         "tags": [
-          "Other"
+          "Campaigns & sequences"
         ],
         "responses": {
           "200": {
@@ -1953,6 +1349,33 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "campaign_type": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
           }
         },
         "security": [
@@ -1966,7 +1389,7 @@
       "delete": {
         "summary": "DELETE /api/v1/campaigns/{id}",
         "tags": [
-          "Other"
+          "Campaigns & sequences"
         ],
         "responses": {
           "200": {
@@ -1976,6 +1399,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -1985,7 +1418,7 @@
       "get": {
         "summary": "GET /api/v1/campaigns/{id}",
         "tags": [
-          "Other"
+          "Campaigns & sequences"
         ],
         "responses": {
           "200": {
@@ -1995,6 +1428,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -2004,7 +1447,7 @@
       "put": {
         "summary": "PUT /api/v1/campaigns/{id}",
         "tags": [
-          "Other"
+          "Campaigns & sequences"
         ],
         "responses": {
           "200": {
@@ -2012,6 +1455,40 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "campaign_type": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2035,6 +1512,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -2056,6 +1543,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -2077,6 +1574,43 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "utm_source": {
+                    "type": "string"
+                  },
+                  "utm_medium": {
+                    "type": "string"
+                  },
+                  "utm_campaign": {
+                    "type": "string"
+                  },
+                  "utm_content": {
+                    "type": "string"
+                  },
+                  "utm_term": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -2088,7 +1622,7 @@
       "get": {
         "summary": "GET /api/v1/dashboard/activity",
         "tags": [
-          "Other"
+          "Analytics"
         ],
         "responses": {
           "200": {
@@ -2130,7 +1664,7 @@
       "get": {
         "summary": "GET /api/v1/funnels",
         "tags": [
-          "Other"
+          "Cards & pages"
         ],
         "responses": {
           "200": {
@@ -2149,7 +1683,7 @@
       "post": {
         "summary": "POST /api/v1/funnels",
         "tags": [
-          "Other"
+          "Cards & pages"
         ],
         "responses": {
           "200": {
@@ -2157,6 +1691,21 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "ask_phone": {},
+                  "name": {}
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2170,7 +1719,7 @@
       "delete": {
         "summary": "DELETE /api/v1/funnels/{id}",
         "tags": [
-          "Other"
+          "Cards & pages"
         ],
         "responses": {
           "200": {
@@ -2180,6 +1729,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -2189,7 +1748,7 @@
       "get": {
         "summary": "GET /api/v1/funnels/{id}",
         "tags": [
-          "Other"
+          "Cards & pages"
         ],
         "responses": {
           "200": {
@@ -2199,6 +1758,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -2208,7 +1777,7 @@
       "put": {
         "summary": "PUT /api/v1/funnels/{id}",
         "tags": [
-          "Other"
+          "Cards & pages"
         ],
         "responses": {
           "200": {
@@ -2216,6 +1785,37 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "name": {},
+                  "is_active": {},
+                  "ask_phone": {},
+                  "password": {},
+                  "consent_required": {},
+                  "age_gate_type": {},
+                  "age_gate_message": {},
+                  "consent_decline_redirect": {}
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2229,7 +1829,7 @@
       "post": {
         "summary": "POST /api/v1/funnels/{id}/duplicate",
         "tags": [
-          "Other"
+          "Cards & pages"
         ],
         "responses": {
           "200": {
@@ -2239,6 +1839,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -2246,11 +1856,57 @@
         ]
       }
     },
+    "/api/v1/funnels/{id}/gate": {
+      "post": {
+        "summary": "POST /api/v1/funnels/{id}/gate",
+        "tags": [
+          "Cards & pages"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "gate": {
+                    "type": "string"
+                  },
+                  "decision": {
+                    "type": "string",
+                    "description": "\"accepted\" (the confirm button) or \"declined\" (the No-thanks button). Absent means accepted, which keeps every already-shipped gate page working."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
     "/api/v1/health": {
       "get": {
         "summary": "GET /api/v1/health",
         "tags": [
-          "Other"
+          "Public & system"
         ],
         "responses": {
           "200": {
@@ -2319,6 +1975,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -2393,7 +2059,7 @@
       "get": {
         "summary": "GET /api/v1/integrations/coreswift/events",
         "tags": [
-          "Analytics"
+          "Webhooks & integrations"
         ],
         "responses": {
           "200": {
@@ -2464,6 +2130,18 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -2483,6 +2161,27 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "fields": {},
+                  "tags": {},
+                  "email": {},
+                  "phone": {},
+                  "name": {},
+                  "first_name": {},
+                  "company": {},
+                  "list_id": {}
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2527,6 +2226,18 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -2538,28 +2249,7 @@
       "get": {
         "summary": "GET /api/v1/integrations/workflowswift/events",
         "tags": [
-          "Analytics"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/internal/portfolio-sync": {
-      "post": {
-        "summary": "POST /api/v1/internal/portfolio-sync",
-        "tags": [
-          "Other"
+          "Webhooks & integrations"
         ],
         "responses": {
           "200": {
@@ -2590,7 +2280,92 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/kinetic/block-images": {
+      "post": {
+        "summary": "POST /api/v1/kinetic/block-images",
+        "tags": [
+          "Cards & pages"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "width",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Intrinsic width in pixels (the ORIGINAL call only)."
+          },
+          {
+            "name": "height",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Intrinsic height in pixels (the ORIGINAL call only)."
+          },
+          {
+            "name": "of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The image a smaller copy belongs to (the VARIANT call only)."
+          },
+          {
+            "name": "w",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Which width this copy is (the VARIANT call only)."
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/kinetic/block-palette": {
+      "get": {
+        "summary": "GET /api/v1/kinetic/block-palette",
+        "tags": [
+          "Cards & pages"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/buttons/{id}": {
@@ -2607,7 +2382,21 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/cards": {
@@ -2624,7 +2413,37 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "type_",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "post": {
         "summary": "POST /api/v1/kinetic/cards",
@@ -2639,7 +2458,81 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "title": {},
+                  "slug": {},
+                  "bio": {},
+                  "bg_color": {},
+                  "accent_color": {},
+                  "text_color": {},
+                  "button_bg_color": {},
+                  "sub_color": {},
+                  "button_text_color": {},
+                  "btn_color": {},
+                  "type": {},
+                  "card_type": {},
+                  "template_type": {},
+                  "tagline": {},
+                  "meta_description": {},
+                  "avatar_url": {},
+                  "seo_title": {},
+                  "seo_description": {},
+                  "seo_image": {},
+                  "seo_noindex": {},
+                  "seo_keywords": {},
+                  "header_code": {},
+                  "footer_code": {},
+                  "body_code": {},
+                  "social_links": {},
+                  "theme_slug": {},
+                  "theme": {},
+                  "video_provider": {},
+                  "video_id": {},
+                  "scheme": {},
+                  "base_color": {},
+                  "gradient_type": {},
+                  "gradient_from": {},
+                  "gradient_to": {},
+                  "pattern": {},
+                  "motion": {}
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/kinetic/cards/availability": {
+      "get": {
+        "summary": "GET /api/v1/kinetic/cards/availability",
+        "tags": [
+          "Cards & pages"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/cards/{id}": {
@@ -2656,7 +2549,21 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "put": {
         "summary": "PUT /api/v1/kinetic/cards/{id}",
@@ -2671,7 +2578,72 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "seo_noindex": {},
+                  "cookie_banner_enabled": {},
+                  "cookie_banner_privacy_url": {},
+                  "video_provider": {},
+                  "is_active": {},
+                  "scheme": {},
+                  "base_color": {},
+                  "gradient_type": {},
+                  "gradient_from": {},
+                  "gradient_to": {},
+                  "pattern": {},
+                  "motion": {},
+                  "slug": {},
+                  "theme": {},
+                  "theme_slug": {},
+                  "template_type": {},
+                  "type": {},
+                  "card_type": {},
+                  "bio": {},
+                  "tagline": {},
+                  "meta_description": {},
+                  "seo_title": {},
+                  "seo_description": {},
+                  "seo_image": {},
+                  "seo_keywords": {},
+                  "header_code": {},
+                  "footer_code": {},
+                  "body_code": {},
+                  "video_id": {},
+                  "bg_color": {},
+                  "accent_color": {},
+                  "text_color": {},
+                  "button_bg_color": {},
+                  "sub_color": {},
+                  "button_text_color": {},
+                  "btn_color": {},
+                  "title": {},
+                  "avatar_url": {}
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/cards/{id}/buttons": {
@@ -2688,7 +2660,21 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "post": {
         "summary": "POST /api/v1/kinetic/cards/{id}/buttons",
@@ -2703,7 +2689,39 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "label": {},
+                  "url": {},
+                  "destination_url": {},
+                  "action_type": {},
+                  "sort_order": {}
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/cards/{id}/gate": {
@@ -2718,6 +2736,35 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "gate": {
+                    "type": "string"
+                  },
+                  "decision": {
+                    "type": "string",
+                    "description": "\"accepted\" (the confirm button) or \"declined\" (the No-thanks button). Absent means accepted, which keeps every already-shipped gate page working."
+                  }
+                }
+              }
+            }
           }
         },
         "security": []
@@ -2737,7 +2784,33 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/cards/{id}/palette": {
@@ -2754,7 +2827,37 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "base": {},
+                  "mode": {},
+                  "gradient_type": {}
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/cards/{id}/password": {
@@ -2771,7 +2874,35 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "password": {}
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/custom-domain": {
@@ -2788,7 +2919,11 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "put": {
         "summary": "PUT /api/v1/kinetic/custom-domain",
@@ -2803,7 +2938,25 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "custom_domain": {}
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/custom-domain/verify": {
@@ -2820,7 +2973,32 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/kinetic/destinations": {
+      "get": {
+        "summary": "GET /api/v1/kinetic/destinations",
+        "tags": [
+          "Cards & pages"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/metrics": {
@@ -2837,7 +3015,11 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/preview-blocks": {
@@ -2854,7 +3036,41 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "blocks": {
+                    "type": "object"
+                  },
+                  "accent": {
+                    "type": "string"
+                  },
+                  "card_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "slug": {
+                    "type": "string",
+                    "description": "The card's slug, so the previewed form posts to the SAME path the public page uses."
+                  },
+                  "template_type": {
+                    "type": "string",
+                    "description": "The page type being previewed (`business_card` draws a lead form as the pop-up whatever the block says). Absent means \"look it up from `card_id`\", which is what the editor sends."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/qr": {
@@ -2871,7 +3087,11 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "post": {
         "summary": "POST /api/v1/kinetic/qr",
@@ -2886,7 +3106,28 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "funnel_id": {},
+                  "title": {},
+                  "name": {},
+                  "card_id": {}
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/qr/{id}": {
@@ -2903,7 +3144,21 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "put": {
         "summary": "PUT /api/v1/kinetic/qr/{id}",
@@ -2918,7 +3173,37 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "name": {},
+                  "title": {},
+                  "is_active": {}
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/qr/{id}/png": {
@@ -2935,6 +3220,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": []
       }
     },
@@ -2952,6 +3247,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": []
       }
     },
@@ -2969,7 +3274,11 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "put": {
         "summary": "PUT /api/v1/kinetic/site-meta",
@@ -2984,7 +3293,23 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/subdomain": {
@@ -3001,7 +3326,11 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "put": {
         "summary": "PUT /api/v1/kinetic/subdomain",
@@ -3016,7 +3345,25 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "subdomain": {}
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/subdomain/availability": {
@@ -3033,7 +3380,11 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/templates": {
@@ -3050,7 +3401,11 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/kinetic/themes": {
@@ -3067,7 +3422,11 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/leads": {
@@ -3084,7 +3443,79 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "stage",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "funnel_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "affiliate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "LEAD BANK (kanban t_c9efd489): `affiliate=true` shows only leads who are affiliates, `false` only non-affiliates, absent = all."
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "LEAD BANK (kanban t_c9efd489): a tag NAME (the \"interest\"). Only leads carrying that name in `leads.tags` are returned."
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "post": {
         "summary": "POST /api/v1/leads",
@@ -3099,7 +3530,80 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "first_name": {
+                    "type": "string"
+                  },
+                  "last_name": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "phone": {
+                    "type": "string"
+                  },
+                  "company": {
+                    "type": "string"
+                  },
+                  "website": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "stage": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "notes": {
+                    "type": "string"
+                  },
+                  "assigned_to": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "score": {
+                    "type": "integer"
+                  },
+                  "custom_fields": {
+                    "type": "object"
+                  },
+                  "tag_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "kanban t_d4ce013c. The served lead form's tag picker collects the picked tags BY ID (`www-app/index.html` `SL()`: `document.querySelectorAll(\".ts[data-tid]\")` -> `tag_ids`), so that is the key the write path has to bind. It was accepted by NEITHER lead route and nothing denies unknown fields, so serde dropped it silently: the picker offered the system tags (GET /api/v1/tags), the save answered 201, and the tags were never stored. `create_lead` now resolves these ids to names with the same predicate `POST /api/v1/leads/:id/tags` uses (`tenant_id = $1 OR is_system = true`, the 669a2a7 fix) and runs them through the one `apply_lead_tags`, inside the same request \u2014 no second round trip."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/leads/export": {
@@ -3116,7 +3620,30 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The Leads screen's search box. Without it the operator searched the table, pressed Export, and got every lead in the workspace \u2014 a file that does not match the rows in front of them."
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/leads/import": {
@@ -3133,7 +3660,34 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "csv": {
+                    "type": "string",
+                    "description": "The CSV text exactly as the file holds it (the console reads the file and posts its text)."
+                  },
+                  "source": {
+                    "type": "string",
+                    "description": "Applies to every imported row when given; otherwise the file's own `Source` column, else `import`."
+                  }
+                },
+                "required": [
+                  "csv"
+                ]
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/leads/linkedin-lookup": {
@@ -3150,7 +3704,27 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "url": {},
+                  "profile_url": {},
+                  "name": {}
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/leads/{id}": {
@@ -3167,7 +3741,21 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "get": {
         "summary": "GET /api/v1/leads/{id}",
@@ -3182,7 +3770,21 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "put": {
         "summary": "PUT /api/v1/leads/{id}",
@@ -3197,7 +3799,90 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "first_name": {
+                    "type": "string"
+                  },
+                  "last_name": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "phone": {
+                    "type": "string"
+                  },
+                  "company": {
+                    "type": "string"
+                  },
+                  "website": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "stage": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "notes": {
+                    "type": "string"
+                  },
+                  "assigned_to": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "score": {
+                    "type": "integer"
+                  },
+                  "custom_fields": {
+                    "type": "object"
+                  },
+                  "tag_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "kanban t_d4ce013c \u2014 the update half of the same defect on `CreateLeadRequest::tag_ids`: the served Edit modal posts `tag_ids` (the ids the picker collected) on PUT /api/v1/leads/:id and the key was silently dropped, so the save answered 200 with the tags unchanged. `update_lead` resolves these ids to names and runs them through the ONE `apply_lead_tags` (the function `POST /api/v1/leads/:id/tags` is made of), after its own UPDATE \u2014 which on this path rebinds the STORED `tags` value (the modal sends no `tags`), so `apply_lead_tags` stays the single semantic writer of a new tag list for this route."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/leads/{id}/assign": {
@@ -3214,7 +3899,38 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "assigned_to": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The teammate who now owns the lead, or `null` to put it back in the shared pool.  Optional since the owner picker (cron 2026-10-21): the route could only ever SET an owner and nothing in the console called it, so `leads.assigned_to` was a column no human could write. A picker needs both directions \u2014 handing a lead back is the same decision as handing it over."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/leads/{id}/provisioning": {
@@ -3231,7 +3947,21 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/leads/{id}/stage": {
@@ -3248,7 +3978,39 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "stage": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "stage"
+                ]
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/leads/{id}/status": {
@@ -3265,7 +4027,39 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status"
+                ]
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/leads/{id}/tags": {
@@ -3282,7 +4076,121 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Tag NAMES to put ON the lead (merged into the stored list; nothing is removed)."
+                  },
+                  "remove": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Tag NAMES to take OFF the lead \u2014 the removal arm (kanban t_769b93ba).  This is the one thing the app never had: the picker could only ADD, so an operator who tagged a lead with the wrong system tag could not undo it in-app, and a product-linked system tag writes a pending `affiliate_commissions` row (`attribute_affiliate_on_tags`) \u2014 a mis-tag was also a mis-attribution nothing could retract. Names are matched exactly against the lead's OWN stored list (that is how `leads.tags` stores tags) and scoped to the caller's tenant; a name that is not on the lead is a no-op. An explicit removal WINS over a re-add of the same name in one request (see `apply_lead_tags`), and a tag RULE re-adding it still wins over the removal \u2014 the rule engine runs after this arm."
+                  },
+                  "triggered_by": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/legal-library": {
+      "get": {
+        "summary": "GET /api/v1/legal-library",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "PUT /api/v1/legal-library",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "doc_key": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  },
+                  "ack_line": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "description": "\"account\" (admin/owner only, the default) or \"user\" (the caller's own override)."
+                  }
+                },
+                "required": [
+                  "doc_key"
+                ]
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/me/usage": {
@@ -3306,74 +4214,11 @@
         ]
       }
     },
-    "/api/v1/mobile-notify": {
-      "post": {
-        "summary": "POST /api/v1/mobile-notify",
+    "/api/v1/media": {
+      "get": {
+        "summary": "GET /api/v1/media",
         "tags": [
           "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/ocr/parse-card": {
-      "post": {
-        "summary": "POST /api/v1/ocr/parse-card",
-        "tags": [
-          "Cards & pages"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/ocr/scans": {
-      "get": {
-        "summary": "GET /api/v1/ocr/scans",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/payment-providers": {
-      "get": {
-        "summary": "GET /api/v1/payment-providers",
-        "tags": [
-          "Billing & plans"
         ],
         "responses": {
           "200": {
@@ -3390,9 +4235,9 @@
         ]
       },
       "post": {
-        "summary": "POST /api/v1/payment-providers",
+        "summary": "POST /api/v1/media",
         "tags": [
-          "Billing & plans"
+          "Other"
         ],
         "responses": {
           "200": {
@@ -3409,11 +4254,11 @@
         ]
       }
     },
-    "/api/v1/payment-providers/{provider_type}": {
+    "/api/v1/media/{id}": {
       "delete": {
-        "summary": "DELETE /api/v1/payment-providers/{provider_type}",
+        "summary": "DELETE /api/v1/media/{id}",
         "tags": [
-          "Billing & plans"
+          "Other"
         ],
         "responses": {
           "200": {
@@ -3423,6 +4268,45 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "get": {
+        "summary": "GET /api/v1/media/{id}",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -3430,11 +4314,80 @@
         ]
       }
     },
-    "/api/v1/payment-providers/{provider_type}/test": {
+    "/api/v1/mobile-notify": {
       "post": {
-        "summary": "POST /api/v1/payment-providers/{provider_type}/test",
+        "summary": "POST /api/v1/mobile-notify",
         "tags": [
-          "Billing & plans"
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "platform": {},
+                  "email": {},
+                  "source": {}
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/v1/ocr/parse-card": {
+      "post": {
+        "summary": "POST /api/v1/ocr/parse-card",
+        "tags": [
+          "Cards & pages"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "image_base64": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ocr/scans": {
+      "get": {
+        "summary": "GET /api/v1/ocr/scans",
+        "tags": [
+          "Other"
         ],
         "responses": {
           "200": {
@@ -3484,6 +4437,31 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "plan_slug": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "billing_cycle": {
+                    "type": "string",
+                    "description": "Which billing term the customer chose on the Upgrade screen \u2014 `month`/`monthly` or `year`/`yearly`. OPTIONAL and defaulting to monthly, so every existing caller (and every request filed before this field existed) keeps exactly the meaning it had."
+                  }
+                },
+                "required": [
+                  "plan_slug"
+                ]
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -3505,6 +4483,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -3545,6 +4533,100 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "side": {
+                    "type": "string"
+                  },
+                  "max_custom_domains": {
+                    "type": "integer"
+                  },
+                  "max_cards": {
+                    "type": "integer"
+                  },
+                  "max_qr_codes": {
+                    "type": "integer"
+                  },
+                  "max_action_buttons": {
+                    "type": "integer"
+                  },
+                  "max_forms": {
+                    "type": "integer"
+                  },
+                  "max_leads": {
+                    "type": "integer"
+                  },
+                  "max_tags": {
+                    "type": "integer"
+                  },
+                  "max_team_members": {
+                    "type": "integer"
+                  },
+                  "max_ocr_scans": {
+                    "type": "integer"
+                  },
+                  "has_webhooks": {
+                    "type": "boolean"
+                  },
+                  "has_api": {
+                    "type": "boolean"
+                  },
+                  "has_dual_routing": {
+                    "type": "boolean"
+                  },
+                  "has_mini_funnels": {
+                    "type": "boolean"
+                  },
+                  "has_card_gating": {
+                    "type": "boolean"
+                  },
+                  "has_remove_branding": {
+                    "type": "boolean"
+                  },
+                  "has_white_label": {
+                    "type": "boolean"
+                  },
+                  "has_multi_tenant": {
+                    "type": "boolean"
+                  },
+                  "has_analytics": {
+                    "type": "boolean"
+                  },
+                  "has_import_export": {
+                    "type": "boolean"
+                  },
+                  "billing_cycle": {
+                    "type": "string"
+                  },
+                  "purchase_url": {
+                    "type": "string"
+                  },
+                  "payment_provider": {
+                    "type": "string"
+                  },
+                  "features": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "name",
+                  "slug"
+                ]
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -3566,6 +4648,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -3583,6 +4675,106 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "side": {
+                    "type": "string"
+                  },
+                  "max_custom_domains": {
+                    "type": "integer"
+                  },
+                  "max_cards": {
+                    "type": "integer"
+                  },
+                  "max_qr_codes": {
+                    "type": "integer"
+                  },
+                  "max_action_buttons": {
+                    "type": "integer"
+                  },
+                  "max_forms": {
+                    "type": "integer"
+                  },
+                  "max_leads": {
+                    "type": "integer"
+                  },
+                  "max_tags": {
+                    "type": "integer"
+                  },
+                  "max_team_members": {
+                    "type": "integer"
+                  },
+                  "max_ocr_scans": {
+                    "type": "integer"
+                  },
+                  "has_webhooks": {
+                    "type": "boolean"
+                  },
+                  "has_api": {
+                    "type": "boolean"
+                  },
+                  "has_dual_routing": {
+                    "type": "boolean"
+                  },
+                  "has_mini_funnels": {
+                    "type": "boolean"
+                  },
+                  "has_card_gating": {
+                    "type": "boolean"
+                  },
+                  "has_remove_branding": {
+                    "type": "boolean"
+                  },
+                  "has_white_label": {
+                    "type": "boolean"
+                  },
+                  "has_multi_tenant": {
+                    "type": "boolean"
+                  },
+                  "has_analytics": {
+                    "type": "boolean"
+                  },
+                  "has_import_export": {
+                    "type": "boolean"
+                  },
+                  "billing_cycle": {
+                    "type": "string"
+                  },
+                  "purchase_url": {
+                    "type": "string"
+                  },
+                  "payment_provider": {
+                    "type": "string"
+                  },
+                  "features": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -3625,6 +4817,18 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -3636,7 +4840,7 @@
       "get": {
         "summary": "GET /api/v1/playbooks",
         "tags": [
-          "Other"
+          "Automation & AI"
         ],
         "responses": {
           "200": {
@@ -3655,7 +4859,7 @@
       "post": {
         "summary": "POST /api/v1/playbooks",
         "tags": [
-          "Other"
+          "Automation & AI"
         ],
         "responses": {
           "200": {
@@ -3663,6 +4867,18 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
+                "additionalProperties": true
+              }
+            }
           }
         },
         "security": [
@@ -3676,7 +4892,7 @@
       "get": {
         "summary": "GET /api/v1/playbooks/ingest-url",
         "tags": [
-          "Other"
+          "Automation & AI"
         ],
         "responses": {
           "200": {
@@ -3697,7 +4913,7 @@
       "post": {
         "summary": "POST /api/v1/playbooks/seed",
         "tags": [
-          "Other"
+          "Automation & AI"
         ],
         "responses": {
           "200": {
@@ -3718,7 +4934,7 @@
       "get": {
         "summary": "GET /api/v1/playbooks/{id}",
         "tags": [
-          "Other"
+          "Automation & AI"
         ],
         "responses": {
           "200": {
@@ -3728,6 +4944,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -3737,7 +4963,7 @@
       "put": {
         "summary": "PUT /api/v1/playbooks/{id}",
         "tags": [
-          "Other"
+          "Automation & AI"
         ],
         "responses": {
           "200": {
@@ -3745,6 +4971,30 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "note": {}
+                }
+              }
+            }
           }
         },
         "security": [
@@ -3758,7 +5008,7 @@
       "post": {
         "summary": "POST /api/v1/playbooks/{id}/enabled",
         "tags": [
-          "Other"
+          "Automation & AI"
         ],
         "responses": {
           "200": {
@@ -3766,6 +5016,30 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "enabled": {}
+                }
+              }
+            }
           }
         },
         "security": [
@@ -3779,7 +5053,7 @@
       "get": {
         "summary": "GET /api/v1/playbooks/{id}/runs",
         "tags": [
-          "Other"
+          "Automation & AI"
         ],
         "responses": {
           "200": {
@@ -3789,6 +5063,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -3829,6 +5113,37 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "settings": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "name",
+                  "slug"
+                ]
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -3850,6 +5165,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -3869,6 +5194,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -3886,6 +5221,43 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "settings": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -3928,6 +5300,30 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -3949,6 +5345,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -3968,86 +5374,38 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
-      }
-    },
-    "/api/v1/provider-keys": {
-      "get": {
-        "summary": "GET /api/v1/provider-keys",
-        "tags": [
-          "Team & keys"
         ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "post": {
-        "summary": "POST /api/v1/provider-keys",
-        "tags": [
-          "Team & keys"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/provider-keys/{provider}": {
-      "delete": {
-        "summary": "DELETE /api/v1/provider-keys/{provider}",
-        "tags": [
-          "Team & keys"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/provider-keys/{provider}/test": {
-      "post": {
-        "summary": "POST /api/v1/provider-keys/{provider}/test",
-        "tags": [
-          "Team & keys"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "is_active": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -4061,7 +5419,7 @@
       "get": {
         "summary": "GET /api/v1/public/address-token",
         "tags": [
-          "Domains & branding"
+          "Public & system"
         ],
         "responses": {
           "200": {
@@ -4074,11 +5432,46 @@
         "security": []
       }
     },
+    "/api/v1/public/block-image/{id}": {
+      "get": {
+        "summary": "GET /api/v1/public/block-image/{id}",
+        "tags": [
+          "Public & system"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "w",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "security": []
+      }
+    },
     "/api/v1/public/plans": {
       "get": {
         "summary": "GET /api/v1/public/plans",
         "tags": [
-          "Billing & plans"
+          "Public & system"
         ],
         "responses": {
           "200": {
@@ -4095,7 +5488,7 @@
       "post": {
         "summary": "POST /api/v1/public/support-answer",
         "tags": [
-          "Other"
+          "Public & system"
         ],
         "responses": {
           "200": {
@@ -4105,6 +5498,27 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ticket_id": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ticket_id"
+                ]
+              }
+            }
+          }
+        },
         "security": []
       }
     },
@@ -4112,7 +5526,7 @@
       "post": {
         "summary": "POST /api/v1/public/support-request",
         "tags": [
-          "Other"
+          "Public & system"
         ],
         "responses": {
           "200": {
@@ -4120,6 +5534,34 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "email",
+                  "subject"
+                ]
+              }
+            }
           }
         },
         "security": []
@@ -4137,6 +5579,27 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "fields": {},
+                  "tags": {},
+                  "email": {},
+                  "phone": {},
+                  "name": {},
+                  "first_name": {},
+                  "company": {},
+                  "list_id": {}
+                }
+              }
+            }
           }
         },
         "security": [
@@ -4181,11 +5644,7 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
+        "security": []
       }
     },
     "/api/v1/seo/settings": {
@@ -4221,6 +5680,18 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -4242,11 +5713,7 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
+        "security": []
       }
     },
     "/api/v1/settings": {
@@ -4280,6 +5747,28 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "key",
+                  "value"
+                ]
+              }
+            }
           }
         },
         "security": [
@@ -4507,6 +5996,22 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "address": {},
+                  "mail_class": {},
+                  "reason": {}
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -4549,6 +6054,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -4570,6 +6085,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -4581,7 +6106,7 @@
       "get": {
         "summary": "GET /api/v1/support-requests",
         "tags": [
-          "Other"
+          "Helpdesk & support"
         ],
         "responses": {
           "200": {
@@ -4600,7 +6125,7 @@
       "post": {
         "summary": "POST /api/v1/support-requests",
         "tags": [
-          "Other"
+          "Helpdesk & support"
         ],
         "responses": {
           "200": {
@@ -4608,6 +6133,31 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "plan_slug": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "billing_cycle": {
+                    "type": "string",
+                    "description": "Which billing term the customer chose on the Upgrade screen \u2014 `month`/`monthly` or `year`/`yearly`. OPTIONAL and defaulting to monthly, so every existing caller (and every request filed before this field existed) keeps exactly the meaning it had."
+                  }
+                },
+                "required": [
+                  "plan_slug"
+                ]
+              }
+            }
           }
         },
         "security": [
@@ -4671,6 +6221,30 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "is_collapsible": {
+                    "type": "boolean"
+                  },
+                  "sort_order": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -4692,6 +6266,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -4709,6 +6293,37 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "is_collapsible": {
+                    "type": "boolean"
+                  },
+                  "sort_order": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -4751,6 +6366,24 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "name": {},
+                  "action_type": {},
+                  "target_app": {},
+                  "is_active": {},
+                  "description": {}
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -4772,6 +6405,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -4791,6 +6434,34 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "name": {},
+                  "description": {},
+                  "action_type": {},
+                  "target_app": {},
+                  "is_active": {}
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -4802,7 +6473,7 @@
       "get": {
         "summary": "GET /api/v1/tags",
         "tags": [
-          "Other"
+          "Contacts & companies"
         ],
         "responses": {
           "200": {
@@ -4821,7 +6492,7 @@
       "post": {
         "summary": "POST /api/v1/tags",
         "tags": [
-          "Other"
+          "Contacts & companies"
         ],
         "responses": {
           "200": {
@@ -4829,6 +6500,48 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "color": {
+                    "type": "string"
+                  },
+                  "group_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "is_system": {
+                    "type": "boolean"
+                  },
+                  "metadata": {
+                    "type": "object"
+                  },
+                  "source_app": {
+                    "type": "string",
+                    "description": "Tag \u2192 free account mapping (kanban t_847f9d63). `source_app` is the slug of the app the tag names (`coreswift`, `funnelswift`, \u2026) and `plan_slug` the plan to seat there; both are consumed by `src/app_provision.rs` when the tag is applied to a lead."
+                  },
+                  "plan_slug": {
+                    "type": "string"
+                  },
+                  "provisions_account": {
+                    "type": "boolean",
+                    "description": "Execute the mapping: applying this tag mints a free account in `source_app`. Defaults FALSE \u2014 a new tag never starts provisioning by accident."
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
           }
         },
         "security": [
@@ -4842,7 +6555,7 @@
       "delete": {
         "summary": "DELETE /api/v1/tags/{id}",
         "tags": [
-          "Other"
+          "Contacts & companies"
         ],
         "responses": {
           "200": {
@@ -4852,6 +6565,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -4861,7 +6584,7 @@
       "get": {
         "summary": "GET /api/v1/tags/{id}",
         "tags": [
-          "Other"
+          "Contacts & companies"
         ],
         "responses": {
           "200": {
@@ -4871,6 +6594,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -4880,7 +6613,7 @@
       "put": {
         "summary": "PUT /api/v1/tags/{id}",
         "tags": [
-          "Other"
+          "Contacts & companies"
         ],
         "responses": {
           "200": {
@@ -4888,6 +6621,58 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "color": {
+                    "type": "string"
+                  },
+                  "group_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "clear_group": {
+                    "type": "boolean",
+                    "description": "kanban t_f94a8a00: an explicit \"remove this tag from its group\" request.  `group_id` alone cannot express a clear: `update_tag()` binds `req.group_id.or(tag.group_id)`, so an ABSENT key and an explicit `null` both mean \"keep the stored group\" (the shape every shipped caller already sends), and a bare `\"\"` is an axum 422 `UUID parsing failed`. Rather than change what `null` means \u2014 which would silently wipe the group of any caller that sends `group_id: null` on a plain rename \u2014 the clear is this ADDITIVE flag, so every existing body shape keeps meaning exactly what it means today. `clear_group: true` ungroups the tag; when it is true and `group_id` is also present, the clear wins."
+                  },
+                  "is_system": {
+                    "type": "boolean"
+                  },
+                  "metadata": {
+                    "type": "object"
+                  },
+                  "source_app": {
+                    "type": "string",
+                    "description": "The tag \u2192 free account mapping (kanban t_847f9d63), editable in the admin System Tags editor. An ABSENT key means \"keep the stored value\" for all three.  For `source_app` / `plan_slug` an explicitly sent EMPTY string means CLEAR (stored NULL): the admin form always posts the field's own value, so \"\" is the operator emptying the box \u2014 the same precedent `group_id` set (a value that can be SET but never CLEARED is a defect). `provisions_account` is a plain boolean: absent keeps, `false` really means false, which is how the \"Auto-provision free account\" toggle turns a shipped-ON mapping back OFF."
+                  },
+                  "plan_slug": {
+                    "type": "string"
+                  },
+                  "provisions_account": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -4909,6 +6694,20 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "role": {}
+                }
+              }
+            }
           }
         },
         "security": [
@@ -4939,6 +6738,80 @@
         ]
       }
     },
+    "/api/v1/team/members/{id}": {
+      "delete": {
+        "summary": "DELETE /api/v1/team/members/{id}",
+        "tags": [
+          "Team & keys"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "PATCH /api/v1/team/members/{id}",
+        "tags": [
+          "Team & keys"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "role": {}
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/team/members/{id}/reissue": {
       "post": {
         "summary": "POST /api/v1/team/members/{id}/reissue",
@@ -4953,6 +6826,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -4993,6 +6876,23 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "email": {},
+                  "status": {},
+                  "slug": {},
+                  "name": {}
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -5012,6 +6912,20 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "ids": {}
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5035,6 +6949,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -5054,6 +6978,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -5071,6 +7005,34 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "name": {},
+                  "email": {},
+                  "status": {},
+                  "slug": {},
+                  "plan_id": {}
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5094,6 +7056,30 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "email": {}
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -5113,6 +7099,31 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "plan_id": {},
+                  "billing_cycle": {}
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5136,11 +7147,22 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "website": {},
+                  "public_key": {}
+                }
+              }
+            }
           }
-        ]
+        },
+        "security": []
       }
     },
     "/api/v1/web-to-lead/configs": {
@@ -5176,6 +7198,71 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "form_title": {
+                    "type": "string"
+                  },
+                  "fields": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "thank_you_message": {
+                    "type": "string"
+                  },
+                  "redirect_url": {
+                    "type": "string"
+                  },
+                  "tag_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "The tag this form stamps onto every lead it captures. David's model: *\"that lead form ... gets assigned to a tag when it's created\"*. The column existed and this field did not, so a caller could send `tag_ids` all day and it was silently dropped on the floor."
+                  },
+                  "presentation": {
+                    "type": "string",
+                    "description": "Presentation style (2026-12-15): how the snippet renders on the host page. `inline` (today's plain form), `age_gate` (full-screen 21+/DOB/geo overlay) or `slide_in` (bottom-corner card)."
+                  },
+                  "gate_mode": {
+                    "type": "string",
+                    "description": "Age-gate mode: `confirm` (21+ Yes/Exit), `dob` (MM/DD/YYYY computed client-side), `geo` (lightweight IP lookup switches 18+/21+). Only read when `presentation = \"age_gate\"`."
+                  },
+                  "slide_position": {
+                    "type": "string",
+                    "description": "Slide-in corner: `bottom_right` or `bottom_left`. Only read when `presentation = \"slide_in\"`."
+                  },
+                  "exit_url": {
+                    "type": "string",
+                    "description": "Age-gate \"Exit\" target. An absolute http(s) URL only; empty falls back to a safe default."
+                  },
+                  "cta_text": {
+                    "type": "string",
+                    "description": "Slide-in button label (2026-12-15). The headline (`form_title` \u2192 `__OFFER__`) is the offer; this is the button text. Blank falls back to \"Get started\"."
+                  },
+                  "legal_text": {
+                    "type": "string",
+                    "description": "Per-form legal override (2026-12-15). Empty = use the account default. The account default is ONE privacy+terms text in `tenant_settings` key `legal_text`; this field overrides it here."
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -5197,6 +7284,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -5214,6 +7311,41 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "form_title": {},
+                  "fields": {},
+                  "presentation": {},
+                  "gate_mode": {},
+                  "slide_position": {},
+                  "exit_url": {},
+                  "cta_text": {},
+                  "legal_text": {},
+                  "name": {},
+                  "is_active": {},
+                  "default_source": {},
+                  "tag_ids": {}
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5237,6 +7369,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -5298,6 +7440,42 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "events": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "secret": {
+                    "type": "string"
+                  },
+                  "is_active": {
+                    "type": "boolean",
+                    "description": "Optional on create: the console's own Active toggle. Absent means the column default (true). Ignored by serde before kanban t_ae907da8, so the toggle on the Add form was decorative."
+                  }
+                },
+                "required": [
+                  "name",
+                  "url",
+                  "events"
+                ]
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -5319,6 +7497,32 @@
             "description": "Missing or invalid API key"
           }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "source_app": {},
+                  "event": {},
+                  "amount": {},
+                  "cookie_id": {},
+                  "provider_session_id": {},
+                  "lead_email": {},
+                  "email": {},
+                  "event_id": {},
+                  "lead_id": {},
+                  "affiliate_id": {},
+                  "product_id": {},
+                  "plan_name": {},
+                  "product_name": {}
+                }
+              }
+            }
+          }
+        },
         "security": []
       }
     },
@@ -5326,7 +7530,7 @@
       "post": {
         "summary": "POST /api/v1/webhooks/mailgun/events/{token}",
         "tags": [
-          "Email"
+          "Webhooks & integrations"
         ],
         "responses": {
           "200": {
@@ -5336,6 +7540,16 @@
             "description": "Missing or invalid API key"
           }
         },
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": []
       }
     },
@@ -5343,7 +7557,7 @@
       "post": {
         "summary": "POST /api/v1/webhooks/mailgun/inbound",
         "tags": [
-          "Email"
+          "Webhooks & integrations"
         ],
         "responses": {
           "200": {
@@ -5373,6 +7587,97 @@
         "security": []
       }
     },
+    "/api/v1/webhooks/{id}": {
+      "delete": {
+        "summary": "DELETE /api/v1/webhooks/{id}",
+        "tags": [
+          "Webhooks & integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "PUT /api/v1/webhooks/{id}",
+        "tags": [
+          "Webhooks & integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "events": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "is_active": {
+                    "type": "boolean"
+                  },
+                  "secret": {
+                    "type": "string",
+                    "description": "The signing secret. ABSENT keeps the stored one, an empty string CLEARS it, any other value is sealed with the app's credential envelope before the write. The console never displays the stored value, so it can only ever send a new one or nothing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/webhooks/{id}/deliveries": {
       "get": {
         "summary": "GET /api/v1/webhooks/{id}/deliveries",
@@ -5387,7 +7692,21 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/webhooks/{id}/test": {
@@ -5404,7 +7723,56 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": []
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspace": {
+      "patch": {
+        "summary": "PATCH /api/v1/workspace",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "name": {}
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/b/{slug}": {
@@ -5421,11 +7789,17 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "security": []
       }
     },
     "/b/{slug}/lead": {
@@ -5442,11 +7816,29 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "security": []
       }
     },
     "/b/{slug}/unlock": {
@@ -5463,11 +7855,35 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "security": []
       }
     },
     "/b/{slug}/vcard": {
@@ -5484,11 +7900,17 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "security": []
       }
     },
     "/c/{slug}": {
@@ -5505,11 +7927,17 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "security": []
       }
     },
     "/c/{slug}/lead": {
@@ -5526,11 +7954,29 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "security": []
       }
     },
     "/c/{slug}/unlock": {
@@ -5547,11 +7993,35 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "security": []
       }
     },
     "/c/{slug}/vcard": {
@@ -5568,11 +8038,17 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "security": []
       }
     },
     "/card/{id}/track": {
@@ -5589,102 +8065,82 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
-      }
-    },
-    "/f/{slug}": {
-      "get": {
-        "summary": "GET /f/{slug}",
-        "tags": [
-          "Other"
         ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "event_type": {
+                    "type": "string"
+                  },
+                  "user_agent": {
+                    "type": "string"
+                  },
+                  "referrer_url": {
+                    "type": "string"
+                  },
+                  "device_type": {
+                    "type": "string"
+                  },
+                  "screen_size": {
+                    "type": "string"
+                  },
+                  "click_label": {
+                    "type": "string"
+                  },
+                  "click_url": {
+                    "type": "string"
+                  },
+                  "utm_source": {
+                    "type": "string"
+                  },
+                  "utm_medium": {
+                    "type": "string"
+                  },
+                  "utm_campaign": {
+                    "type": "string"
+                  },
+                  "utm_content": {
+                    "type": "string"
+                  },
+                  "utm_term": {
+                    "type": "string"
+                  },
+                  "error_message": {
+                    "type": "string"
+                  },
+                  "session_id": {
+                    "type": "string",
+                    "description": "The visitor's own browser session (2026-11-27). The page's tracker mints one per tab and keeps it in `sessionStorage`, so two events from the same visitor count as ONE unique visitor while a second device counts again. Until this field existed the INSERT bound `NULL` unconditionally, so `unique_visitors` (`COUNT(DISTINCT session_id)` over rows where it is not null) could never be anything but zero on a screen that displays it."
+                  }
+                },
+                "required": [
+                  "event_type"
+                ]
+              }
+            }
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/f/{slug}/lead": {
-      "post": {
-        "summary": "POST /f/{slug}/lead",
-        "tags": [
-          "Leads"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/f/{slug}/unlock": {
-      "post": {
-        "summary": "POST /f/{slug}/unlock",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/f/{slug}/vcard": {
-      "get": {
-        "summary": "GET /f/{slug}/vcard",
-        "tags": [
-          "Cards & pages"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
+        "security": []
       }
     },
     "/funnel/{slug}": {
       "get": {
         "summary": "GET /funnel/{slug}",
         "tags": [
-          "Other"
+          "Cards & pages"
         ],
         "responses": {
           "200": {
@@ -5694,100 +8150,22 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "security": []
       }
     },
     "/funnel/{slug}/submit": {
       "post": {
         "summary": "POST /funnel/{slug}/submit",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/h/{slug}": {
-      "get": {
-        "summary": "GET /h/{slug}",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/h/{slug}/lead": {
-      "post": {
-        "summary": "POST /h/{slug}/lead",
-        "tags": [
-          "Leads"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/h/{slug}/unlock": {
-      "post": {
-        "summary": "POST /h/{slug}/unlock",
-        "tags": [
-          "Other"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/h/{slug}/vcard": {
-      "get": {
-        "summary": "GET /h/{slug}/vcard",
         "tags": [
           "Cards & pages"
         ],
@@ -5799,11 +8177,74 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/funnel/{slug}/unlock": {
+      "post": {
+        "summary": "POST /funnel/{slug}/unlock",
+        "tags": [
+          "Cards & pages"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "security": []
       }
     },
     "/k/{slug}": {
@@ -5820,11 +8261,17 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "security": []
       }
     },
     "/k/{slug}/lead": {
@@ -5841,11 +8288,29 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "security": []
       }
     },
     "/k/{slug}/unlock": {
@@ -5862,11 +8327,35 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "security": []
       }
     },
     "/k/{slug}/vcard": {
@@ -5883,11 +8372,52 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "security": []
+      }
+    },
+    "/legal/{slug}": {
+      "get": {
+        "summary": "GET /legal/{slug}",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": []
       }
     },
     "/m/{slug}": {
@@ -5904,11 +8434,17 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "security": []
       }
     },
     "/m/{slug}/lead": {
@@ -5925,11 +8461,29 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "security": []
       }
     },
     "/m/{slug}/unlock": {
@@ -5946,11 +8500,35 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "security": []
       }
     },
     "/m/{slug}/vcard": {
@@ -5967,11 +8545,17 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "security": []
       }
     },
     "/robots.txt": {
@@ -5988,11 +8572,7 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
+        "security": []
       }
     },
     "/thank/{slug}": {
@@ -6009,11 +8589,17 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "security": []
       }
     },
     "/thank/{slug}/unlock": {
@@ -6030,11 +8616,35 @@
             "description": "Missing or invalid API key"
           }
         },
-        "security": [
+        "parameters": [
           {
-            "bearerAuth": []
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "security": []
       }
     }
   }
