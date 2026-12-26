@@ -172,8 +172,7 @@
       <div class="card">
         <h3>Plan requests — where a customer's upgrade ask lands</h3>
         <p>A customer who wants a paid plan while self-serve checkout is unavailable asks from their own
-        <strong>Upgrade</strong> screen — or by picking that plan on the pricing page when they
-        sign up, which files the same request here without the customer having to ask twice. The ask is a stored row, not a message that disappears on reload:
+        <strong>Upgrade</strong> screen — the request files here without the customer having to ask twice. The ask is a stored row, not a message that disappears on reload:
         it appears here under <strong>Plan Requests</strong> with the workspace, the plan, the date and
         anything the customer typed. Answering it moves the state the customer reads:</p>
         <ul>
@@ -249,8 +248,7 @@
       <p>Plans define what each tenant can access. Each plan carries a set of feature switches and limits, managed from the <strong>Plans &amp; Features</strong> view.</p>
       <p><strong>Payment link (optional).</strong> Every plan in this console now carries a
       <em>Payment link</em> box. Paste the checkout address your payment provider gives you for that
-      price (a Stripe Payment Link, for example) and a buyer who picks this plan on the public pricing
-      page is sent straight to it. Leave the box empty when the plan is free, or when you take payment
+      price (a Stripe Payment Link, for example) and a buyer who picks this plan from their Upgrade screen is sent straight to it. Leave the box empty when the plan is free, or when you take payment
       some other way — the plan then behaves exactly as it did before. The link is stored with the plan
       and never used to charge anyone: it only decides <em>where the buyer is sent</em>. A link that is
       not a proper web address is refused at the moment of sale rather than shown to a customer, so a
@@ -342,10 +340,10 @@
         above is the source of truth, so this page cannot drift from the panel.</p>
         <table>
           <tr><th>Plan</th></tr>
-          <tr><td><strong>Agency / Scale</strong> (top tier)</td></tr>
-          <tr><td>Suite</td></tr>
-          <tr><td>Kinetic Pro</td></tr>
-          <tr><td>Capture Starter</td></tr>
+          <tr><td><strong>Top tier</strong></td></tr>
+          <tr><td>All-in-one plan</td></tr>
+          <tr><td>Kinetic paid plan</td></tr>
+          <tr><td>Capture paid plan</td></tr>
           <tr><td>Kinetic Free</td></tr>
           <tr><td>Capture Free</td></tr>
         </table>
@@ -367,8 +365,8 @@
         <h3>Template Categories</h3>
         <table>
           <tr><th>Category</th><th>Count</th><th>Who Gets Them</th></tr>
-          <tr><td><strong>Free-plan starters</strong></td><td>4</td><td>Premium — Kinetic Pro and up</td></tr>
-          <tr><td><strong>Blank Canvases</strong></td><td>4</td><td>Premium — Kinetic Pro and up</td></tr>
+          <tr><td><strong>Free-plan starters</strong></td><td>4</td><td>Premium — paid plans</td></tr>
+          <tr><td><strong>Blank Canvases</strong></td><td>4</td><td>Premium — paid plans</td></tr>
           <tr><td><strong>Bio links (the free set)</strong></td><td>6</td><td>Free plans</td></tr>
           <tr><td><strong>Business Cards</strong></td><td>19</td><td>Premium</td></tr>
           <tr><td><strong>Micro Pages</strong></td><td>11</td><td>Premium</td></tr>
@@ -384,14 +382,14 @@
         <h3>Rules</h3>
         <ul>
           <li><strong>Free plan:</strong> Branding badge is always shown — cannot be hidden</li>
-          <li><strong>Kinetic Pro, Suite and Agency / Scale:</strong> Tenant can toggle branding badge OFF in their settings</li>
+          <li><strong>Paid plans:</strong> Tenant can toggle branding badge OFF in their settings</li>
           <li><strong>Affiliate link:</strong> If the tenant is an affiliate, the badge carries their referral code — tracking clicks through their affiliate account</li>
           <li><strong>Card type aware:</strong> Badge text changes automatically: "Digital Business Card", "Bio Link", "Micro Page"</li>
         </ul>
       </div>
 
       <div class="card">
-        <h3>Tenant Toggle (Kinetic Pro and above)</h3>
+        <h3>Tenant Toggle (paid plans)</h3>
         <p>Tenants can hide the branding from their workspace settings. When hidden and on a paid plan, the
         branding badge disappears. Affiliates who want referral clicks should leave this OFF.</p>
       </div>
@@ -810,7 +808,7 @@
       <div class="card">
         <h3>Which plans can import</h3>
         <p>The same switch that lets a workspace export its leads also lets it import a file: the
-        <strong>import/export</strong> plan feature (Agency / Scale carries it). On a plan without it
+        <strong>import/export</strong> plan feature (the top tier carries it). On a plan without it
         the Import button answers with the upgrade message and nothing is written — importing is not
         a way around the plan.</p>
 
@@ -979,8 +977,7 @@ Notes</pre>
         list above.</p>
         <p><strong>Hide / Show — retiring a plan without deleting it.</strong> A plan that any
         workspace sits on cannot be deleted; it is the plan those customers are on. <strong>Hide</strong>
-        stops offering it to new customers: it leaves the public price list at once (the marketing
-        pricing page reads that list), and nothing else changes — the row, its limits, its features
+        stops offering it to new customers at once, and nothing else changes — the row, its limits, its features
         and every workspace already on it all stay exactly as they were. A hidden plan is badged
         <em>hidden</em> in the catalogue, and <strong>Show</strong> puts it back on sale. This is the
         switch the delete refusal points at: move nobody, lose nothing.</p>

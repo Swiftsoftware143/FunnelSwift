@@ -120,32 +120,15 @@ if (refCode) {
   badge.classList.add('show');
 }
 
-// ── WHICH PRODUCT the visitor picked on /pricing (measured live 2026-10-21) ──────────────
-// Every card on /pricing advertises ONE product, and the plain door seats whichever side the
-// server defaults to. A visitor who chose 'Kinetic Pro' was therefore landed on a CAPTURE
-// workspace whose dashboard reads 'Cards not on this plan'. The CTA now carries the slug and
-// the server derives the SIDE from it (a slug starting 'kinetic' -> kinetic free tier); this
-// page only has to pass it on and say, in plain words, what the account starts on.
+// ── WHICH PRODUCT the visitor picked on the start-free page ───────────────────────────────
+// The free-start CTA carries a slug, and the server derives the SIDE from it (a slug starting
+// 'kinetic' -> kinetic free tier); this page only has to pass it on and say, in plain words,
+// what the account starts on.
 var PLANS = {
   'capture-free':    {label: 'Capture Free',    starts: 'Capture Free'},
-  'kinetic-free':    {label: 'Kinetic Free',    starts: 'Kinetic Free'},
-  'capture-starter': {label: 'Capture Starter', starts: 'Capture Free'},
-  'kinetic-pro':     {label: 'Kinetic Pro',     starts: 'Kinetic Free'},
-  'suite':           {label: 'Suite',           starts: 'Capture Free'},
-  // The catalogue's REAL slug is `agency` (plans table); the shipped /pricing card still carries
-  // the older `agency-scale` spelling. Both must be labelled, or a visitor arriving with the real
-  // slug sees no badge -- measured 2026-10-21 by cross-checking every slug the vhost map can emit.
-  'agency':          {label: 'Agency / Scale',  starts: 'Capture Free'},
-  'agency-scale':    {label: 'Agency / Scale',  starts: 'Capture Free'}
+  'kinetic-free':    {label: 'Kinetic Free',    starts: 'Kinetic Free'}
 };
 var chosenPlan = (new URLSearchParams(location.search).get('plan') || '').trim().toLowerCase();
-// LEGACY SPELLINGS (2026-10-23): the $79 card shipped `plan=agency-scale` until today while the
-// catalogue's slug is `agency`, and the app filed no request for a slug it does not know — measured
-// live: an arrival carrying `agency-scale` created the workspace with no plan request at all. A
-// saved link, an ad or a bookmark can still carry the old spelling, so normalise it HERE, on the one
-// page every signup door lands on. The badge keeps the pretty label from PLANS below.
-var PLAN_ALIAS = {'agency-scale': 'agency'};
-chosenPlan = PLAN_ALIAS[chosenPlan] || chosenPlan;
 var chosen = PLANS[chosenPlan] || null;
 if (chosen) {
   var pb = document.getElementById('plan-badge');
@@ -179,7 +162,7 @@ var body = {
   tenant_name: wsVal,
   source: refCode ? 'affiliate_referral' : 'homepage',
   // The slug the visitor chose. The server honours only its PRODUCT SIDE and always seats
-  // that side's zero-priced tier, so a paid card still starts on the matching free plan.
+  // that side's free plan.
   plan: chosen ? chosenPlan : 'free'
 };
 
@@ -204,7 +187,7 @@ try{
   // NO auto-login. David's model: the server generated the login credentials and emailed them, so the
   // user confirms their address by signing in with the password we sent — a real two-step check. The
   // old code handed the session over in the URL fragment, which skipped that check entirely.
-  // The server records the PAID plan the visitor chose as a plan request (2026-10-21). Say so,
+  // The server records the plan the visitor chose as a plan request. Say so,
   // because that row is what their dashboard shows and what the team acts on — a silent record
   // would leave the customer thinking the choice was lost.
   var ask = '';

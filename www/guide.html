@@ -316,7 +316,7 @@
       <p>Every funnel page has its own link, and that link belongs to your workspace. Share it from your own domain (for example <code>c.yourbusiness.com/funnel/spring-promo</code>) and a visitor sees YOUR page, even if another business on FunnelSwift happens to give its page the same name &mdash; the name only has to be unique inside your workspace, so nobody can take your link by using your words. A link printed on the shared host still opens the page it always opened.</p>
       <p>Add <code>?pick=1</code> to the end of a funnel link to let the visitor choose which software product they want: the page shows a picker, and the visitor&rsquo;s choice becomes a tag on the lead in the form <code>CoreSwift Prospect</code> &mdash; the tag CoreSwift reads to start that product&rsquo;s onboarding. To fix the page to one product instead of asking, use <code>?product=CoreSwift</code> (CoreSwift, FunnelSwift, IncentiveSwift, WorkflowSwift or MissedCall): no picker appears, and every lead carries that product&rsquo;s tag. A plain link with neither shows no picker and tags nothing, so no product onboarding starts.</p>
       <p>When a visitor fills in a public funnel page, FunnelSwift emails the workspace owner straight away with the visitor's name, email address and phone number. Press reply and your answer reaches the visitor, because the message is addressed to you and the visitor's address sits in the body. The lead appears on this screen at the same moment — the email is a heads-up, not the record. A funnel you have paused accepts no submissions, so it produces no email either. On a busy funnel that is a lot of mail, so <strong>Settings → Lead notifications</strong> carries a switch: untick it and no lead email is sent, while the lead still lands on this screen and your webhooks still fire.</p>
-        <p><strong>Protecting a page.</strong> A page can be private. Open it under <strong>Funnels</strong> and use <strong>Protect this page</strong>: set a password (8 characters or more &mdash; we store only a scrambled hash, never the password itself), ask visitors to accept before they see it, or require 18+, 21+ or your own age requirement. A visitor who gets it wrong reads a plain sentence and stays on the gate; someone who says they are under age is refused and their answer is recorded against the visit, so you can prove the check happened. A protected page is kept out of search engines and out of the sitemap, and the campaign tags on the link (the <code>?utm_...</code> parts) survive the gate and land on the lead. This is the Suite/Agency &ldquo;Card gating&rdquo; feature, and it works the same on a card and on a page.</p>
+        <p><strong>Protecting a page.</strong> A page can be private. Open it under <strong>Funnels</strong> and use <strong>Protect this page</strong>: set a password (8 characters or more &mdash; we store only a scrambled hash, never the password itself), ask visitors to accept before they see it, or require 18+, 21+ or your own age requirement. A visitor who gets it wrong reads a plain sentence and stays on the gate; someone who says they are under age is refused and their answer is recorded against the visit, so you can prove the check happened. A protected page is kept out of search engines and out of the sitemap, and the campaign tags on the link (the <code>?utm_...</code> parts) survive the gate and land on the lead. This is the &ldquo;Card gating&rdquo; feature on a paid plan, and it works the same on a card and on a page.</p>
 
 
       <h3>Editing Leads</h3>
@@ -531,7 +531,7 @@
       <h3>Build from Scratch</h3>
       <p>Prefer to start from a blank canvas? Each archetype has a <strong>Build from Scratch</strong> option — three blank canvases (one per page type: Bio Link, Digital Business Card, Micro Page) that let you assemble layout blocks from the ground up.</p>
       <div class="alert alert-info">
-        <strong>Blank canvases:</strong> Build from Scratch cards start with zero pre-populated content. Add only the layout blocks you need — hero, bio, buttons, lead form, socials, QR code, offer section — in any order. Blank canvases belong to the premium catalogue — Kinetic Pro and the tiers above it can use a blank canvas for every archetype.
+        <strong>Blank canvases:</strong> Build from Scratch cards start with zero pre-populated content. Add only the layout blocks you need — hero, bio, buttons, lead form, socials, QR code, offer section — in any order. Blank canvases belong to the premium catalogue — paid plans can use a blank canvas for every archetype.
       </div>
 
       <h3>Template Gating by Plan</h3>
@@ -539,12 +539,12 @@
         <thead><tr><th>Plan</th><th>Templates Available</th><th>Details</th></tr></thead>
         <tbody>
           <tr><td><strong>Free plans</strong> (Kinetic Free, Capture Free)</td><td><span class="badge badge-orange">6</span></td><td>The six Bio Link templates — every other gallery tile shows a lock</td></tr>
-          <tr><td><strong>Kinetic Pro</strong></td><td><span class="badge badge-green">54</span></td><td>Full template library — all three page types, all industry variants, all 8 themes</td></tr>
-          <tr><td><strong>Agency / Scale</strong></td><td><span class="badge badge-indigo">54 + White Label</span></td><td>Full library plus white label controls — remove all FunnelSwift branding</td></tr>
+          <tr><td><strong>Paid plans</strong></td><td><span class="badge badge-green">54</span></td><td>Full template library — all three page types, all industry variants, all 8 themes</td></tr>
+          <tr><td><strong>Top plan</strong></td><td><span class="badge badge-indigo">54 + White Label</span></td><td>Full library plus white label controls — remove all FunnelSwift branding</td></tr>
         </tbody>
       </table>
       <div class="alert alert-warning">
-        <strong>Free plan templates:</strong> a free workspace gets the six Bio Link templates. Every other tile in the gallery — the four starter designs, the four blank canvases and every industry variant — is premium. Upgrade to <strong>Kinetic Pro</strong> to unlock the full 54-template library; Agency / Scale adds white label on top.
+        <strong>Free plan templates:</strong> a free workspace gets the six Bio Link templates. Every other tile in the gallery — the four starter designs, the four blank canvases and every industry variant — is premium. Upgrade to a paid plan to unlock the full 54-template library; the top plan adds white label on top.
       </div>
 
       <h2 id="kinetic-minifunnel">🎯 Micro Page (Hero Page / Offer Page)</h2>
@@ -614,7 +614,7 @@
       </ol>
 
       <div class="alert alert-info">
-        <strong>Plan limits:</strong> how many QR codes a workspace can generate is set per plan — the free and entry-level Kinetic tiers are capped, and Suite and Agency / Scale are unlimited.
+        <strong>Plan limits:</strong> how many QR codes a workspace can generate is set per plan — the free and entry-level tiers are capped, and paid plans are unlimited.
       </div>
 
       <h3>Getting the QR code as a file</h3>
@@ -627,8 +627,8 @@
       <h3>How the Badge Works</h3>
       <ul>
         <li><strong>Free plan</strong> — All card pages display a branding badge at the bottom: <em>"Claim your free [Card Type] →"</em> where the card type is auto-detected.</li>
-        <li><strong>Kinetic Pro, Suite and Agency / Scale</strong> — You can toggle the branding badge <strong>on or off</strong> from card settings. When off, your card pages are clean with no FunnelSwift footer.</li>
-        <li><strong>Agency / Scale with White Label</strong> — The badge toggle is available, plus additional white label controls to remove all FunnelSwift references (favicon, meta tags, etc.).</li>
+        <li><strong>Paid plans</strong> — You can toggle the branding badge <strong>on or off</strong> from card settings. When off, your card pages are clean with no FunnelSwift footer.</li>
+        <li><strong>Top plan with White Label</strong> — The badge toggle is available, plus additional white label controls to remove all FunnelSwift references (favicon, meta tags, etc.).</li>
       </ul>
 
       <h3>Auto-Detected Card Types</h3>
@@ -1079,12 +1079,12 @@ window.FunnelSwiftConfig = {
       <ul>
         <li><strong>Lead Capacity</strong> — Maximum leads per workspace</li>
         <li><strong>Kinetic Cards</strong> — Number of active cards allowed</li>
-        <li><strong>Template Access</strong> — Number of templates available (free plans: the six Bio Link templates; Kinetic Pro and above: all 54)</li>
+        <li><strong>Template Access</strong> — Number of templates available (free plans: the six Bio Link templates; paid plans: all 54)</li>
         <li><strong>QR Generation</strong> — Monthly QR code generation limit</li>
         <li><strong>Web-to-Lead</strong> — Hourly submission rate limit</li>
         <li><strong>Analytics</strong> — Data retention and export options</li>
-        <li><strong>Branding Badge</strong> — Toggle FunnelSwift badge on/off (Kinetic Pro, Suite and Agency / Scale)</li>
-        <li><strong>White Label</strong> — Remove all FunnelSwift branding (Agency / Scale only)</li>
+        <li><strong>Branding Badge</strong> — Toggle FunnelSwift badge on/off (paid plans)</li>
+        <li><strong>White Label</strong> — Remove all FunnelSwift branding (top plan only)</li>
         <li><strong>Mobile App</strong> — Business card scan and import limits</li>
         <li><strong>Cross-App Sync</strong> — CoreSwift CRM integration access</li>
       </ul>
@@ -1092,8 +1092,8 @@ window.FunnelSwiftConfig = {
       <h3>Template Gating by Plan</h3>
       <div class="alert alert-info">
         <strong>Free plans (6 templates):</strong> the six Bio Link templates. The four starter designs, the four blank canvases and every industry variant are premium.<br>
-        <strong>Kinetic Pro (54 templates):</strong> Full template library — all 3 archetypes with all industry variants styled across all 8 visual themes. Suite includes the same library.<br>
-        <strong>Agency / Scale (54 + White Label):</strong> The same full library, plus white label controls that remove all FunnelSwift branding from card pages.
+        <strong>Paid plans (54 templates):</strong> Full template library — all 3 archetypes with all industry variants styled across all 8 visual themes.<br>
+        <strong>Top plan (54 + White Label):</strong> The same full library, plus white label controls that remove all FunnelSwift branding from card pages.
       </div>
 
       <h3>Your own plan, and taking a request back</h3>
@@ -1146,9 +1146,7 @@ window.FunnelSwiftConfig = {
       <p>Every workspace has a <strong>Your team</strong> panel on the Settings screen. It lists everyone
         who can sign in to this workspace and states how many seats your plan includes.
         <strong>Free</strong> plans (Capture Free and Kinetic Free) include <strong>1</strong> seat &mdash;
-        you. <strong>Capture Starter</strong> and <strong>Kinetic Pro</strong> include <strong>3</strong>,
-        <strong>Suite</strong> includes <strong>10</strong> and <strong>Agency / Scale</strong> includes
-        <strong>25</strong>. Each active person counts as one seat, and the owner counts too.</p>
+        you. Paid plans include more seats, and a bigger plan includes more. Each active person counts as one seat, and the owner counts too.</p>
       <p>To add somebody, type their name and work email in the panel and press <strong>+ Add teammate</strong>.
         FunnelSwift creates their own sign-in and emails them its password; they can change it on their own
         Profile screen. If that message never arrived, or they have lost the password, press
@@ -1204,11 +1202,11 @@ window.FunnelSwiftConfig = {
       </div>
       <div class="faq-item">
         <button class="faq-q" onclick="this.nextElementSibling.classList.toggle('open')">How does template gating work? What templates do I get on the free plan?</button>
-        <div class="faq-a">A free plan includes the <strong>six Bio Link templates</strong>. Every other gallery template is premium — the four starter designs, the four blank canvases, every industry variant and the Micro Page styles included. Upgrading to <strong>Kinetic Pro</strong> unlocks the full <strong>54-template library</strong>; Suite includes the same library, and Agency / Scale adds white label controls on top of it.</div>
+        <div class="faq-a">A free plan includes the <strong>six Bio Link templates</strong>. Every other gallery template is premium — the four starter designs, the four blank canvases, every industry variant and the Micro Page styles included. Upgrading to a paid plan unlocks the full <strong>54-template library</strong>; the top plan adds white label controls on top of it.</div>
       </div>
       <div class="faq-item">
         <button class="faq-q" onclick="this.nextElementSibling.classList.toggle('open')">Can I build a card from scratch without using a template?</button>
-        <div class="faq-a">Yes! Every archetype has a <strong>Build from Scratch</strong> blank canvas option. You start with zero pre-populated content and add only the layout blocks you need — hero, bio, buttons, lead form, social icons, QR code, micro page — in any order you want. Blank canvases count toward your template limit. They are part of the premium catalogue, so Kinetic Pro and the tiers above it can use a blank canvas for every archetype.</div>
+        <div class="faq-a">Yes! Every archetype has a <strong>Build from Scratch</strong> blank canvas option. You start with zero pre-populated content and add only the layout blocks you need — hero, bio, buttons, lead form, social icons, QR code, micro page — in any order you want. Blank canvases count toward your template limit. They are part of the premium catalogue, so paid plans can use a blank canvas for every archetype.</div>
       </div>
       <div class="faq-item">
         <button class="faq-q" onclick="this.nextElementSibling.classList.toggle('open')">Does FunnelSwift sync with CoreSwift CRM?</button>
