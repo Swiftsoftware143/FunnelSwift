@@ -300,7 +300,6 @@ pub async fn legal_footer(
     item_overrides: Option<&Value>,
     user_id: Option<Uuid>,
 ) -> String {
-    let esc = crate::templates::html_escape;
     let mut links = String::new();
     let mut has_any = false;
 
@@ -326,11 +325,12 @@ pub async fn legal_footer(
         }
     }
 
-    // Cookie banner: only when the account has cookie-consent text.
-    let cookie = resolve(pool, tenant_id, "cookie_consent", None, None).await;
-    let cookie_text = cookie.body.trim().to_string();
-
-    if !has_any && cookie_text.is_empty() {
+    // The cookie banner is NOT rendered here any more: it is a PER-CARD toggle (kanban
+    // t_8ed82814), rendered separately by `cookie_banner()` when the card's
+    // `cookie_banner_enabled` flag is on. Rendering it account-wide here leaked one visitor's
+    // choice across every card and tenant (a single global localStorage key), which the per-card
+    // model forbids.
+    if !has_any {
         return String::new();
     }
 
@@ -354,23 +354,6 @@ pub async fn legal_footer(
         String::new()
     };
 
-    let cookie_banner = if cookie_text.is_empty() {
-        String::new()
-    } else {
-        format!(
-            r#"<div id="fs-cookie-banner" style="position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#0f172a;color:#e2e8f0;padding:12px 16px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-size:13px;display:none">
-<div style="max-width:640px;margin:0 auto;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-<div style="flex:1;min-width:200px;line-height:1.5">{cookie}</div>
-<div style="display:flex;gap:8px">
-<button id="fs-cookie-accept" style="background:#4f46e5;color:#fff;border:0;border-radius:6px;padding:7px 12px;cursor:pointer;font-size:13px">Accept all</button>
-<button id="fs-cookie-decline" style="background:transparent;color:#cbd5e1;border:1px solid #475569;border-radius:6px;padding:7px 12px;cursor:pointer;font-size:13px">Decline</button>
-</div>
-</div>
-</div>"#,
-            cookie = esc(&cookie_text),
-        )
-    };
-
     format!(
         r#"{modal_docs}
 <div id="fs-legal-modal" style="display:none;position:fixed;inset:0;z-index:2147483100;background:rgba(15,23,42,.6);align-items:center;justify-content:center;padding:16px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif">
@@ -380,7 +363,6 @@ pub async fn legal_footer(
 </div>
 </div>
 {footer}
-{cookie_banner}
 <script>
 (function(){{
 var docs={{}};var el=document.querySelectorAll('script[data-fs-doc]');
@@ -395,16 +377,88 @@ document.getElementById('fs-legal-close').addEventListener('click',close);
 modal.addEventListener('click',function(e){{if(e.target===modal)close();}});
 document.addEventListener('keydown',function(e){{if(e.key==='Escape')close();}});
 }}
-var banner=document.getElementById('fs-cookie-banner');
-if(banner&&!localStorage.getItem('fs_cookie_consent')){{banner.style.display='block';
-document.getElementById('fs-cookie-accept').addEventListener('click',function(){{localStorage.setItem('fs_cookie_consent','accepted');banner.style.display='none';}});
-document.getElementById('fs-cookie-decline').addEventListener('click',function(){{localStorage.setItem('fs_cookie_consent','declined');banner.style.display='none';}});
-}}
 }})();
 </script>"#,
         modal_docs = modal_docs,
         footer = footer,
-        cookie_banner = cookie_banner,
+    )
+}
+
+/// The PER-CARD cookie consent banner (kanban t_8ed82814). Rendered ONLY when the card's
+/// `cookie_banner_enabled` toggle is on — the caller resolves the flag from the row and simply
+/// does not call this for a disabled card. Fixed to the bottom, full-width, readable on a phone;
+/// Accept + Decline; ADA-accessible (region role, labelled, keyboard-focusable buttons). The
+/// visitor's choice is remembered per card in localStorage under a key that includes the card id,
+/// so one card's choice never bleeds into another card or tenant.
+///
+/// The banner WORDING is resolved at runtime from the account's Legal Library `cookie_consent` doc
+/// (item override -> user override -> account default -> sample), never copied into the card row.
+/// The privacy link uses the card's own `cookie_banner_privacy_url` when the creator supplied one;
+/// otherwise it reuses the account's shared privacy page — nothing is hard-coded or invented.
+pub async fn cookie_banner(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    card_id: &str,
+    item_overrides: Option<&Value>,
+    user_id: Option<Uuid>,
+    privacy_url: Option<&str>,
+) -> String {
+    let esc = crate::templates::html_escape;
+
+    let ov = item_override_from_json(item_overrides, "cookie_consent");
+    let cookie = resolve(pool, tenant_id, "cookie_consent", ov.as_deref(), user_id).await;
+    // Reuse the pre-populated sample when an admin explicitly cleared the wording, so a blank
+    // library never renders an empty (and thus misleading) banner — nothing new is invented.
+    let cookie_text = cookie.body.trim().to_string();
+    let cookie_text = if cookie_text.is_empty() {
+        sample_for("cookie_consent")
+            .map(|s| s.body)
+            .unwrap_or_default()
+    } else {
+        cookie_text
+    };
+
+    // The privacy link: the creator's own URL when supplied (validated http(s) at write time,
+    // escaped here so it can never inject markup), else the account's shared privacy page — the
+    // same link `email_legal_footer` already reuses.
+    let privacy_link = match privacy_url.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(u) => format!(
+            "<a href=\"{href}\" target=\"_blank\" rel=\"noopener\" style=\"color:#a5b4fc;text-decoration:underline\">Privacy Policy</a>",
+            href = esc(u),
+        ),
+        None => format!(
+            "<a href=\"https://funnelswift.net/legal/privacy?tenant={}\" target=\"_blank\" rel=\"noopener\" style=\"color:#a5b4fc;text-decoration:underline\">Privacy Policy</a>",
+            tenant_id
+        ),
+    };
+
+    // Scoped per card: the card id is globally unique, so the key is per-card AND per-tenant by
+    // construction. The old account-wide `fs_cookie_consent` key is deliberately NOT reused.
+    let storage_key = format!("fs_cookie_consent:{}", card_id);
+
+    format!(
+        r#"<div id="fs-cookie-banner" role="region" aria-label="Cookie consent" style="position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#0f172a;color:#e2e8f0;padding:12px 16px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-size:13px;line-height:1.5;display:none;box-shadow:0 -4px 24px rgba(0,0,0,.35)">
+<div style="max-width:760px;margin:0 auto;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+<div style="flex:1;min-width:200px">{text} {privacy}</div>
+<div style="display:flex;gap:8px;align-items:center">
+<button id="fs-cookie-accept" type="button" style="background:#4f46e5;color:#fff;border:0;border-radius:6px;padding:8px 14px;cursor:pointer;font-size:13px">Accept</button>
+<button id="fs-cookie-decline" type="button" style="background:transparent;color:#cbd5e1;border:1px solid #475569;border-radius:6px;padding:8px 14px;cursor:pointer;font-size:13px">Decline</button>
+</div>
+</div>
+</div>
+<script>
+(function(){{
+var banner=document.getElementById('fs-cookie-banner');
+if(banner&&!localStorage.getItem('{key}')){{
+banner.style.display='block';
+document.getElementById('fs-cookie-accept').addEventListener('click',function(){{localStorage.setItem('{key}','accepted');banner.style.display='none';}});
+document.getElementById('fs-cookie-decline').addEventListener('click',function(){{localStorage.setItem('{key}','declined');banner.style.display='none';}});
+}}
+}})();
+</script>"#,
+        text = esc(&cookie_text),
+        privacy = privacy_link,
+        key = storage_key,
     )
 }
 

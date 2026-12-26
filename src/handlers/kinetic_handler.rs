@@ -576,7 +576,7 @@ pub async fn list_cards(
         .parse()
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
     let rows = sqlx::query(
-        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, header_code, footer_code, body_code, created_at, updated_at FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
+        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, cookie_banner_enabled, cookie_banner_privacy_url, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, header_code, footer_code, body_code, created_at, updated_at FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
     ).bind(tenant_id).fetch_all(&state.pool).await?;
     use sqlx::Row;
     let cards: Vec<Value> = rows.iter().map(|r| json!({
@@ -646,6 +646,10 @@ pub async fn list_cards(
         "age_gate_type": r.try_get::<Option<String>, _>("age_gate_type").unwrap_or(None),
         "age_gate_message": r.try_get::<Option<String>, _>("age_gate_message").unwrap_or(None),
         "consent_decline_redirect": r.try_get::<Option<String>, _>("consent_decline_redirect").unwrap_or(None),
+        // Per-card cookie banner (kanban t_8ed82814) — the editor prefills its toggle + privacy
+        // link from these. NOT plan-gated: a consent banner is a compliance basic, not a premium.
+        "cookie_banner_enabled": r.try_get::<Option<bool>, _>("cookie_banner_enabled").unwrap_or(None).unwrap_or(false),
+        "cookie_banner_privacy_url": r.try_get::<Option<String>, _>("cookie_banner_privacy_url").unwrap_or(None),
         "created_at": r
             .try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")
             .map(|t| t.to_rfc3339())
@@ -1215,6 +1219,38 @@ pub async fn update_card(
             ))
         }
     };
+    // Per-card cookie banner (kanban t_8ed82814). An ABSENT key leaves the column alone (COALESCE
+    // below); an explicit value sets it. The privacy URL, when supplied, must be http(s) so a
+    // stored value can never render a `javascript:` link onto the public page.
+    let cookie_banner_enabled: Option<bool> = match body.get("cookie_banner_enabled") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "cookie_banner_enabled must be true or false".into(),
+            ))
+        }
+    };
+    let cookie_banner_privacy_url: Option<String> = match body.get("cookie_banner_privacy_url") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => {
+            let v = s.trim();
+            if v.is_empty() {
+                Some(String::new()) // explicit clear
+            } else if safe_redirect_target(v).is_some() {
+                Some(v.to_string())
+            } else {
+                return Err(AppError::BadRequest(
+                    "cookie_banner_privacy_url must be an http:// or https:// URL".into(),
+                ));
+            }
+        }
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "cookie_banner_privacy_url must be a string".into(),
+            ))
+        }
+    };
     let video_id = body["video_id"]
         .as_str()
         .map(crate::security::lead_fields::strip_nul);
@@ -1422,7 +1458,7 @@ pub async fn update_card(
         .unwrap_or("#ffffff");
     crate::color_scheme::check_readable(eff_bg, eff_text, eff_accent, eff_bbg, eff_btc)
         .map_err(AppError::UnprocessableEntity)?;
-    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active), scheme=COALESCE($27,scheme), base_color=COALESCE($28,base_color), gradient_type=COALESCE($29,gradient_type), gradient_from=COALESCE($30,gradient_from), gradient_to=COALESCE($31,gradient_to), pattern=COALESCE($32,pattern), motion=COALESCE($33::varchar,motion), seo_title=COALESCE($34,seo_title), seo_description=COALESCE($35,seo_description), seo_image=COALESCE($36,seo_image), seo_keywords=COALESCE($37,seo_keywords), seo_noindex=COALESCE($38,seo_noindex), header_code=COALESCE($39,header_code), footer_code=COALESCE($40,footer_code), body_code=COALESCE($41,body_code) WHERE id=$1 AND tenant_id=$2 RETURNING slug")
+    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active), scheme=COALESCE($27,scheme), base_color=COALESCE($28,base_color), gradient_type=COALESCE($29,gradient_type), gradient_from=COALESCE($30,gradient_from), gradient_to=COALESCE($31,gradient_to), pattern=COALESCE($32,pattern), motion=COALESCE($33::varchar,motion), seo_title=COALESCE($34,seo_title), seo_description=COALESCE($35,seo_description), seo_image=COALESCE($36,seo_image), seo_keywords=COALESCE($37,seo_keywords), seo_noindex=COALESCE($38,seo_noindex), header_code=COALESCE($39,header_code), footer_code=COALESCE($40,footer_code), body_code=COALESCE($41,body_code), cookie_banner_enabled=COALESCE($42,cookie_banner_enabled), cookie_banner_privacy_url=COALESCE($43,cookie_banner_privacy_url) WHERE id=$1 AND tenant_id=$2 RETURNING slug")
         .bind(id).bind(tenant_id)
         .bind(body["title"].as_str())
         .bind(bio)
@@ -1449,6 +1485,7 @@ pub async fn update_card(
         .bind(motion)
         .bind(seo_title).bind(seo_description).bind(seo_image).bind(seo_keywords).bind(seo_noindex_change)
         .bind(header_code).bind(footer_code).bind(body_code)
+        .bind(cookie_banner_enabled).bind(cookie_banner_privacy_url.as_deref())
         .fetch_optional(&state.pool).await;
     // THE ADDRESS WAS TAKEN BETWEEN THE CHECK AND THE WRITE (measured live 2026-11-17).
     // The pre-check above reads a free address and then this UPDATE writes it, so two saves that
@@ -2863,7 +2900,7 @@ pub async fn render_card(
         // a claimed host answers only its own workspace's cards, and anything else is 404. The
         // fallback still applies where there is no scope at all (the product domain), which is the
         // only place it was ever meant to keep a printed link working.
-        "SELECT k.id, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.user_id, k.legal_overrides, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.seo_title, k.seo_description, k.seo_image, k.seo_noindex, k.seo_keywords, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, k.header_code, k.footer_code, k.body_code, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding, EXISTS(SELECT 1 FROM tenant_logos tl WHERE tl.tenant_id = k.tenant_id) AS has_logo FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active AND ($2::uuid IS NULL OR k.tenant_id = $2) ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
+        "SELECT k.id, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.user_id, k.legal_overrides, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.seo_title, k.seo_description, k.seo_image, k.seo_noindex, k.seo_keywords, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, k.header_code, k.footer_code, k.body_code, k.cookie_banner_enabled, k.cookie_banner_privacy_url, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding, EXISTS(SELECT 1 FROM tenant_logos tl WHERE tl.tenant_id = k.tenant_id) AS has_logo FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active AND ($2::uuid IS NULL OR k.tenant_id = $2) ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
     )
     .bind(&slug)
     .bind(scope)
@@ -3542,6 +3579,34 @@ pub async fn render_card(
         }
         None => String::new(),
     };
+    // Per-card cookie banner (kanban t_8ed82814). Rendered ONLY when the card's toggle is on; the
+    // wording + privacy link resolve from the same Legal Library + card fields as the footer, and
+    // the visitor's choice is remembered per card/tenant in localStorage (no cross-card bleed).
+    let cookie_banner_enabled: bool = r
+        .try_get::<Option<bool>, _>("cookie_banner_enabled")
+        .unwrap_or(None)
+        .unwrap_or(false);
+    let cookie_banner_privacy_url: Option<String> = r
+        .try_get::<Option<String>, _>("cookie_banner_privacy_url")
+        .unwrap_or(None);
+    let cookie_banner = if cookie_banner_enabled {
+        match tenant_id {
+            Some(tid) => {
+                crate::handlers::legal_library::cookie_banner(
+                    &state.pool,
+                    tid,
+                    &card_id.to_string(),
+                    card_legal_overrides.as_ref(),
+                    card_user_id,
+                    cookie_banner_privacy_url.as_deref(),
+                )
+                .await
+            }
+            None => String::new(),
+        }
+    } else {
+        String::new()
+    };
     let account_logo = if has_logo {
         tenant_id
             .map(|t| format!("/api/v1/branding/logo/{t}"))
@@ -3775,7 +3840,7 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 {custom_body}
 <script>
 (function(){{try{{var c="{card_id_tracker}";if(!c||c.length<10)return;var a="https://funnelswift.net";var u=navigator.userAgent||"";if(/bot|crawler|spider/i.test(u))return;var s=(function(){{try{{var k="fs_sid",v=sessionStorage.getItem(k);if(!v){{v=Date.now().toString(36)+Math.random().toString(36).slice(2,10);sessionStorage.setItem(k,v)}}return v}}catch(e){{return""}}}})();function t(e,x){{var b={{event_type:e||"view",session_id:s.substring(0,64),user_agent:u.substring(0,500),referrer_url:document.referrer||"",device_type:screen.width<768?"mobile":screen.width<1024?"tablet":"desktop",screen_size:(screen.width||0)+"x"+(screen.height||0)}};var p=new URLSearchParams(location.search);["utm_source","utm_medium","utm_campaign","utm_content","utm_term"].forEach(function(k){{var v=p.get(k);if(v)b[k]=v}});if(x)Object.assign(b,x);try{{if(window.fetch){{fetch(a+"/card/"+c+"/track",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(b),keepalive:!0}});return}}}}catch(e){{}}var r=new XMLHttpRequest();r.open("POST",a+"/card/"+c+"/track",!0);r.setRequestHeader("Content-Type","application/json");r.send(JSON.stringify(b))}}setTimeout(function(){{t("view")}},100);var lv=0;document.addEventListener("visibilitychange",function(){{if(document.visibilityState==="hidden"&&!lv){{lv=1;t("leave")}}}});document.querySelectorAll("a[href]").forEach(function(e){{e.addEventListener("click",function(){{t("click",{{click_label:(e.textContent||"").trim().substring(0,100),click_url:e.getAttribute("href")||""}})}})}})}}catch(e){{}}}})();
-</script>{blocks_script}{legal_footer}{custom_footer}
+</script>{blocks_script}{legal_footer}{cookie_banner}{custom_footer}
 </body>
 </html>"#,
         page_title_display = page_title_display,
@@ -3807,6 +3872,7 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
         branding_html = branding_html,
         motion = motion,
         legal_footer = legal_footer,
+        cookie_banner = cookie_banner,
         custom_header = custom_header_html,
         custom_body = custom_body_html,
         custom_footer = custom_footer_html

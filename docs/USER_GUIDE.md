@@ -61,6 +61,13 @@ Kinetic cards are your digital business cards, bio-links, landing pages and micr
 - **Paid plans only** — the Custom code tab is marked 🔒 PRO on the free plan.
 - **Custom code only appears on your custom domain.** It renders only when the card is opened on your own verified custom domain — never on the `*.kntcrd.com` subdomain or the shared link. Your code is kept safe either way; it is simply hidden until the card is opened on your own domain.
 
+**Cookie banner.** Each card can show its own cookie-consent banner, turned on or off per card. Open a card and find the **Cookie banner** box in the editor.
+
+- **Per-card toggle** — tick *Show a cookie banner to visitors* to show one, untick to hide it. It only affects that one card.
+- **Privacy link (optional)** — paste the URL of your privacy policy. The banner's **Privacy Policy** link uses it; leave it blank and it links to the policy you set in **Library → Legal**.
+- **What the visitor sees** — a full-width banner fixed to the bottom of the page with **Accept** and **Decline**. It appears on first visit and disappears as soon as they choose. Their choice is remembered for that page only, so it does not come back on every reload.
+- **No bleed between pages** — turning it on, or a visitor's choice, on one card never affects another card or another account.
+
 ### Campaigns
 
 Your campaigns.
@@ -125,7 +132,7 @@ Your legal text — campaign rules, privacy policy, terms of service, affiliate 
 - **One edit point** — change the default and every page and email that has not been changed individually updates at once. No redeploy.
 - **An override if you need one** — a single card or form can carry its own text; everything else keeps the account default.
 - **Who edits what** — the account owner sets the default. A team member can set their *own* override, which applies to the pages they own and falls back to the default otherwise.
-- **At the point of use** — a visitor opens your legal text in a pop-up on the page, and the cookie banner explains what cookies you use. Each document also has a link to its one shared page you can hand out.
+- **At the point of use** — a visitor opens your legal text in a pop-up on the page. The *cookie banner* is a separate, per-card setting (see **Kinetic Cards → Cookie banner**): it is turned on per card, uses your `cookie_consent` wording, and links to your privacy policy. Each document also has a link to its one shared page you can hand out.
 
 New accounts start with sample text ready to edit — save it to make it yours.
 

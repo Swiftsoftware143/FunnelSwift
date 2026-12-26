@@ -1152,6 +1152,36 @@ function MFC(data){
   if(!gateOn) gateBox.appendChild(El("span",{"class":"kc-lock kc-tpl-lock"},"\ud83d\udd12 PRO"));
   p0.appendChild(gateBox);
 
+  // ── Cookie banner (kanban t_8ed82814) — per-card, NOT plan-gated (a consent banner is a
+  //    compliance basic). A full-width bottom banner with Accept + Decline and a privacy link.
+  //    Saved straight to the card (PUT /kinetic/cards/:id) with only the two keys, so the main
+  //    Save never has to know about it. Prefilled from list_cards.
+  var cbBox=El("div",{style:"margin-top:10px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px"});
+  cbBox.appendChild(El("label",{style:"font-size:11px;font-weight:600;color:#475569;display:block;margin-bottom:6px"},"Cookie banner"));
+  var cbRow=El("label",{style:"font-size:10px;color:#475569;display:flex;align-items:center;margin-bottom:6px"});
+  var cbOn=El("input",{id:"mc-cookie-on",type:"checkbox",style:"margin:0 6px 0 0"});
+  cbOn.checked=!!c.cookie_banner_enabled;
+  cbRow.appendChild(cbOn);
+  cbRow.appendChild(El("span",null,"Show a cookie banner to visitors"));
+  cbBox.appendChild(cbRow);
+  cbBox.appendChild(El("input",{id:"mc-cookie-privacy",type:"text",value:c.cookie_banner_privacy_url||"",placeholder:"Privacy policy link (https://…, optional)",style:"width:100%;padding:6px 8px;font-size:12px;border:1px solid #e2e8f0;border-radius:6px;box-sizing:border-box"}));
+  cbBox.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin:6px 0 0;line-height:1.4"},"A full-width banner at the bottom of the page with Accept and Decline. A visitor's choice is remembered for this page only. Leave the link blank to use your privacy policy."));
+  var cbMsg=El("span",{style:"font-size:10px;margin-left:8px;color:#64748b"});
+  var cbBtn=El("button",{"class":"btn",type:"button",style:"margin-top:6px;font-size:11px;padding:5px 12px",onclick:function(){
+    var cid=mb_._cid;
+    if(!cid){cbMsg.style.color="#dc2626";cbMsg.textContent="Save the card first.";return;}
+    var cbody={cookie_banner_enabled:!!(($("mc-cookie-on")||{}).checked),cookie_banner_privacy_url:(($("mc-cookie-privacy")||{}).value)||""};
+    cbBtn.disabled=true;cbMsg.style.color="#64748b";cbMsg.textContent="Saving...";
+    api("/api/v1/kinetic/cards/"+cid,{method:"PUT",body:JSON.stringify(cbody)}).then(function(r){
+      cbBtn.disabled=false;cbMsg.style.color="#16a34a";cbMsg.textContent="Cookie banner saved \u2713";
+      if(r){c.cookie_banner_enabled=!!cbody.cookie_banner_enabled;c.cookie_banner_privacy_url=cbody.cookie_banner_privacy_url||null;}
+    }).catch(function(e){
+      cbBtn.disabled=false;cbMsg.style.color="#dc2626";cbMsg.textContent=(e&&e.message)||"Could not save";
+    });
+  }},"Save");
+  cbBox.appendChild(El("div",{style:"margin-top:2px"},[cbBtn,cbMsg]));
+  p0.appendChild(cbBox);
+
   // ── CTA buttons — GET/POST /api/v1/kinetic/cards/:id/buttons, DELETE /kinetic/buttons/:id
   //    kanban t_4cc3f695: both handlers are real (kinetic_buttons table) and had no caller
   //    in any shipped shell, so the only way to get a button onto a card was SQL.
