@@ -947,7 +947,7 @@ function LWTL(){
     var a=Array.isArray(d)?d:((d&&d.data)?d.data:[]);
     WTL=a;
     $("ct").innerHTML='<div class="cc"><h3>Lead Forms ('+a.length+') <span id="wtl-add"></span></h3>'
-      +'<p style="color:#64748b;font-size:13px;margin-bottom:10px">A lead form is a small form you paste onto <strong>your own website</strong>. Every visitor who fills it in arrives in <strong>Leads</strong>, stamped with the tag you choose here &mdash; that tag is also what credits the affiliate whose form it is. Press <strong>Get code</strong> for the snippet to paste.</p>'
+      +'<p style="color:#64748b;font-size:13px;margin-bottom:10px">A lead form is a small form you paste onto <strong>your own website</strong>. Every visitor who fills it in arrives in <strong>Leads</strong>, stamped with the tag you choose here &mdash; that tag is also what credits the affiliate whose form it is. Choose <strong>Reader</strong> instead of a form to read a form already on your page (its email / name / phone fields are detected automatically). Press <strong>Get code</strong> for the snippet to paste.</p>'
       +'<div id="wtl-list"></div></div>';
     $("wtl-add").appendChild(El("button",{"class":"btn btn-sm",onclick:function(){MWTL(null)}},"+ New form"));
     api("/api/v1/tags").then(function(t){
@@ -967,7 +967,7 @@ function LWTL(){
          /api/v1/tags a moment later, hence data-wtltag + the repaint below. */
       var tid=(Array.isArray(f.tag_ids)&&f.tag_ids.length)?String(f.tag_ids[0]):"";
       var tr=El("tr");
-      tr.innerHTML='<td><strong>'+X(f.name||"-")+'</strong></td><td>'+X(f.form_title||"-")+'</td><td>'+X(fs)+'</td>'
+      tr.innerHTML='<td><strong>'+X(f.name||"-")+'</strong> <span style="color:#94a3b8;font-size:11px">'+(f.mode==="reader"?"reader":"form")+'</span></td><td>'+X(f.form_title||"-")+'</td><td>'+X(fs)+'</td>'
         +'<td data-wtltag="'+X(tid)+'">'+X(tagLabel(tid))+'</td>'
         +'<td><span class="badge '+(f.is_active===false?"br":"bg")+'">'+(f.is_active===false?"Off":"Live")+'</span></td>'
         +'<td>'+(f.created_at?TSFMT(f.created_at,0):"-")+'</td><td style="white-space:nowrap"></td>';
@@ -1004,7 +1004,16 @@ function MWTL(id){
   O(id?"Edit lead form":"New lead form",function(){
     var mb=$("mb");
     mb.appendChild(ff("Name",El("input",{id:"wtl-name",value:(f&&f.name)||"",placeholder:"Newsletter signup",maxlength:"120"})));
-    mb.appendChild(ff("Form title",El("input",{id:"wtl-title",value:(f&&f.form_title)||"Get Started",placeholder:"Get Started"})));
+    /* Capture mode (2026-12-27): FORM renders FunnelSwift's own form (the existing presentations);
+       READER reads a form already on the customer's page and mirrors its fields automatically. */
+    var modeSel=El("select",{id:"wtl-mode"});
+    [["form","Form — FunnelSwift shows its own form"],["reader","Reader — read a form already on my page"]].forEach(function(p){
+      modeSel.appendChild(El("option",{value:p[0]},p[1]));
+    });
+    if(f&&f.mode)modeSel.value=f.mode;
+    mb.appendChild(ff("Capture mode",modeSel));
+    var formOnly=El("div",{id:"wtl-formonly"});
+    formOnly.appendChild(ff("Form title",El("input",{id:"wtl-title",value:(f&&f.form_title)||"Get Started",placeholder:"Get Started"})));
     var wrap=El("div",{style:"margin:10px 0"});
     wrap.appendChild(El("div",{style:"font-size:12px;font-weight:600;color:#475569;margin-bottom:4px"},"Fields"));
     [["name","Name"],["email","Email"],["phone","Phone"],["company","Company"],["message","Message"]].forEach(function(p){
@@ -1014,7 +1023,52 @@ function MWTL(id){
       var lbl=El("label",{style:"display:inline-flex;align-items:center;gap:5px;margin-right:14px;font-size:13px;color:#334155"},[cb,document.createTextNode(p[1])]);
       wrap.appendChild(lbl);
     });
-    mb.appendChild(wrap);
+    formOnly.appendChild(wrap);
+    formOnly.appendChild(ff("Thank-you message",El("input",{id:"wtl-thanks",value:(f&&f.thank_you_message)||"",placeholder:"Thanks - we got your details."})));
+    formOnly.appendChild(ff("Redirect after submit (optional)",El("input",{id:"wtl-redir",value:(f&&f.redirect_url)||"",placeholder:"https://your-site.com/thanks"})));
+    /* Legal text (2026-12-15): ONE per-form override of the account default (Settings -> Privacy & terms).
+       Blank = use the default; no default and blank = no privacy/terms link is rendered at all. */
+    var legalTa=El("textarea",{id:"wtl-legal",rows:"4",placeholder:"Leave blank to use your account default."});
+    legalTa.value=(f&&f.legal_text)||"";
+    formOnly.appendChild(ff("Privacy & terms (this form only)",legalTa));
+    formOnly.appendChild(El("p",{style:"color:#64748b;font-size:12px;margin:2px 0 10px"},"Opens in a pop-up on the form. Blank falls back to the account default you set in Settings."));
+    /* Presentation style (2026-12-15): how the snippet renders on the host page. The lead always posts
+       to the same FunnelSwift door; only the wrapper the visitor sees changes. */
+    var presSel=El("select",{id:"wtl-pres"});
+    [["inline","Inline form (default)"],["age_gate","Age gate (21+)"],["slide_in","Slide-in card"]].forEach(function(p){
+      presSel.appendChild(El("option",{value:p[0]},p[1]));
+    });
+    if(f&&f.presentation)presSel.value=f.presentation;
+    formOnly.appendChild(ff("Presentation style",presSel));
+
+    var gateSel=El("select",{id:"wtl-gate"});
+    [["confirm","21+ Yes / Exit"],["dob","Date of birth (MM/DD/YYYY)"],["geo","Geo-aware (18+ / 21+)"]].forEach(function(p){
+      gateSel.appendChild(El("option",{value:p[0]},p[1]));
+    });
+    if(f&&f.gate_mode)gateSel.value=f.gate_mode;
+    var gateRow=El("div",{id:"wtl-gate-row",style:"margin:0 0 10px"});
+    gateRow.appendChild(ff("Age-gate mode",gateSel));
+    formOnly.appendChild(gateRow);
+
+    var posSel=El("select",{id:"wtl-slidepos"});
+    [["bottom_right","Bottom right"],["bottom_left","Bottom left"]].forEach(function(p){
+      posSel.appendChild(El("option",{value:p[0]},p[1]));
+    });
+    if(f&&f.slide_position)posSel.value=f.slide_position;
+    var posRow=El("div",{id:"wtl-slidepos-row",style:"margin:0 0 10px"});
+    posRow.appendChild(ff("Slide-in position",posSel));
+    formOnly.appendChild(posRow);
+
+    /* CTA (2026-12-15): the slide-in button label — separate from the headline (form_title, the offer).
+       Blank falls back to "Get started". */
+    var ctaRow=El("div",{id:"wtl-cta-row",style:"margin:0 0 10px"});
+    ctaRow.appendChild(ff("Slide-in button text",El("input",{id:"wtl-cta",value:(f&&f.cta_text)||"",placeholder:"Get started",maxlength:"120"})));
+    formOnly.appendChild(ctaRow);
+
+    var readerNote=El("p",{id:"wtl-reader-note",style:"display:none;color:#334155;font-size:13px;margin:0 0 10px;background:#f1f5f9;padding:10px;border-radius:6px"},
+      "The reader inspects the form already on your page, auto-detects its email / name / phone fields and sends each submission to FunnelSwift — no per-site code. Paste the snippet once anywhere on the page and leave your own form exactly as it is.");
+    mb.appendChild(formOnly);
+    mb.appendChild(readerNote);
     var sel=El("select",{id:"wtl-tag"});
     sel.appendChild(El("option",{value:""},"No tag"));
     (WTLTAGS||[]).forEach(function(t){sel.appendChild(El("option",{value:t.id},X(t.name)));});
@@ -1028,54 +1082,19 @@ function MWTL(id){
     }
     mb.appendChild(ff("Tag every lead from this form",sel));
     mb.appendChild(El("p",{style:"color:#64748b;font-size:12px;margin:2px 0 10px"},"The tag is what credits the affiliate who hands the form out, so pick one when this form belongs to an affiliate."));
-    mb.appendChild(ff("Thank-you message",El("input",{id:"wtl-thanks",value:(f&&f.thank_you_message)||"",placeholder:"Thanks - we got your details."})));
-    mb.appendChild(ff("Redirect after submit (optional)",El("input",{id:"wtl-redir",value:(f&&f.redirect_url)||"",placeholder:"https://your-site.com/thanks"})));
-    /* Legal text (2026-12-15): ONE per-form override of the account default (Settings -> Privacy & terms).
-       Blank = use the default; no default and blank = no privacy/terms link is rendered at all. */
-    var legalTa=El("textarea",{id:"wtl-legal",rows:"4",placeholder:"Leave blank to use your account default."});
-    legalTa.value=(f&&f.legal_text)||"";
-    mb.appendChild(ff("Privacy & terms (this form only)",legalTa));
-    mb.appendChild(El("p",{style:"color:#64748b;font-size:12px;margin:2px 0 10px"},"Opens in a pop-up on the form. Blank falls back to the account default you set in Settings."));
-    /* Presentation style (2026-12-15): how the snippet renders on the host page. The lead always posts
-       to the same FunnelSwift door; only the wrapper the visitor sees changes. */
-    var presSel=El("select",{id:"wtl-pres"});
-    [["inline","Inline form (default)"],["age_gate","Age gate (21+)"],["slide_in","Slide-in card"]].forEach(function(p){
-      presSel.appendChild(El("option",{value:p[0]},p[1]));
-    });
-    if(f&&f.presentation)presSel.value=f.presentation;
-    mb.appendChild(ff("Presentation style",presSel));
-
-    var gateSel=El("select",{id:"wtl-gate"});
-    [["confirm","21+ Yes / Exit"],["dob","Date of birth (MM/DD/YYYY)"],["geo","Geo-aware (18+ / 21+)"]].forEach(function(p){
-      gateSel.appendChild(El("option",{value:p[0]},p[1]));
-    });
-    if(f&&f.gate_mode)gateSel.value=f.gate_mode;
-    var gateRow=El("div",{id:"wtl-gate-row",style:"margin:0 0 10px"});
-    gateRow.appendChild(ff("Age-gate mode",gateSel));
-    mb.appendChild(gateRow);
-
-    var posSel=El("select",{id:"wtl-slidepos"});
-    [["bottom_right","Bottom right"],["bottom_left","Bottom left"]].forEach(function(p){
-      posSel.appendChild(El("option",{value:p[0]},p[1]));
-    });
-    if(f&&f.slide_position)posSel.value=f.slide_position;
-    var posRow=El("div",{id:"wtl-slidepos-row",style:"margin:0 0 10px"});
-    posRow.appendChild(ff("Slide-in position",posSel));
-    mb.appendChild(posRow);
-
-    /* CTA (2026-12-15): the slide-in button label — separate from the headline (form_title, the offer).
-       Blank falls back to "Get started". */
-    var ctaRow=El("div",{id:"wtl-cta-row",style:"margin:0 0 10px"});
-    ctaRow.appendChild(ff("Slide-in button text",El("input",{id:"wtl-cta",value:(f&&f.cta_text)||"",placeholder:"Get started",maxlength:"120"})));
-    mb.appendChild(ctaRow);
 
     var toggle=function(){
+      var mode=($("wtl-mode")||{}).value||"form";
+      var fo=$("wtl-formonly"),rn=$("wtl-reader-note");
+      if(fo)fo.style.display=(mode==="reader")?"none":"";
+      if(rn)rn.style.display=(mode==="reader")?"":"none";
       var v=($("wtl-pres")||{}).value||"inline";
       var gr=$("wtl-gate-row"),pr=$("wtl-slidepos-row"),cr=$("wtl-cta-row");
       if(gr)gr.style.display=(v==="age_gate")?"":"none";
       if(pr)pr.style.display=(v==="slide_in")?"":"none";
       if(cr)cr.style.display=(v==="slide_in")?"":"none";
     };
+    modeSel.onchange=toggle;
     presSel.onchange=toggle;
     toggle();
     $("mf").appendChild(El("button",{"class":"btn btn-o",onclick:C},"Cancel"));
@@ -1107,6 +1126,7 @@ function SWTL(id){
   /* Presentation style (2026-12-15). Sent unconditionally like the two fields above: an omitted key
      is "leave it alone" and the normalised value is what the snippet generator reads. */
   d.presentation=($("wtl-pres")||{}).value||"inline";
+  d.mode=($("wtl-mode")||{}).value||"form";
   d.gate_mode=($("wtl-gate")||{}).value||"confirm";
   d.slide_position=($("wtl-slidepos")||{}).value||"bottom_right";
   d.cta_text=(($("wtl-cta")||{}).value||"").trim();
@@ -1121,9 +1141,14 @@ function SWTL(id){
 function WWTL(id){
   api("/api/v1/web-to-lead/configs/"+id+"/embed").then(function(d){
     var code=(d&&d.embed_code)||"";
+    var f=(WTL||[]).filter(function(x){return String(x.id)===String(id);})[0]||null;
+    var isReader=!!(f&&f.mode==="reader");
     O("Embed code",function(){
       var mb=$("mb");
-      mb.appendChild(El("p",{style:"color:#64748b;font-size:13px;margin:0 0 8px"},"Paste this where the form should appear on your own page. It posts straight to FunnelSwift, so nothing else needs connecting."));
+      mb.appendChild(El("p",{style:"color:#64748b;font-size:13px;margin:0 0 8px"},
+        isReader
+        ? "Paste this once anywhere on your page (for example into your site's footer or code-injector). It reads the form already there, detects its email / name / phone fields and sends each submission to FunnelSwift — your own form stays exactly as it is."
+        : "Paste this where the form should appear on your own page. It posts straight to FunnelSwift, so nothing else needs connecting."));
       var ta=El("textarea",{id:"wtl-code",readonly:"readonly",style:"width:100%;height:190px;font:12px/1.4 ui-monospace,Menlo,monospace;padding:8px;border:1px solid #cbd5e1;border-radius:6px"});
       ta.value=code;
       mb.appendChild(ta);

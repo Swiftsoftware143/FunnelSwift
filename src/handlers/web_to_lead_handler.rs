@@ -38,6 +38,11 @@ pub struct CreateWebToLeadConfig {
     /// Per-form legal override (2026-12-15). Empty = use the account default. The account default is
     /// ONE privacy+terms text in `tenant_settings` key `legal_text`; this field overrides it here.
     pub legal_text: Option<String>,
+    /// Capture mode (2026-12-27): `form` (FunnelSwift renders its own form — the existing
+    /// inline/age_gate/slide_in presentations) or `reader` (a snippet that reads an EXISTING form on
+    /// the customer's page, auto-detects its fields and mirrors the submission to FunnelSwift). The
+    /// tag binding and the web-to-lead door are identical for both.
+    pub mode: Option<String>,
 }
 
 /// A CTA is a button label, not a paragraph — clipped tight so it cannot break the card's layout.
@@ -74,6 +79,16 @@ fn normalise_slide_position(raw: Option<&str>) -> &'static str {
     match lower(raw).as_deref() {
         Some("bottom_left") | Some("bottom-left") | Some("left") => "bottom_left",
         _ => "bottom_right",
+    }
+}
+
+/// Canonical capture mode (2026-12-27). `reader` is the only non-form value; anything else
+/// (including absent or unrecognised) means `form`, so a stored doc that predates this feature keeps
+/// rendering exactly as it did.
+fn normalise_mode(raw: Option<&str>) -> &'static str {
+    match lower(raw).as_deref() {
+        Some("reader") => "reader",
+        _ => "form",
     }
 }
 
@@ -126,6 +141,7 @@ pub async fn list_web_to_lead_configs(
                     .get("presentation")
                     .cloned()
                     .unwrap_or(json!("inline")),
+                "mode": mapping.get("mode").cloned().unwrap_or(json!("form")),
                 "gate_mode": mapping.get("gate_mode").cloned().unwrap_or(json!("confirm")),
                 "slide_position": mapping
                     .get("slide_position")
@@ -209,6 +225,7 @@ pub async fn create_web_to_lead_config(
         "thank_you_message": clip(payload.thank_you_message.as_deref()),
         "redirect_url": clip(payload.redirect_url.as_deref()),
         "presentation": normalise_presentation(payload.presentation.as_deref()),
+        "mode": normalise_mode(payload.mode.as_deref()),
         "gate_mode": normalise_gate_mode(payload.gate_mode.as_deref()),
         "slide_position": normalise_slide_position(payload.slide_position.as_deref()),
         "exit_url": exit_url,
@@ -285,6 +302,11 @@ pub async fn update_web_to_lead_config(
     // render a half-built snippet.
     if let Some(v) = payload.get("presentation").and_then(|v| v.as_str()) {
         mapping["presentation"] = json!(normalise_presentation(Some(v)));
+    }
+    // Capture mode (2026-12-27). Normalised like create so a stray value never renders a half-built
+    // snippet; `mode` flips between the rendered form and the reader.
+    if let Some(v) = payload.get("mode").and_then(|v| v.as_str()) {
+        mapping["mode"] = json!(normalise_mode(Some(v)));
     }
     if let Some(v) = payload.get("gate_mode").and_then(|v| v.as_str()) {
         mapping["gate_mode"] = json!(normalise_gate_mode(Some(v)));
@@ -690,6 +712,99 @@ setTimeout(show,20000);"#
     html + &wrap_script(public_key, thanks_js, redirect_js, &init)
 }
 
+/// The READER snippet (2026-12-27): no form is rendered — the script reads an EXISTING form on the
+/// host page (or a formless email-input group) and mirrors its submission to FunnelSwift's own
+/// web-to-lead door. Field roles are auto-detected from `type`/`autocomplete`/`name`/`id`/label
+/// (email, name, phone, company, website), mapped to the canonical lead fields, and any unmapped
+/// field is kept under its own label as a custom field. The host form is never modified (capture-phase
+/// listeners, no `preventDefault`), and the lead carries the config's tag exactly as a rendered form
+/// does. Success is silent (the host form owns its own thank-you); only a refused capture surfaces a
+/// small toast.
+const READER_JS: &str = r#"function norm(s){return String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();}
+var SYN={email:['email','e mail','email address','work email','your email','newsletter','subscribe','enter your email'],first_name:['name','first name','firstname','given name','fname','full name','fullname','your name'],last_name:['last name','lastname','surname','family name','lname'],phone:['phone','phone number','mobile','cell','cell phone','telephone','tel','phone no'],business_name:['company','company name','business','business name','organisation','organization','employer'],website:['website','business domain','business website','website url','company website','web address','url']};
+var KEY={email:'email',first_name:'first_name',last_name:'last_name',phone:'phone',business_name:'company',website:'business domain'};
+function labelText(el){if(el.labels&&el.labels.length){return el.labels[0].textContent||'';}var w=el.closest?el.closest('label'):null;return w?(w.textContent||''):'';}
+function fieldKind(el){
+  var tag=String(el.tagName||'').toLowerCase();
+  if(tag!=='input'&&tag!=='select'&&tag!=='textarea')return null;
+  var type=String(el.getAttribute('type')||(tag==='textarea'?'textarea':(tag==='select'?'select':'text'))).toLowerCase();
+  if(type==='hidden'||type==='submit'||type==='button'||type==='reset'||type==='image'||type==='password'||type==='file'||type==='checkbox'||type==='radio')return null;
+  if(type==='email')return 'email';
+  if(type==='tel')return 'phone';
+  if(type==='url')return 'website';
+  var ac=String(el.getAttribute('autocomplete')||'').toLowerCase();
+  var ACM={email:'email',tel:'phone','given-name':'first_name','family-name':'last_name',name:'first_name',organization:'business_name',url:'website'};
+  if(ac&&ACM[ac])return ACM[ac];
+  var cands=[el.name||'',el.id||'',el.getAttribute('placeholder')||'',labelText(el)];
+  for(var i=0;i<cands.length;i++){
+    var n=norm(cands[i]);if(!n)continue;
+    for(var k in SYN){var arr=SYN[k];for(var j=0;j<arr.length;j++){if(n===arr[j])return k;}}
+  }
+  return null;
+}
+function cleanKey(s){
+  var n=norm(s).replace(/\s+/g,'_');
+  if(!n||n==='public_key'||n==='email'||n==='first_name'||n==='last_name'||n==='phone'||n==='company'||n==='business_domain')return '';
+  return n;
+}
+function collect(root){
+  var d={public_key:PK};var has=false;
+  var els=root.querySelectorAll('input,select,textarea');
+  for(var i=0;i<els.length;i++){
+    var el=els[i];var k=fieldKind(el);if(k===null)continue;
+    var v=String(el.value===undefined?'':el.value).trim();if(!v)continue;
+    if(KEY[k]){var key=KEY[k];if(!d[key]){d[key]=v;has=true;}}
+    else{var ck=cleanKey(labelText(el)||el.name||el.id||el.getAttribute('placeholder')||'');if(ck&&!d[ck])d[ck]=v;}
+  }
+  return {d:d,has:has};
+}
+function toast(msg){
+  var t=document.createElement('div');t.setAttribute('data-fsw-reader','1');
+  t.style.cssText='position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:2147483600;background:#7f1d1d;color:#fff;font:13px/1.4 system-ui,sans-serif;padding:9px 14px;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:90vw';
+  t.textContent=msg;document.body.appendChild(t);
+  setTimeout(function(){if(t.parentNode)t.parentNode.removeChild(t);},5000);
+}
+function send(d){
+  fetch(EP,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d),keepalive:true})
+  .then(function(r){return r.json().catch(function(){return{};}).then(function(j){
+    if(!r.ok){
+      var raw=j.error||('Error '+r.status);
+      var addr=raw.indexOf('email:')===0||raw.indexOf('email ')===0||String(raw).toLowerCase().indexOf('domain must contain a dot')>=0;
+      toast(addr?'That email address does not look right — please check the part after the @, like name@example.com.':raw);
+    }
+  });}).catch(function(){});
+}
+function captureFrom(root){var c=collect(root);if(c.has)send(c.d);}
+document.addEventListener('submit',function(e){var f=e.target;if(!f||String(f.tagName).toLowerCase()!=='form')return;captureFrom(f);},true);
+document.addEventListener('click',function(e){
+  var t=e.target;if(!t||!t.closest)return;
+  var btn=t.closest('button,input[type=submit],input[type=button],input[type=image],[role=button]');
+  if(!btn)return;
+  if(btn.closest&&btn.closest('form'))return;
+  var el=null,node=btn;
+  for(var up=0;up<5&&node;up++){
+    if(node.querySelector)el=node.querySelector('input[type=email]')||node.querySelector('input[name*=email],input[id*=email]');
+    if(el)break;node=node.parentElement;
+  }
+  if(!el)return;
+  var root=el;
+  while(root&&root.parentElement&&!root.parentElement.contains(btn))root=root.parentElement;
+  captureFrom(root.parentElement||document.body);
+},true);
+"#;
+
+/// Render the READER mode as a self-contained `<script>` (no markup — the reader injects nothing into
+/// the host page's own form). `PK` and `EP` are inlined exactly as the form snippets do.
+fn reader_snippet(id: &str, public_key: &str) -> String {
+    format!(
+        "<script data-fsw-reader=\"{id}\">\n(function(){{var PK={pk},EP={ep};\n{js}\n}})();\n</script>",
+        id = id,
+        pk = serde_json::to_string(public_key).unwrap_or_default(),
+        ep = serde_json::to_string(WTL_ENDPOINT).unwrap_or_default(),
+        js = READER_JS,
+    )
+}
+
 /// Build the full self-contained snippet for the stored presentation. The architecture rule is
 /// fixed: the snippet posts ONLY to FunnelSwift's own web-to-lead door (no third-party webhook).
 fn build_embed_code(
@@ -702,6 +817,11 @@ fn build_embed_code(
 ) -> String {
     let id = id.to_string();
     let pk = public_key.to_string();
+    // Capture mode (2026-12-27): `reader` does NOT render FunnelSwift's own form — it reads an
+    // existing form on the host page and mirrors its submission. Everything else is the form path.
+    if normalise_mode(mapping.get("mode").and_then(|v| v.as_str())) == "reader" {
+        return reader_snippet(&id, &pk);
+    }
     let presentation = normalise_presentation(mapping.get("presentation").and_then(|v| v.as_str()));
     // The effective legal text: a per-form `legal_text` overrides the account default; neither (or a
     // blank override that falls through to a blank default) renders no privacy/terms line at all.
@@ -1124,6 +1244,62 @@ mod tests {
             assert!(!code.contains("hooks.slack"), "no slack in: {code}");
             assert!(code.contains("name=\"website\""), "honeypot in: {code}");
         }
+    }
+
+    #[test]
+    fn reader_mode_renders_a_detecting_snippet_and_no_form() {
+        let id = Uuid::new_v4();
+        let pk = Uuid::new_v4();
+        let thanks = "\"Thanks\"".to_string();
+        let redirect = String::new();
+        let mut m = serde_json::Map::new();
+        m.insert("mode".into(), json!("reader"));
+        m.insert("presentation".into(), json!("inline")); // ignored when mode=reader
+        let code = build_embed_code(&id, &pk, &Value::Object(m), &thanks, &redirect, None);
+
+        // The reader injects NO markup of its own — it never renders a form.
+        assert!(!code.contains("<form"), "reader renders no form");
+        // It posts only to FunnelSwift's own door, and keeps the request alive through a page nav.
+        assert!(code.contains("https://funnelswift.net/api/v1/web-to-lead"));
+        assert_eq!(
+            code.matches("method:'POST'").count(),
+            1,
+            "one POST in: {code}"
+        );
+        assert!(
+            code.contains("keepalive"),
+            "survives the host form's own navigation"
+        );
+        // Auto-detection: type, autocomplete and label synonyms are all present.
+        assert!(code.contains("type==='email'"));
+        assert!(code.contains("'email address'"));
+        assert!(code.contains("'given-name'"));
+        assert!(code.contains("'first_name'"));
+        // The reserved `website` bot-trap is NEVER posted as `website` — the reader maps it to the
+        // non-reserved key `business domain` so a real business-domain field is not dropped.
+        assert!(
+            code.contains("website:'business domain'"),
+            "website maps to the non-reserved key"
+        );
+        // No third-party hooks, no IP lookup.
+        assert!(!code.contains("webhook"));
+        assert!(!code.contains("zapier"));
+        assert!(!code.contains("hooks.slack"));
+        assert!(!code.contains("api.country.is"));
+
+        // A form-mode mapping still renders the form (mode default is `form`).
+        let form = build_embed_code(&id, &pk, &mapping("inline", &[]), &thanks, &redirect, None);
+        assert!(form.contains("<form"), "form mode renders the form");
+    }
+
+    #[test]
+    fn normalise_mode_defaults_to_form() {
+        assert_eq!(normalise_mode(Some("reader")), "reader");
+        assert_eq!(normalise_mode(Some("READER")), "reader");
+        assert_eq!(normalise_mode(Some("form")), "form");
+        assert_eq!(normalise_mode(None), "form");
+        assert_eq!(normalise_mode(Some("")), "form");
+        assert_eq!(normalise_mode(Some("banana")), "form");
     }
 
     #[test]
