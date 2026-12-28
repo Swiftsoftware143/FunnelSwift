@@ -3181,7 +3181,7 @@ pub async fn render_card(
     .unwrap_or(None)
     .map(|v| v == "true" || v == "1");
     let show_branding = match hide_branding_badge {
-        Some(true) => plan_hides_badge,
+        Some(true) => !plan_hides_badge,
         Some(false) => true,
         None => !plan_hides_badge,
     };
