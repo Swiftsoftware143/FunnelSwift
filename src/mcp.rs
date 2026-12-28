@@ -907,6 +907,10 @@ fn page_write_properties() -> Value {
             "items": { "type": "object" },
             "description": "Alias of `layout_blocks` (preferred spelling: layout_blocks)."
         },
+        "legal_overrides": {
+            "type": "object",
+            "description": "Per-page legal footer (David 2026-12-28): map a doc_key (campaign_rules, privacy_policy, terms_of_service, affiliate_disclosure) to replacement text, or to the boolean false to HIDE that document on this page only. Absent or true = the workspace legal library's default shows it."
+        },
         "social_links": {
             "type": "array",
             "items": { "type": "object" },
