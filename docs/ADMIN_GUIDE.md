@@ -201,7 +201,16 @@ There is no `merge-fields` route: `/api/email-templates/merge-fields` answers 40
 
 ### Campaigns
 
-The workspace's own campaigns screen. No admin-only configuration lives here.
+The workspace's own campaigns screen (create / edit / archive a campaign: name, type, status and
+**Lead tag**).
+
+**Lead tag.** A campaign can carry one or more tags, stamped on every lead it captures. The
+campaign editor's **Lead tag** picker lists the workspace's tags and ticks the campaign's current
+ones; saving writes the picked ids (`tag_ids`), and ticking none clears the binding. The same field
+is writable by id (`tag_ids`) or by name (`tag_names`, create-if-missing) through
+`POST/PUT /api/v1/campaigns`, and through the MCP door's `create_campaign` / `update_campaign`
+tools — the fleet's zaarhub-ceo lane attaches a city's "Sponsor" tag to its draft campaign through
+the MCP door rather than typing "Lead tag: …" into the description.
 
 ### Card Analytics
 

@@ -1351,15 +1351,39 @@ function openCampaignModal(id) {
     body.innerHTML = `<form id="campaign-form">
       <div class="form-group"><label class="form-label">Name</label><input aria-label="Name" class="input" name="name" value="${x(c.name||'')}" required></div>
       <div class="form-row"><div class="form-group"><label class="form-label">Type</label><select aria-label="Type" class="input" name="type"><option value="email" ${(c.type||c.campaign_type||'email')==='email'?'selected':''}>Email</option><option value="sms" ${(c.type||c.campaign_type)==='sms'?'selected':''}>SMS</option></select></div><div class="form-group"><label class="form-label">Status</label><select aria-label="Status" class="input" name="status"><option value="draft" ${(c.status||'draft')==='draft'?'selected':''}>Draft</option><option value="active" ${c.status==='active'?'selected':''}>Active</option><option value="paused" ${c.status==='paused'?'selected':''}>Paused</option></select></div></div>
+      <div class="form-group"><label class="form-label">Lead tag</label><div id="campaign-tag-picker" style="max-height:130px;overflow:auto;border:1px solid var(--border);border-radius:6px;padding:8px;font-size:13px"><span style="color:var(--muted)">Loading tags…</span></div><div style="font-size:11px;color:var(--muted);margin-top:4px">Stamped on every lead this campaign captures. Tick none to leave leads untagged.</div></div>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
         <button type="button" class="btn btn-secondary" onclick="window._closeModal()">Cancel</button>
         <button type="submit" class="btn btn-primary">${id?'Update':'Create'}</button>
       </div>
     </form>`;
+    // Lead-tag picker (kanban t_ab180571): the workspace's tags, the campaign's current ones
+    // ticked. The API writes `tag_ids` BY ID (a present key REPLACES the list, [] clears it), so
+    // ids — never names — are what we collect and send (names would create-if-missing).
+    const currentTagIds = (c.tag_ids || []).map(t => String(t));
+    let tagPickerLoaded = false;
+    (async () => {
+      const box = document.getElementById('campaign-tag-picker');
+      if (!box) return;
+      let tags = [];
+      try { tags = await api('/tags'); tagPickerLoaded = true; } catch (e) { tags = []; }
+      if (!Array.isArray(tags)) tags = tags.data || tags.tags || [];
+      box.innerHTML = tags.length ? tags.map(t => {
+        const name = String(t.name || t);
+        const tid = String(t.id);
+        const on = currentTagIds.includes(tid) ? ' checked' : '';
+        return `<label style="display:block;padding:2px 0"><input type="checkbox" class="campaign-tag-chk" value="${x(tid)}"${on}> ${x(name)}</label>`;
+      }).join('') : '<span style="color:var(--muted)">No tags yet — create one on the Tags screen.</span>';
+    })();
     document.getElementById('campaign-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
       const data = Object.fromEntries(fd);
+      // Only overwrite the tag list when the picker actually loaded; a failed /tags read must
+      // never masquerade as "operator unticked everything" and clear the stored tags.
+      if (tagPickerLoaded) {
+        data.tag_ids = Array.from(document.querySelectorAll('.campaign-tag-chk:checked')).map(cb => cb.value);
+      }
       try {
         if (id) await api('/campaigns/'+id, { method: 'PUT', body: JSON.stringify(data) });
         else await api('/campaigns', { method: 'POST', body: JSON.stringify(data) });

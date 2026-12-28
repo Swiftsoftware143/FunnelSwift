@@ -891,6 +891,11 @@ Notes</pre>
         <p>A campaign is written and sent from here rather than from the email-template screen, so a
         one-off message to a list never edits the templates the app uses for signup and password
         mail.</p>
+        <p><strong>Lead tag.</strong> The campaign editor's <strong>Lead tag</strong> picker binds one
+        or more tags to the campaign — stamped on every lead it captures. It writes the picked tag ids
+        (`tag_ids`); the same field is writable by id or by name through
+        <code>POST/PUT /api/v1/campaigns</code> and the MCP door's <code>create_campaign</code> /
+        <code>update_campaign</code> tools.</p>
       </div>
 
       <div class="card">

@@ -1163,9 +1163,9 @@ fn spec_archive_tag() -> ToolSpec {
 fn spec_create_campaign() -> ToolSpec {
     ToolSpec::write(
         "create_campaign",
-        "Create a campaign in this workspace. `name` is required; `type`, `description` and \
-         `status` are optional (the console's form sends `type`). Returns the new campaign id. \
-         Audited with the key id and the campaign id.",
+        "Create a campaign in this workspace. `name` is required; `type`, `description`, `status` \
+         and the lead tag (`tag_ids` / `tag_names`) are optional (the console's form sends `type`). \
+         Returns the new campaign id. Audited with the key id and the campaign id.",
     )
     .title("Create campaign")
     .schema(json!({
@@ -1174,7 +1174,17 @@ fn spec_create_campaign() -> ToolSpec {
             "name": { "type": "string" },
             "type": { "type": "string", "description": "Campaign type (email, sms, …)." },
             "description": { "type": "string" },
-            "status": { "type": "string", "description": "draft, active, paused …" }
+            "status": { "type": "string", "description": "draft, active, paused …" },
+            "tag_ids": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Lead-tag ids to attach to the new campaign."
+            },
+            "tag_names": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Lead-tag names to attach (create-if-missing)."
+            }
         },
         "required": ["name"],
         "additionalProperties": false
@@ -1184,8 +1194,10 @@ fn spec_create_campaign() -> ToolSpec {
 fn spec_update_campaign() -> ToolSpec {
     ToolSpec::write(
         "update_campaign",
-        "Change a campaign's name, type, description or status. Only the fields you send are \
-         written. A foreign id answers not_found. Audited with the key id and the campaign id.",
+        "Change a campaign's name, type, description, status or lead tag. Only the fields you send \
+         are written; the lead tag is set by `tag_ids` (tag id strings) or `tag_names` (names, \
+         create-if-missing) — send `[]` to clear it. A foreign id answers not_found. Audited with \
+         the key id and the campaign id.",
     )
     .title("Update campaign")
     .schema(json!({
@@ -1195,7 +1207,17 @@ fn spec_update_campaign() -> ToolSpec {
             "name": { "type": "string" },
             "type": { "type": "string" },
             "description": { "type": "string" },
-            "status": { "type": "string" }
+            "status": { "type": "string" },
+            "tag_ids": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Lead-tag ids; REPLACES the stored list (`[]` clears it)."
+            },
+            "tag_names": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Lead-tag names (create-if-missing); combined with `tag_ids`."
+            }
         },
         "required": ["id"],
         "additionalProperties": false

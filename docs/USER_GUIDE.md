@@ -70,7 +70,9 @@ Kinetic cards are your digital business cards, bio-links, landing pages and micr
 
 ### Campaigns
 
-Your campaigns.
+Your campaigns. A campaign can carry a **lead tag**, stamped on every lead it captures. Set it in
+the campaign editor's **Lead tag** box — tick one or more of your tags, or tick none to leave leads
+untagged.
 
 ### Campaign links
 
