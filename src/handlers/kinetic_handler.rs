@@ -3196,6 +3196,11 @@ pub async fn render_card(
     let gradient_from: String = r.try_get("gradient_from").unwrap_or_default();
     let gradient_to: String = r.try_get("gradient_to").unwrap_or_default();
     let pattern: String = r.try_get("pattern").unwrap_or_default();
+    let avatar_raw: Option<String> = r
+        .try_get::<Option<String>, _>("avatar_url")
+        .unwrap_or(None)
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty());
     let avatar: Option<String> = r
         .try_get::<Option<String>, _>("avatar_url")
         .unwrap_or(None)
@@ -3403,10 +3408,31 @@ pub async fn render_card(
     // "Kinetic Card Forms — Visitors submit their info directly through the card".
     // `crate::card_blocks::render` is strictly additive: a card with no renderable block gets
     // three empty strings, so its page is byte-identical to what it was before.
-    let layout_blocks: Value = r
+    let mut layout_blocks: Value = r
         .try_get::<Option<Value>, _>("layout_blocks")
         .unwrap_or(None)
         .unwrap_or(Value::Null);
+    // THE PROFILE PICTURE FOLLOWS THE BUSINESS-CARD BLOCK (David, 2026-12-28: "I want to be able
+    // to put my profile picture there"). The console's "Avatar/Logo URL" field writes the card's
+    // `avatar_url`, which the page header used to render. A card whose layout carries a
+    // business_card block has no page header any more (the block IS the card), so the picture
+    // would vanish — hand the card's picture to the block, which reads its own `avatar_url`.
+    if let (Some(a), Some(arr)) = (avatar_raw.as_ref(), layout_blocks.as_array_mut()) {
+        for b in arr.iter_mut() {
+            if b.get("type").and_then(|t| t.as_str()) == Some("business_card") {
+                let has = b
+                    .get("avatar_url")
+                    .and_then(|v| v.as_str())
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false);
+                if !has {
+                    if let Some(o) = b.as_object_mut() {
+                        o.insert("avatar_url".to_string(), json!(a));
+                    }
+                }
+            }
+        }
+    }
     // The card's own CTA buttons. `kinetic_buttons` is the only button writer the product gives an
     // owner a UI for (the editor's "CTA buttons" box POSTs {label,url}); its rows had no renderer
     // on the public page either. Measured 0 rows on 2026-09-26, so this is additive for every
