@@ -897,5 +897,43 @@ window.appGuidePages = {
     </div>
   </div>
 </div>
+<!-- Swift Agent Hub — chat widget + Swift-app SDK (fitness-coach pilot). The key is the
+     Swift Software "Nova" web deployment; identify() ties the widget to the signed-in
+     FunnelSwift user so the agent can answer with context. -->
+<script src="https://agents.mcontrol.fyi/w/embed.js" data-key="RrylOW4YOByW1lEtJQ2QUrwp" async></script>
+<script src="https://agents.mcontrol.fyi/w/swift-agent-sdk.js"></script>
+<script>
+(function () {
+  'use strict';
+  try {
+    var KEY = 'RrylOW4YOByW1lEtJQ2QUrwp';
+    function b64url(s) {
+      s = s.replace(/-/g, '+').replace(/_/g, '/');
+      var pad = s.length % 4;
+      if (pad === 2) s += '==';
+      else if (pad === 3) s += '=';
+      var bin = atob(s);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder('utf-8').decode(bytes);
+    }
+    var user = null, t = null;
+    try { t = localStorage.getItem('ws_fs_token'); } catch (e) {}
+    if (t && t.split('.').length === 3) {
+      try {
+        var payload = JSON.parse(b64url(t.split('.')[1]));
+        if (payload && payload.sub) {
+          user = { id: payload.sub };
+          if (payload.email) user.email = payload.email;
+        }
+      } catch (e) {}
+    }
+    SwiftAgent.init({ key: KEY, mode: 'popup' });
+    if (user) SwiftAgent.identify(user);
+  } catch (e) {
+    if (window.console) console.warn('[SwiftAgent] init failed', e);
+  }
+})();
+</script>
 </body>
 </html>
