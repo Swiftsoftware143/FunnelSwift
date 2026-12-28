@@ -767,8 +767,23 @@ pub async fn render_funnel(
             _ => {}
         }
     }
+    // CANONICAL = THE PAGE'S OWN ADDRESS (David, 2026-12-28: "FunnelSwift's marketing page shows
+    // up whenever someone's ... biolink is displayed"). This used to hard-code
+    // `funnelswift.net/funnel/<slug>` for every workspace, so Google was told that a customer's
+    // funnel on `swiftsoftware.funnelswift.net` (or their own domain) was a duplicate of the
+    // product's marketing host. The host the visitor actually used names the page; only the
+    // funnelswift.net/app shell — where a slug resolves account-wide — keeps the marketing host.
+    let canonical_host = {
+        let h = host.split(':').next().unwrap_or(&host).to_lowercase();
+        if h == "funnelswift.net" || h == "www.funnelswift.net" || h == "app.funnelswift.net" {
+            "funnelswift.net".to_string()
+        } else {
+            h
+        }
+    };
     seo_meta.push_str(&format!(
-        "<link rel=\"canonical\" href=\"https://funnelswift.net/funnel/{}\">\n",
+        "<link rel=\"canonical\" href=\"https://{}/funnel/{}\">\n",
+        html_escape(&canonical_host),
         html_escape(&slug)
     ));
     seo_meta.push_str("<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n<link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n");
@@ -1022,13 +1037,15 @@ pub async fn render_funnel(
         .clone()
         .map(|n| html_escape(&n))
         .unwrap_or_else(|| "FunnelSwift".to_string());
-    // The share image a scraper fetches: the workspace's own logo when it has one, otherwise this
-    // app's card (which is what every unbranded page keeps sending).
-    let share_image = branding
+    // The share image a scraper fetches: ONLY the workspace's own logo. The product's marketing
+    // artwork used to be the fallback on every page (David, 2026-12-28: "FunnelSwift's marketing
+    // page shows up whenever someone's ... biolink is displayed") — a customer's funnel must not
+    // preview as an advert for FunnelSwift, so when the workspace has no logo the page simply
+    // ships no og:image.
+    let share_image: Option<String> = branding
         .as_ref()
         .and_then(|b| b.resolve_logo_url(crate::email::APP_URL))
-        .map(|u| html_escape(&u))
-        .unwrap_or_else(|| "https://funnelswift.net/assets/og-funnelswift.png".to_string());
+        .map(|u| html_escape(&u));
     // Only a branded page names a site: an unbranded page keeps sending exactly the meta it sent
     // before this change.
     let site_name_meta = match &page_owner {
@@ -1082,29 +1099,34 @@ pub async fn render_funnel(
     if status == StatusCode::OK {
         let og_title: String = raw_headline.chars().take(120).collect();
         let og_desc: String = raw_subheadline.chars().take(300).collect();
-        // SHARE IMAGE (cron 2026-11-05). The page declared `twitter:card = summary_large_image`
-        // and og:title/description but bound NO image, so every pasted funnel link previewed as a
-        // blank card — a "large image" card with no image renders nothing on X, and
-        // Facebook/LinkedIn/Slack show a grey box. This app's own 1200x630 card is the asset every
-        // scraper accepts and it is served from the same marketing host the link lives on, so a
-        // customer's page is no longer the one public URL in the estate with no share picture.
+        // SHARE CARD (cron 2026-11-05; de-marketed 2026-12-28). og:title/description are the
+        // funnel's own words. The og:image tags are emitted ONLY when the workspace has its own
+        // logo: the old fallback bound this app's marketing artwork, so every pasted customer
+        // link previewed as an advert for FunnelSwift (David, 2026-12-28). No logo -> no image.
+        let og_image_meta = match share_image.as_deref() {
+            Some(img) => format!(
+                "<meta property=\"og:image\" content=\"{img}\">\n\
+                 <meta property=\"og:image:width\" content=\"1200\">\n\
+                 <meta property=\"og:image:height\" content=\"630\">\n\
+                 <meta name=\"twitter:image\" content=\"{img}\">\n"
+            ),
+            None => String::new(),
+        };
         seo_meta.push_str(&format!(
             "<meta name=\"description\" content=\"{desc}\">\n\
              {site_name}\
              <meta property=\"og:title\" content=\"{title}\">\n\
              <meta property=\"og:description\" content=\"{desc}\">\n\
-             <meta property=\"og:image\" content=\"{image}\">\n\
-             <meta property=\"og:image:width\" content=\"1200\">\n\
-             <meta property=\"og:image:height\" content=\"630\">\n\
-             <meta property=\"og:url\" content=\"https://funnelswift.net/funnel/{slug}\">\n\
+             {og_image_meta}\
+             <meta property=\"og:url\" content=\"https://{host}/funnel/{slug}\">\n\
              <meta name=\"twitter:title\" content=\"{title}\">\n\
-             <meta name=\"twitter:description\" content=\"{desc}\">\n\
-             <meta name=\"twitter:image\" content=\"{image}\">\n",
+             <meta name=\"twitter:description\" content=\"{desc}\">\n",
             desc = html_escape(&og_desc),
             title = html_escape(&og_title),
             slug = html_escape(&slug),
             site_name = site_name_meta,
-            image = share_image,
+            host = html_escape(&canonical_host),
+            og_image_meta = og_image_meta,
         ));
     }
 

@@ -514,6 +514,46 @@ function LM(){
     lnDiv.appendChild(lnRow);
     list.appendChild(lnDiv);
 
+    /* Powered by FunnelSwift badge toggle (2026-12-28, David: "the user should be able to toggle
+       that powered by"). Writes the plain `hide_branding_badge` tenant setting that the card
+       renderer reads (src/handlers/kinetic_handler.rs). ABSENT = the plan decides: a plan with
+       branding removal (remove_branding / white_label) serves no badge, a free plan always shows
+       it. The box starts from the effective state — the stored choice when there is one, else the
+       plan's answer. A plan without branding removal cannot hide the badge; a branding-removal
+       workspace can choose to SHOW it (it advertises our own software). */
+    var bbPlan=(typeof U!=="undefined"&&U&&U.current_plan)||{};
+    var bbFeat=bbPlan.features||{};
+    var bbPlanHides=bbFeat.remove_branding===true||bbFeat.white_label===true||bbPlan.has_remove_branding===true;
+    var bbSet=d.find(function(s){return s.key==="hide_branding_badge"});
+    var bbHasStored=!!bbSet;
+    var bbHideStored=bbSet?(bbSet.value===true||bbSet.value==="true"):false;
+    var bbShown=bbHasStored?!bbHideStored:!bbPlanHides;
+    var bbDiv=El("div",{style:"border:1px solid #e2e8f0;border-radius:8px;padding:14px;margin-bottom:10px"});
+    bbDiv.innerHTML='<strong style="font-size:13px">Powered by FunnelSwift badge</strong>'
+      +'<p style="font-size:11px;color:#94a3b8;margin:4px 0 10px">The small badge on your public cards and bio links reads &ldquo;Powered by FunnelSwift&rdquo; and links to funnelswift.net. Your plan decides by default &mdash; a branding-removal plan hides it, a free plan shows it. Tick this box to show it on your pages'
+      +(bbPlanHides?'':'; hiding it needs a plan with branding removal')+'.</p>';
+    var bbRow=El("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"});
+    var bbBox=El("input",{id:"lm-badgebox",type:"checkbox",style:"width:16px;height:16px"});
+    bbBox.checked=bbShown;
+    if(!bbPlanHides){ bbBox.disabled=true; }
+    bbBox.onchange=function(){
+      var want=!!bbBox.checked;
+      var val=want?false:true;
+      api("/api/v1/settings",{method:"PUT",body:JSON.stringify({key:"hide_branding_badge",value:val})})
+        .then(function(){
+          showMsg(want?"Saved — the Powered by FunnelSwift badge now shows on your pages.":"Saved — the badge is hidden on your pages.","mk");
+          setTimeout(function(){var m=document.getElementById("mm"); if(m) m.className="msg";},2500);
+        })
+        .catch(function(e){
+          bbBox.checked=!want;
+          showMsg((e&&e.message)||"That setting could not be saved","me");
+        });
+    };
+    bbRow.appendChild(bbBox);
+    bbRow.appendChild(El("label",{for:"lm-badgebox",style:"font-size:12px"},"Show the \u201cPowered by FunnelSwift\u201d badge on my pages"));
+    bbDiv.appendChild(bbRow);
+    list.appendChild(bbDiv);
+
     /* Privacy & terms default (2026-12-15): ONE account-level legal text every web-to-lead form
        falls back to. A per-form override in the form editor beats it for that form only. Blank
        default = no privacy/terms link is rendered at all. Stored as a plain string under

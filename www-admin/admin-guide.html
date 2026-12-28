@@ -551,13 +551,17 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
       </div>
 
       <div class="card">
-        <h3>Tenant Toggle (Kinetic Pro and above)</h3>
-        <p>Tenants can hide branding by setting a flag in their workspace settings:</p>
-        <pre>// Tenant Settings JSON
-{
-  "hide_branding_badge": true
-}</pre>
-        <p>When <code>true</code> and on a paid plan, the branding badge disappears. Affiliates who want referral clicks should leave this OFF.</p>
+        <h3>Tenant Toggle — Settings &rarr; "Powered by FunnelSwift badge"</h3>
+        <p>The tenant's own switch is the plain <code>hide_branding_badge</code> setting
+        (tenant_settings key, a JSON boolean — the console writes it from the Settings screen;
+        <code>PUT /api/v1/settings {"key":"hide_branding_badge","value":true|false}</code> does the same).</p>
+        <ul>
+          <li><code>false</code> — the badge SHOWS, even on a branding-removal plan
+              (a workspace may want to advertise FunnelSwift).</li>
+          <li><code>true</code> — the badge is HIDDEN, but only when the plan carries
+              <code>remove_branding</code> / <code>white_label</code>; a free plan cannot hide it.</li>
+          <li>absent — the plan decides (the original behaviour).</li>
+        </ul>
       </div>
 
       <div class="card">

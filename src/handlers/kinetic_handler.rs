@@ -3162,7 +3162,29 @@ pub async fn render_card(
     let has_remove_branding: String = r
         .try_get("remove_branding")
         .unwrap_or_else(|_| "false".into());
-    let show_branding = !(is_white_label == "true" || has_remove_branding == "true");
+    let plan_hides_badge = is_white_label == "true" || has_remove_branding == "true";
+    // THE TENANT'S OWN CHOICE (David, 2026-12-28: "the user should be able to toggle that powered
+    // by"). The badge stays plan-gated by default — a branding-removal plan serves none — but a
+    // workspace on such a plan can choose to SHOW it, and a workspace that shows it can switch it
+    // off only when its plan allows branding removal. The choice is the `hide_branding_badge`
+    // tenant setting (a plain boolean) that the Settings screen writes:
+    //   true  -> hidden (needs the plan's remove_branding/white_label; a free plan cannot hide it)
+    //   false -> shown, even on a branding-removal plan
+    //   absent-> the plan decides (byte-identical to the behaviour before this arm existed)
+    let hide_branding_badge: Option<bool> = sqlx::query_scalar::<_, String>(
+        "SELECT lower(value #>> '{}') FROM tenant_settings \
+          WHERE tenant_id = $1 AND key = 'hide_branding_badge'",
+    )
+    .bind(tenant_id_for_meta)
+    .fetch_optional(&state.pool)
+    .await
+    .unwrap_or(None)
+    .map(|v| v == "true" || v == "1");
+    let show_branding = match hide_branding_badge {
+        Some(true) => plan_hides_badge,
+        Some(false) => true,
+        None => !plan_hides_badge,
+    };
     let affiliate_code: Option<String> = r.try_get("affiliate_code").unwrap_or(None);
     let title: String = html_escape(&r.try_get::<String, _>("title").unwrap_or_default());
     let bio: String = html_escape(&r.try_get::<String, _>("bio").unwrap_or_default());
@@ -3667,7 +3689,7 @@ pub async fn render_card(
     // path (the editor stores `/api/v1/public/block-image/<id>`) becomes an absolute URL a crawler
     // can fetch on the SAME origin that serves the page.
     let canonical_origin = origin_of(&resolve_canonical_url(&host, prefix, &slug));
-    let share_image = [
+    let share_image: Option<String> = [
         raw_seo_image.trim(),
         raw_avatar.trim(),
         account_logo.as_str(),
@@ -3679,16 +3701,17 @@ pub async fn render_card(
     ]
     .into_iter()
     .find(|s| !s.is_empty())
-    .map(|s| absolute_share_url(&canonical_origin, s))
-    .unwrap_or_else(|| "https://funnelswift.net/assets/og-funnelswift-card.png".to_string());
-    let og_image_html = if share_image == "https://funnelswift.net/assets/og-funnelswift-card.png" {
-        format!(
-            "<meta property=\"og:image\" content=\"{share_image}\">\n<meta property=\"og:image:width\" content=\"1200\">\n<meta property=\"og:image:height\" content=\"630\">\n<meta property=\"twitter:image\" content=\"{share_image}\">\n"
-        )
-    } else {
-        format!(
-            "<meta property=\"og:image\" content=\"{share_image}\">\n<meta property=\"twitter:image\" content=\"{share_image}\">\n"
-        )
+    .map(|s| absolute_share_url(&canonical_origin, s));
+    // NO PRODUCT MARKETING ARTWORK AS A FALLBACK (David, 2026-12-28: "FunnelSwift's marketing page
+    // shows up whenever someone's kinetic card or biolink is displayed"). This used to bind
+    // funnelswift.net/assets/og-funnelswift-card.png whenever a card had no image of its own, so
+    // every shared customer card previewed as an advert for FunnelSwift. A page with no image of
+    // its own now ships NO og:image at all.
+    let og_image_html = match share_image {
+        Some(img) => format!(
+            "<meta property=\"og:image\" content=\"{img}\">\n<meta name=\"twitter:image\" content=\"{img}\">\n"
+        ),
+        None => String::new(),
     };
     // Optional, low-weight keywords — only ever the page's OWN, never auto-stuffed.
     let keywords_html = if raw_seo_keywords.trim().is_empty() {
