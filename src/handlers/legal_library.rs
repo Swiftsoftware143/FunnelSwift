@@ -300,7 +300,10 @@ pub async fn legal_footer(
     item_overrides: Option<&Value>,
     user_id: Option<Uuid>,
 ) -> String {
-    let mut links = String::new();
+    // The anchors are joined with " · " once every shown document is known: pushing them straight
+    // into one string glued "Privacy Policy" to "Terms of Service" ("Privacy PolicyTerms of
+    // Service") as soon as the middle documents were switched off per page (2026-12-28).
+    let mut link_parts: Vec<String> = Vec::new();
     let mut has_any = false;
 
     // The four link kinds (in the order the footer lists them).
@@ -324,7 +327,7 @@ pub async fn legal_footer(
         if !doc.body.trim().is_empty() {
             has_any = true;
             resolved.push((key.to_string(), doc.title, doc.body));
-            links.push_str(&format!(
+            link_parts.push(format!(
                 "<a href=\"#\" data-fs-legal=\"{key}\" style=\"color:inherit;text-decoration:underline\">{label}</a>",
                 key = key,
                 label = label,
@@ -340,6 +343,7 @@ pub async fn legal_footer(
     if !has_any {
         return String::new();
     }
+    let links = link_parts.join(" · ");
 
     // The modal is populated by the script below from the resolved docs baked into the page.
     let mut modal_docs = String::new();
