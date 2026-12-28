@@ -455,29 +455,30 @@ pub(crate) async fn request_scope(
     host_claim(state, &forwarded).await.map(|(t, _)| t)
 }
 
-/// The "surface" a public route prefix names (ARCHITECTURE 4.18) — the object the badge's
-/// "Claim your free <surface>" line names. ONE function owns the `/k /b /c /m` mapping so no
-/// template hardcodes a surface string; an unknown prefix reads as the default kinetic card,
-/// exactly as `url_prefix` falls back to `/k/`.
-fn surface_for_prefix(prefix: &str) -> &'static str {
-    match prefix {
-        "b" => "Bio Link",
-        "c" => "Digital Business Card",
-        "m" => "Micro Page",
+/// The "surface" the badge's second line names (ARCHITECTURE 4.18). It follows the CARD'S OWN
+/// TYPE (`template_type`), not the URL prefix: a card's canonical address is its bare slug
+/// (`c.<domain>/<slug>`), which carries no `/b/` `/c/` `/m/` segment, so a prefix-keyed badge
+/// said "Kinetic Card" on every bio link and business card opened at its real link (David,
+/// 2026-12-28: "claim whatever it was on"). An unknown/absent type reads as the default card.
+fn surface_for_card_type(template_type: &str) -> &'static str {
+    match crate::card_types::canonical(template_type).unwrap_or(template_type) {
+        "bio_link" => "Bio Link",
+        "business_card" => "Digital Business Card",
+        "mini_page" => "Micro Page",
         _ => "Kinetic Card",
     }
 }
 
 /// The two-line powered-by badge (ARCHITECTURE 4.18). Line 1 "Powered by FunnelSwift", line 2
-/// "Claim your free <surface>" derived from the route prefix; the whole badge links to the signup
+/// "Claim your own <surface>" derived from the route prefix; the whole badge links to the signup
 /// page. The full sentence and the markup are built HERE — one function per concern — so a template
 /// never hardcodes a surface string and the `/k /b /c /m` prefixes cannot drift. `url` already
 /// carries the workspace's `?ref=` affiliate code when one is set.
-fn branding_badge_html(prefix: &str, url: &str) -> String {
+fn branding_badge_html(surface: &str, url: &str) -> String {
     format!(
-        "<a href='{}' class='branding-badge'><span class='branding-powered'>Powered by FunnelSwift</span><span class='branding-cta'>Claim your free {}</span></a>",
+        "<a href='{}' class='branding-badge'><span class='branding-powered'>Powered by FunnelSwift</span><span class='branding-cta'>Claim your own {}</span></a>",
         html_escape(url),
-        surface_for_prefix(prefix),
+        surface,
     )
 }
 
@@ -3348,18 +3349,19 @@ pub async fn render_card(
     let _video_provider: Option<String> = r.try_get("video_provider").unwrap_or(None);
     let _video_id: Option<String> = r.try_get("video_id").unwrap_or(None);
 
-    // Powered-by badge (ARCHITECTURE 4.18). Two lines — "Powered by FunnelSwift" + "Claim your free
-    // <surface>" — where <surface> is derived from the route prefix, and the whole badge links to the
-    // signup page (with the workspace's `?ref=` affiliate code when one is set). The markup is built
-    // by ONE function and emitted ONLY when the plan does NOT include branding removal, so a
-    // branding-removal plan serves no badge at all — absent markup, not CSS-hidden markup.
+    // Powered-by badge (ARCHITECTURE 4.18). Two lines — "Powered by FunnelSwift" + "Claim your own
+    // <surface>" — where <surface> is the CARD'S TYPE (bio link / digital business card / micro
+    // page / kinetic card), and the whole badge links to the signup page (with the workspace's
+    // `?ref=` affiliate code when one is set). The markup is built by ONE function and emitted
+    // only when the plan/tenant says so (see `show_branding` above) — absent markup, never a
+    // CSS-hidden one.
     let branding_html = if show_branding {
         let url = if let Some(ref code) = affiliate_code {
             format!("https://funnelswift.net/signup?ref={}", code)
         } else {
             "https://funnelswift.net/signup".to_string()
         };
-        branding_badge_html(prefix, &url)
+        branding_badge_html(surface_for_card_type(&page_template_type), &url)
     } else {
         String::new()
     };
