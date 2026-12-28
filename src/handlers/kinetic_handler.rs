@@ -3538,6 +3538,26 @@ pub async fn render_card(
     }
     let social_html = crate::card_blocks::social_links_row(&social_items);
 
+    // A BUSINESS-CARD BLOCK IS THE CARD (David, 2026-12-28: "It has my name twice and it looks
+    // tacky"). The page-level header printed the same name a second time above a block that
+    // already renders the name, title, bio, contact rows and Save contact. When the layout
+    // carries a business_card block, that block IS the card: the duplicate header shell is not
+    // emitted at all.
+    let has_business_card_block = layout_blocks
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .any(|b| b.get("type").and_then(|t| t.as_str()) == Some("business_card"))
+        })
+        .unwrap_or(false);
+    let page_head = if has_business_card_block {
+        String::new()
+    } else {
+        format!(
+            "<div class=\"card\">\n{av_html}\n<h1>{title}</h1>\n{tag_html}\n{bio_html}\n{cta_html}\n{social_html}\n</div>"
+        )
+    };
+
     // ── Tenant site meta overrides for OG tags ──
     // MEASURED 2026-11-28: all four live cards served `og:description content=""` while the page
     // itself printed the card's tagline, so every share of a card went out with no description at
@@ -3854,14 +3874,7 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 <div class="pattern"></div>
 {custom_header}
 {branding_html}
-<div class="card">
-{av_html}
-<h1>{title}</h1>
-{tag_html}
-{bio_html}
-{cta_html}
-{social_html}
-</div>{blocks_section}
+{page_head}{blocks_section}
 {custom_body}
 <script>
 (function(){{try{{var c="{card_id_tracker}";if(!c||c.length<10)return;var a="https://funnelswift.net";var u=navigator.userAgent||"";if(/bot|crawler|spider/i.test(u))return;var s=(function(){{try{{var k="fs_sid",v=sessionStorage.getItem(k);if(!v){{v=Date.now().toString(36)+Math.random().toString(36).slice(2,10);sessionStorage.setItem(k,v)}}return v}}catch(e){{return""}}}})();function t(e,x){{var b={{event_type:e||"view",session_id:s.substring(0,64),user_agent:u.substring(0,500),referrer_url:document.referrer||"",device_type:screen.width<768?"mobile":screen.width<1024?"tablet":"desktop",screen_size:(screen.width||0)+"x"+(screen.height||0)}};var p=new URLSearchParams(location.search);["utm_source","utm_medium","utm_campaign","utm_content","utm_term"].forEach(function(k){{var v=p.get(k);if(v)b[k]=v}});if(x)Object.assign(b,x);try{{if(window.fetch){{fetch(a+"/card/"+c+"/track",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(b),keepalive:!0}});return}}}}catch(e){{}}var r=new XMLHttpRequest();r.open("POST",a+"/card/"+c+"/track",!0);r.setRequestHeader("Content-Type","application/json");r.send(JSON.stringify(b))}}setTimeout(function(){{t("view")}},100);var lv=0;document.addEventListener("visibilitychange",function(){{if(document.visibilityState==="hidden"&&!lv){{lv=1;t("leave")}}}});document.querySelectorAll("a[href]").forEach(function(e){{e.addEventListener("click",function(){{t("click",{{click_label:(e.textContent||"").trim().substring(0,100),click_url:e.getAttribute("href")||""}})}})}})}}catch(e){{}}}})();
@@ -3874,7 +3887,6 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
         bg_gradient = bg_gradient,
         pattern_rule = pattern_rule,
         accent = accent,
-        title = title,
         card_id_tracker = card_id,
         canonical = canonical,
         seo_meta = seo_meta,
@@ -3886,11 +3898,7 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
         keywords_html = keywords_html,
         ga_html = ga_html,
         fb_html = fb_html,
-        av_html = av_html,
-        tag_html = tag_html,
-        bio_html = bio_html,
-        cta_html = cta_html,
-        social_html = social_html,
+        page_head = page_head,
         blocks_section = blocks_section,
         blocks_css = blocks_css,
         blocks_script = blocks_script,
