@@ -1459,7 +1459,14 @@ pub async fn update_card(
         .unwrap_or("#ffffff");
     crate::color_scheme::check_readable(eff_bg, eff_text, eff_accent, eff_bbg, eff_btc)
         .map_err(AppError::UnprocessableEntity)?;
-    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active), scheme=COALESCE($27,scheme), base_color=COALESCE($28,base_color), gradient_type=COALESCE($29,gradient_type), gradient_from=COALESCE($30,gradient_from), gradient_to=COALESCE($31,gradient_to), pattern=COALESCE($32,pattern), motion=COALESCE($33::varchar,motion), seo_title=COALESCE($34,seo_title), seo_description=COALESCE($35,seo_description), seo_image=COALESCE($36,seo_image), seo_keywords=COALESCE($37,seo_keywords), seo_noindex=COALESCE($38,seo_noindex), header_code=COALESCE($39,header_code), footer_code=COALESCE($40,footer_code), body_code=COALESCE($41,body_code), cookie_banner_enabled=COALESCE($42,cookie_banner_enabled), cookie_banner_privacy_url=COALESCE($43,cookie_banner_privacy_url) WHERE id=$1 AND tenant_id=$2 RETURNING slug")
+    // PER-PAGE LEGAL FOOTER SWITCH (David, 2026-12-28: "the switch should not be account wide it
+    // should be per page"). `legal_overrides` maps a doc key to replacement text, or to the
+    // boolean `false` to HIDE that document on this card only. Absent key = leave the column alone.
+    let legal_overrides: Option<Value> = body
+        .get("legal_overrides")
+        .filter(|v| !v.is_null())
+        .cloned();
+    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active), scheme=COALESCE($27,scheme), base_color=COALESCE($28,base_color), gradient_type=COALESCE($29,gradient_type), gradient_from=COALESCE($30,gradient_from), gradient_to=COALESCE($31,gradient_to), pattern=COALESCE($32,pattern), motion=COALESCE($33::varchar,motion), seo_title=COALESCE($34,seo_title), seo_description=COALESCE($35,seo_description), seo_image=COALESCE($36,seo_image), seo_keywords=COALESCE($37,seo_keywords), seo_noindex=COALESCE($38,seo_noindex), header_code=COALESCE($39,header_code), footer_code=COALESCE($40,footer_code), body_code=COALESCE($41,body_code), cookie_banner_enabled=COALESCE($42,cookie_banner_enabled), cookie_banner_privacy_url=COALESCE($43,cookie_banner_privacy_url), legal_overrides=COALESCE($44::jsonb,legal_overrides) WHERE id=$1 AND tenant_id=$2 RETURNING slug")
         .bind(id).bind(tenant_id)
         .bind(body["title"].as_str())
         .bind(bio)
@@ -1487,6 +1494,7 @@ pub async fn update_card(
         .bind(seo_title).bind(seo_description).bind(seo_image).bind(seo_keywords).bind(seo_noindex_change)
         .bind(header_code).bind(footer_code).bind(body_code)
         .bind(cookie_banner_enabled).bind(cookie_banner_privacy_url.as_deref())
+        .bind(legal_overrides)
         .fetch_optional(&state.pool).await;
     // THE ADDRESS WAS TAKEN BETWEEN THE CHECK AND THE WRITE (measured live 2026-11-17).
     // The pre-check above reads a free address and then this UPDATE writes it, so two saves that

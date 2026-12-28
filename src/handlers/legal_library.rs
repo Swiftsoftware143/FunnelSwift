@@ -312,6 +312,13 @@ pub async fn legal_footer(
     ];
     let mut resolved: Vec<(String, String, String)> = Vec::new(); // (key, title, body)
     for (key, label) in kinds {
+        // PER-PAGE HIDE (David, 2026-12-28: "the switch should not be account wide it should be
+        // per page"). The card's `legal_overrides` maps a doc key either to replacement text
+        // (the existing override) or to the boolean `false` — "do not show this document on this
+        // page at all". Absent / true == the account default shows it.
+        if item_hidden_by_json(item_overrides, key) {
+            continue;
+        }
         let ov = item_override_from_json(item_overrides, key);
         let doc = resolve(pool, tenant_id, key, ov.as_deref(), user_id).await;
         if !doc.body.trim().is_empty() {
@@ -464,6 +471,16 @@ document.getElementById('fs-cookie-decline').addEventListener('click',function()
 
 /// Extract one item override from a surface's `legal_overrides` jsonb (`{doc_key: body}`). An
 /// absent or blank value means "inherit".
+/// Is this document switched OFF for this page? `legal_overrides` is `{doc_key: body}` for text
+/// overrides; a doc key mapped to the boolean `false` hides the document on this surface only.
+fn item_hidden_by_json(overrides: Option<&Value>, doc_key: &str) -> bool {
+    overrides
+        .and_then(|v| v.as_object())
+        .and_then(|o| o.get(doc_key))
+        .map(|v| matches!(v, Value::Bool(false)))
+        .unwrap_or(false)
+}
+
 pub fn item_override_from_json(overrides: Option<&Value>, doc_key: &str) -> Option<String> {
     let obj = overrides?.as_object()?;
     let v = obj.get(doc_key)?;

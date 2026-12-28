@@ -1073,6 +1073,22 @@ function MFC(data){
   p0.appendChild(MF("Tagline","mc-tagline",c.tagline||"","Short headline"));
   p0.appendChild(MF("Meta Description","mc-meta",c.meta_description||"","SEO description","textarea"));
 
+  // ── Legal footer — PER PAGE (David, 2026-12-28: "the switch should not be account wide it
+  // should be per page"). Two documents only appear on this card's footer if this page keeps them:
+  // the campaign terms belong on a campaign page, the affiliate disclosure where a commission is
+  // earned. Each box writes `legal_overrides[doc_key] = false` to hide it on THIS card only.
+  var lgo = (c.legal_overrides && typeof c.legal_overrides === "object") ? c.legal_overrides : {};
+  window.__mcLegal = lgo;
+  var lgb = El("div",{style:"margin-top:10px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px"});
+  lgb.appendChild(El("label",{style:"font-size:11px;font-weight:600;color:#475569;display:block;margin-bottom:6px"},"Legal footer"));
+  [["campaign_rules","Campaign rules"],["affiliate_disclosure","Affiliate disclosure"]].forEach(function(k){
+    var cb = El("input",{id:"mc-lg-"+k[0],type:"checkbox",style:"margin-right:6px"});
+    cb.checked = lgo[k[0]] !== false;
+    lgb.appendChild(El("label",{for:"mc-lg-"+k[0],style:"display:block;font-size:12px;margin:3px 0"},[cb, k[1]]));
+  });
+  lgb.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin:4px 0 0;line-height:1.4"},"Privacy Policy and Terms of Service always come from the Legal Library. Untick a document to keep it off this page only."));
+  p0.appendChild(lgb);
+
   // ── Card password (plan feature `has_card_gating`, sold on Suite/Agency) ──────
   // Same treatment as premium themes/templates: everyone SEES the control, but a
   // plan without the flag gets the 🔒 PRO badge and clicking Save opens the upgrade
@@ -1937,6 +1953,15 @@ function SC2(id){
     // through untouched, so a save can never silently drop one.
     layout_blocks:mcBlocks
   };
+  // Per-page legal footer switches (the Legal footer box on the Info tab): false hides the document
+  // on this card only; anything else leaves the account default showing it.
+  var lgoOut = (window.__mcLegal && typeof window.__mcLegal === "object") ? JSON.parse(JSON.stringify(window.__mcLegal)) : {};
+  [["campaign_rules","mc-lg-campaign_rules"],["affiliate_disclosure","mc-lg-affiliate_disclosure"]].forEach(function(k){
+    var box = $(k[1]);
+    if (box && box.checked === false) lgoOut[k[0]] = false;
+    else if (lgoOut[k[0]] === false) delete lgoOut[k[0]];
+  });
+  d.legal_overrides = lgoOut;
   // Custom code (kanban t_7c3a96d3): sent ONLY when the plan grants `custom_code`. When it does not,
   // the fields are omitted so the server's COALESCE leaves any stored code untouched — a downgraded
   // workspace can still edit its other card fields, and a free plan can never store code. The
