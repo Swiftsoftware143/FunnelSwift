@@ -37,6 +37,11 @@ pub struct CreateCampaignRequest {
     pub campaign_type: Option<String>,
     pub description: Option<String>,
     pub status: Option<String>,
+    /// Lead-tag binding by ID (kanban t_9bccda81). Combined with `tag_names` (see
+    /// `resolve_campaign_tags`); a present key REPLACES the stored list, so `[]` clears it.
+    pub tag_ids: Option<Vec<Uuid>>,
+    /// Lead-tag binding by NAME — each name resolves to its tag row (create-if-missing).
+    pub tag_names: Option<Vec<String>>,
 }
 
 /// Partial update: an absent field is left as-is (COALESCE in the UPDATE).
@@ -48,6 +53,11 @@ pub struct UpdateCampaignRequest {
     pub campaign_type: Option<String>,
     pub description: Option<String>,
     pub status: Option<String>,
+    /// Lead-tag binding by ID (kanban t_9bccda81). Combined with `tag_names`; a present key
+    /// REPLACES the stored list (`[]` clears it), an absent key leaves it as-is.
+    pub tag_ids: Option<Vec<Uuid>>,
+    /// Lead-tag binding by NAME — each name resolves to its tag row (create-if-missing).
+    pub tag_names: Option<Vec<String>>,
 }
 
 #[derive(Debug, FromRow, Serialize)]
@@ -58,8 +68,65 @@ pub struct Campaign {
     pub campaign_type: Option<String>,
     pub description: Option<String>,
     pub status: Option<String>,
+    /// Tag(s) lead capture stamps onto leads (kanban t_9bccda81). Mirrors
+    /// `web_to_lead_configs.tag_ids`: set by name/id through the campaign API, create-if-missing.
+    pub tag_ids: Vec<Uuid>,
     pub created_at: Option<chrono::NaiveDateTime>,
     pub updated_at: Option<chrono::NaiveDateTime>,
+}
+
+/// Resolve the campaign's lead-tag list from `tag_ids` + `tag_names` (kanban t_9bccda81).
+///
+/// * Both absent → `None` (leave the stored list untouched).
+/// * Names resolve BY NAME to an existing tag row (tenant or system) and, when the name does not
+///   exist, CREATE the tag and use the new id — the Route B "attach each city tag to its draft
+///   campaign" path needs the tag to exist, so a name that is not yet a tag must not 404 the call.
+/// * The two lists merge and dedupe; `Some([])` clears the campaign's tags.
+async fn resolve_campaign_tags(
+    state: &AppState,
+    tenant_id: Uuid,
+    tag_ids: Option<Vec<Uuid>>,
+    tag_names: Option<Vec<String>>,
+) -> AppResult<Option<Vec<Uuid>>> {
+    let provided = tag_ids.is_some() || tag_names.is_some();
+    let mut final_ids: Vec<Uuid> = tag_ids.unwrap_or_default();
+    if let Some(names) = tag_names {
+        for raw in names {
+            let name = crate::security::display_name::normalize_capped(&raw, 255, "tag name")
+                .map_err(AppError::UnprocessableEntity)?;
+            let existing: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM tags WHERE lower(name) = lower($1) AND (tenant_id = $2 OR is_system = true) ORDER BY created_at ASC LIMIT 1",
+            )
+            .bind(&name)
+            .bind(tenant_id)
+            .fetch_optional(&state.pool)
+            .await?;
+            let id = match existing {
+                Some(id) => id,
+                None => {
+                    // Create-if-missing honours the SAME plan cap the tag door enforces, so a
+                    // campaign attach cannot mint tags past the workspace's `max_tags` allowance.
+                    crate::features::enforce_feature_limit(state, tenant_id, "max_tags", "Tags")
+                        .await?;
+                    let id = Uuid::new_v4();
+                    sqlx::query("INSERT INTO tags (id, tenant_id, name) VALUES ($1, $2, $3)")
+                        .bind(id)
+                        .bind(tenant_id)
+                        .bind(&name)
+                        .execute(&state.pool)
+                        .await?;
+                    id
+                }
+            };
+            if !final_ids.contains(&id) {
+                final_ids.push(id);
+            }
+        }
+    }
+    if !provided {
+        return Ok(None);
+    }
+    Ok(Some(final_ids))
 }
 
 pub async fn list_campaigns(
@@ -110,8 +177,17 @@ pub async fn create_campaign(
         .as_deref()
         .map(crate::security::lead_fields::strip_nul);
 
+    let tag_ids = resolve_campaign_tags(
+        &state,
+        tenant_id,
+        req.tag_ids.clone(),
+        req.tag_names.clone(),
+    )
+    .await?
+    .unwrap_or_default();
+
     sqlx::query(
-        "INSERT INTO campaigns (id, tenant_id, name, campaign_type, description, status) VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO campaigns (id, tenant_id, name, campaign_type, description, status, tag_ids) VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(&campaign_id)
     .bind(tenant_id)
@@ -119,6 +195,7 @@ pub async fn create_campaign(
     .bind(&req.campaign_type)
     .bind(description.as_deref())
     .bind(&req.status)
+    .bind(&tag_ids)
     .execute(&state.pool)
     .await?;
 
@@ -149,7 +226,25 @@ pub async fn get_campaign(
             .await?
             .ok_or_else(|| AppError::NotFound("Campaign not found".into()))?;
 
-    Ok(Json(serde_json::to_value(campaign).unwrap_or(json!({}))))
+    // Resolve the stored tag ids back to names so the caller reads the binding without a second
+    // tags call (kanban t_9bccda81).
+    let tag_names: Vec<String> = if campaign.tag_ids.is_empty() {
+        vec![]
+    } else {
+        sqlx::query_scalar(
+            "SELECT name FROM tags WHERE id = ANY($1) AND (tenant_id = $2 OR is_system = true) ORDER BY name",
+        )
+        .bind(&campaign.tag_ids)
+        .bind(tenant_id)
+        .fetch_all(&state.pool)
+        .await?
+    };
+
+    let mut value = serde_json::to_value(campaign).unwrap_or(json!({}));
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("tags".into(), serde_json::json!(tag_names));
+    }
+    Ok(Json(value))
 }
 
 /// PUT /api/v1/campaigns/:id — the console's Update
@@ -183,12 +278,21 @@ pub async fn update_campaign(
         .as_deref()
         .map(crate::security::lead_fields::strip_nul);
 
+    let tag_ids = resolve_campaign_tags(
+        &state,
+        tenant_id,
+        req.tag_ids.clone(),
+        req.tag_names.clone(),
+    )
+    .await?;
+
     let res = sqlx::query(
         "UPDATE campaigns SET \
            name = COALESCE($3, name), \
            campaign_type = COALESCE($4, campaign_type), \
            description = COALESCE($5, description), \
            status = COALESCE($6, status), \
+           tag_ids = COALESCE($7, tag_ids), \
            updated_at = now() \
          WHERE id = $1 AND tenant_id = $2",
     )
@@ -198,6 +302,7 @@ pub async fn update_campaign(
     .bind(&req.campaign_type)
     .bind(description.as_deref())
     .bind(&req.status)
+    .bind(tag_ids)
     .execute(&state.pool)
     .await?;
 

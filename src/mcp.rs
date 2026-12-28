@@ -3241,6 +3241,8 @@ pub fn registry(state: AppState) -> Registry {
                 campaign_type: None,
                 description: None,
                 status: Some("archived".to_string()),
+                tag_ids: None,
+                tag_names: None,
             };
             let out = campaigns_handler::update_campaign(
                 auth,
