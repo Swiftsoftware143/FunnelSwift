@@ -1,11 +1,12 @@
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     Json,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::FromRow;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::auth::middleware::AuthUser;
@@ -132,11 +133,35 @@ async fn resolve_campaign_tags(
 pub async fn list_campaigns(
     auth: AuthUser,
     State(state): State<AppState>,
+    Query(params): Query<HashMap<String, String>>,
 ) -> AppResult<Json<Value>> {
     let tenant_id: Uuid = auth
         .tenant_id
         .parse()
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
+
+    // Mobile app (CAMPAIGNS-API.md): `?source=incentiveswift` returns the workspace's
+    // IncentiveSwift campaigns for the campaign cards. `connected` is REQUIRED — the app shows
+    // "Try again" without it, so a not-connected account still gets a 200 `{connected:false}`.
+    if params.get("source").map(|s| s.as_str()) == Some("incentiveswift") {
+        let campaigns =
+            crate::handlers::incentiveswift_handler::campaigns_for_tenant(&state, tenant_id)
+                .await?;
+        return match campaigns {
+            None => Ok(Json(json!({ "connected": false }))),
+            Some(list) => Ok(Json(json!({
+                "connected": true,
+                "campaigns": list
+                    .into_iter()
+                    .map(|c| json!({
+                        "id": c.get("slug").cloned().or_else(|| c.get("id").cloned()).unwrap_or(Value::Null),
+                        "name": c.get("name").cloned().unwrap_or(Value::Null),
+                        "summary": c.get("type").cloned().or_else(|| c.get("status").cloned()).unwrap_or(Value::Null),
+                    }))
+                    .collect::<Vec<_>>(),
+            }))),
+        };
+    }
 
     let campaigns = sqlx::query_as::<_, Campaign>(
         "SELECT * FROM campaigns WHERE tenant_id = $1 ORDER BY created_at DESC",
@@ -146,6 +171,63 @@ pub async fn list_campaigns(
     .await?;
 
     Ok(Json(serde_json::to_value(campaigns).unwrap_or(json!([]))))
+}
+
+/// `POST /api/v1/campaigns/{id}/message` (mobile app, CAMPAIGNS-API.md): the finished message text
+/// for a lead + an IncentiveSwift campaign — the lead's first name plus the campaign's public link.
+/// Never sends anything. Deterministic (same lead + campaign = same message). Verifies both the
+/// campaign and the lead belong to the caller's workspace.
+pub async fn campaign_message(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> AppResult<Json<Value>> {
+    let tenant_id: Uuid = auth
+        .tenant_id
+        .parse()
+        .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
+
+    let lead_id = body
+        .get("lead_id")
+        .and_then(|v| v.as_str())
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .ok_or_else(|| AppError::BadRequest("lead_id is required".into()))?;
+    let lead_name: Option<String> =
+        sqlx::query_scalar("SELECT name FROM leads WHERE id = $1 AND tenant_id = $2")
+            .bind(lead_id)
+            .bind(tenant_id)
+            .fetch_optional(&state.pool)
+            .await?
+            .flatten();
+    let Some(lead_name) = lead_name else {
+        return Err(AppError::NotFound("Lead not found".into()));
+    };
+
+    let campaigns =
+        crate::handlers::incentiveswift_handler::campaigns_for_tenant(&state, tenant_id)
+            .await?
+            .unwrap_or_default();
+    let Some(c) = campaigns.iter().find(|c| {
+        c.get("slug").and_then(|v| v.as_str()) == Some(id.as_str())
+            || c.get("id").and_then(|v| v.as_str()) == Some(id.as_str())
+    }) else {
+        return Err(AppError::NotFound("Campaign not found".into()));
+    };
+    let name = c
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("this reward");
+    let link = c.get("link").and_then(|v| v.as_str()).unwrap_or("");
+
+    let first = lead_name.split_whitespace().next().unwrap_or(&lead_name);
+    let message = if link.is_empty() {
+        format!("Hi {first}, here's your reward from {name}!")
+    } else {
+        format!("Hi {first}, here's your reward from {name}: {link}")
+    };
+
+    Ok(Json(json!({ "message": message })))
 }
 
 pub async fn create_campaign(

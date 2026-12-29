@@ -1745,6 +1745,11 @@ pub fn create_router(
                 .put(campaigns_handler::update_campaign)
                 .delete(campaigns_handler::delete_campaign),
         )
+        // Mobile app (CAMPAIGNS-API.md): the finished message text for a lead + campaign.
+        .route(
+            "/api/v1/campaigns/:id/message",
+            post(campaigns_handler::campaign_message),
+        )
         .route(
             "/api/v1/incentiveswift/config",
             get(incentiveswift_handler::get_incentiveswift_config),
