@@ -75,6 +75,7 @@ pub mod product_category_handler;
 pub mod provider_keys_handler;
 pub mod public_signup_handler;
 pub mod qr_handler;
+pub mod reward_handler;
 // RETIRED (kanban t_0aaf0bc5): `pub mod routing_handler;` — CRUD for the `target_software` table
 // whose only live field (`api_key`) for the IncentiveSwift hand-off moved to `provider_keys`.
 pub mod seo_handler;

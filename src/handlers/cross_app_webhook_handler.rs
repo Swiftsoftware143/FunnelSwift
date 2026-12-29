@@ -64,6 +64,38 @@ pub async fn handle_conversion_webhook(
         return Err(AppError::BadRequest("source_app is required".into()));
     }
     let event = payload["event"].as_str().unwrap_or("conversion");
+
+    // "Claim reward" lead-back (David): IncentiveSwift confirms a lead actually claimed a reward.
+    // Flips the matching "opened" hand-off to "claimed". Rewards stay in IncentiveSwift — this only
+    // tracks the hand-off. The open is keyed on the lead's email; campaign_slug disambiguates.
+    if event.eq_ignore_ascii_case("reward_claimed") {
+        let claimed_email = payload["lead_email"]
+            .as_str()
+            .or(payload["email"].as_str())
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if claimed_email.is_empty() {
+            return Err(AppError::BadRequest(
+                "lead_email is required for a reward_claimed event".into(),
+            ));
+        }
+        let campaign_slug = payload["campaign_slug"].as_str().unwrap_or("");
+        let confirmed = sqlx::query(
+            "UPDATE lead_reward_claims SET status = 'claimed', claimed_at = NOW() \
+             WHERE lead_email = $1 AND status = 'opened' \
+               AND ($2 = '' OR campaign_slug = $2) \
+             ORDER BY opened_at DESC LIMIT 1 RETURNING id",
+        )
+        .bind(&claimed_email)
+        .bind(campaign_slug)
+        .fetch_optional(&state.pool)
+        .await?;
+        return Ok(Json(json!({
+            "status": if confirmed.is_some() { "claimed" } else { "no-open-claim" },
+        })));
+    }
+
     // The sale amount is money, so parse it as an exact `Decimal` (string or JSON number) instead of
     // letting serde_json's `as_f64` round it before `commission_for` ever sees it.
     let amount = match &payload["amount"] {
