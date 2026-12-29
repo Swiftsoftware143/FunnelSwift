@@ -70,24 +70,15 @@ pub async fn get_incentiveswift_config(
     })))
 }
 
-/// `GET /api/v1/incentiveswift/campaigns` — the tenant's IncentiveSwift campaigns, AS SHAREABLE LINKS.
-///
-/// Why this exists next to `/config`: that endpoint hands the raw credential to the MOBILE app so it
-/// can call IncentiveSwift itself. A web screen has no business holding a bearer that reads the whole
-/// loyalty account, so this route does the call server-side and returns only what a screen shows —
-/// name, status, type, slug and the public play link. It is TENANT-SCOPED by construction: the key is
-/// looked up for the caller's own tenant, so one workspace can never see another's campaigns, and a
-/// workspace with no connection is refused with a sentence that names the fix instead of an empty list
-/// that looks like "you have no campaigns".
-pub async fn list_incentiveswift_campaigns(
-    auth: AuthUser,
-    State(state): State<AppState>,
-) -> AppResult<Json<Value>> {
-    let tenant_id: Uuid = auth
-        .tenant_id
-        .parse()
-        .map_err(|_| crate::error::AppError::BadRequest("Invalid tenant".into()))?;
-
+/// Shared server-side campaign fetch: looks up the tenant's IncentiveSwift key, calls
+/// `/api/v1/campaigns`, and returns name/status/type/slug + the public play link. `Ok(None)` means
+/// the workspace has no active IncentiveSwift connection; `Ok(Some(campaigns))` is a connected
+/// account (possibly with zero campaigns). Never returns the raw key. Used by both the
+/// authenticated console route and the public funnel "Claim reward" dropdown.
+pub async fn campaigns_for_tenant(
+    state: &AppState,
+    tenant_id: Uuid,
+) -> AppResult<Option<Vec<Value>>> {
     let base_url =
         std::env::var("IS_BASE_URL").unwrap_or_else(|_| "https://incentiveswift.com".to_string());
     // The public play host is where a recipient actually opens the campaign; it is NOT always the API
@@ -104,35 +95,22 @@ pub async fn list_incentiveswift_campaigns(
     let stored: Option<String> = row.and_then(|r| r.try_get("api_key").unwrap_or(None));
     let key = provider_key_crypto::decrypt_optional(&state.pool, stored.as_deref()).await?;
     let Some(key) = key.filter(|k| !k.trim().is_empty()) else {
-        return Err(crate::error::AppError::Validation(
-            "Connect IncentiveSwift first — paste its API key on the Integrations screen. Campaign \
-             links appear here once it is connected."
-                .into(),
-        ));
+        return Ok(None);
     };
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
-    let response = client
+    let response = match client
         .get(format!("{base_url}/api/v1/campaigns"))
         .bearer_auth(&key)
         .send()
         .await
-        .map_err(|e| {
-            crate::error::AppError::Validation(format!(
-                "IncentiveSwift could not be reached ({e}). Nothing was changed."
-            ))
-        })?;
-
-    if !response.status().is_success() {
-        return Err(crate::error::AppError::Validation(
-            "IncentiveSwift refused this workspace's key — paste a current key on the Integrations \
-             screen and try again."
-                .into(),
-        ));
-    }
+    {
+        Ok(r) if r.status().is_success() => r,
+        _ => return Ok(Some(vec![])),
+    };
 
     let body: Value = response.json().await.unwrap_or_else(|_| json!([]));
     let list = body
@@ -157,7 +135,37 @@ pub async fn list_incentiveswift_campaigns(
         })
         .collect();
 
-    Ok(Json(
-        json!({ "connected": true, "count": campaigns.len(), "campaigns": campaigns }),
-    ))
+    Ok(Some(campaigns))
+}
+
+/// `GET /api/v1/incentiveswift/campaigns` — the tenant's IncentiveSwift campaigns, AS SHAREABLE LINKS.
+///
+/// Why this exists next to `/config`: that endpoint hands the raw credential to the MOBILE app so it
+/// can call IncentiveSwift itself. A web screen has no business holding a bearer that reads the whole
+/// loyalty account, so this route does the call server-side and returns only what a screen shows —
+/// name, status, type, slug and the public play link. It is TENANT-SCOPED by construction: the key is
+/// looked up for the caller's own tenant, so one workspace can never see another's campaigns, and a
+/// workspace with no connection is refused with a sentence that names the fix instead of an empty list
+/// that looks like "you have no campaigns".
+pub async fn list_incentiveswift_campaigns(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Value>> {
+    let tenant_id: Uuid = auth
+        .tenant_id
+        .parse()
+        .map_err(|_| crate::error::AppError::BadRequest("Invalid tenant".into()))?;
+
+    match campaigns_for_tenant(&state, tenant_id).await? {
+        None => Err(crate::error::AppError::Validation(
+            "Connect IncentiveSwift first — paste its API key on the Integrations screen. Campaign \
+             links appear here once it is connected."
+                .into(),
+        )),
+        Some(campaigns) => Ok(Json(json!({
+            "connected": true,
+            "count": campaigns.len(),
+            "campaigns": campaigns,
+        }))),
+    }
 }

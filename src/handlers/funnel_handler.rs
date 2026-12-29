@@ -2004,3 +2004,124 @@ pub async fn confirm_funnel_gate(
         Err((status, body)) => (status, Json(body)).into_response(),
     }
 }
+
+/// `GET /funnel/:slug/rewards` — the funnel's workspace IncentiveSwift campaigns for the public
+/// "Claim reward" dropdown. PUBLIC (the funnel page is unauthenticated); resolves the workspace the
+/// same way the page + submit do (claimed host first, then account-wide slug), and returns the
+/// campaigns as name + public play link. No connection -> an empty list, never an error.
+pub async fn list_funnel_rewards(
+    Path(slug): Path<String>,
+    axum::extract::Host(host): axum::extract::Host,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let scope = super::kinetic_handler::request_scope(&state, &host, &headers).await;
+    let tenant_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT tenant_id FROM funnels WHERE slug = $1 \
+         AND ($2::uuid IS NULL OR tenant_id = $2) \
+         ORDER BY (tenant_id = $2) DESC NULLS LAST, created_at ASC, id LIMIT 1",
+    )
+    .bind(&slug)
+    .bind(scope)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(tenant_id) = tenant_id else {
+        return Ok(Json(json!({ "campaigns": [] })));
+    };
+    let campaigns =
+        crate::handlers::incentiveswift_handler::campaigns_for_tenant(&state, tenant_id)
+            .await?
+            .unwrap_or_default();
+    Ok(Json(json!({ "campaigns": campaigns })))
+}
+
+/// `POST /funnel/:slug/rewards/claim` — a lead claims an IncentiveSwift reward from the public
+/// funnel. Records one `lead_reward_claims` row (keyed on email, the join key for the cross-app
+/// lead-back webhook) and returns the campaign's public link for the redirect.
+pub async fn claim_funnel_reward(
+    Path(slug): Path<String>,
+    axum::extract::Host(host): axum::extract::Host,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> AppResult<Json<Value>> {
+    let scope = super::kinetic_handler::request_scope(&state, &host, &headers).await;
+    let funnel: Option<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT id, tenant_id FROM funnels WHERE slug = $1 \
+         AND ($2::uuid IS NULL OR tenant_id = $2) \
+         ORDER BY (tenant_id = $2) DESC NULLS LAST, created_at ASC, id LIMIT 1",
+    )
+    .bind(&slug)
+    .bind(scope)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((funnel_id, tenant_id)) = funnel else {
+        return Err(AppError::NotFound("Funnel not found".into()));
+    };
+
+    let email = body
+        .get("email")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if email.is_empty() || !email.contains('@') {
+        return Err(AppError::Validation(
+            "Enter your email address first.".into(),
+        ));
+    }
+    let campaign_slug = body
+        .get("campaign_slug")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let campaign_name = body
+        .get("campaign_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let campaign_link = body
+        .get("campaign_link")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if campaign_slug.is_empty() {
+        return Err(AppError::Validation("Pick a reward first.".into()));
+    }
+
+    let lead_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM leads WHERE email = $1 AND tenant_id = $2 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(&email)
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO lead_reward_claims \
+         (tenant_id, funnel_id, lead_id, lead_email, campaign_slug, campaign_name, campaign_link) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(tenant_id)
+    .bind(funnel_id)
+    .bind(lead_id)
+    .bind(&email)
+    .bind(&campaign_slug)
+    .bind(if campaign_name.is_empty() {
+        None
+    } else {
+        Some(campaign_name)
+    })
+    .bind(if campaign_link.is_empty() {
+        None
+    } else {
+        Some(campaign_link.clone())
+    })
+    .execute(&state.pool)
+    .await?;
+
+    Ok(Json(json!({ "status": "claimed", "link": campaign_link })))
+}

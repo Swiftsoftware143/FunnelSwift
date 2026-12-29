@@ -212,6 +212,11 @@ pub fn create_router(
             "/funnel/:slug/submit",
             post(funnel_handler::submit_funnel_lead),
         )
+        // The public "Claim reward" dropdown (David): a funnel lead claims an IncentiveSwift reward.
+        .route(
+            "/funnel/:slug/rewards",
+            get(funnel_handler::list_funnel_rewards).post(funnel_handler::claim_funnel_reward),
+        )
         // The mini page's password gate (kanban t_78c342b5) — same cookie, token scheme and JSON
         // shapes as the card's `/k/:slug/unlock`, so a wrong password is a policy answer.
         .route("/funnel/:slug/unlock", post(funnel_handler::unlock_funnel))
