@@ -50,6 +50,7 @@ mod image_store;
 mod report_clock;
 // The CoreSwift visual field mapper's SOURCE describe endpoint (fleet-canonical generic module).
 mod integration_schema;
+mod kinetic_v2;
 mod login_throttle;
 // FunnelSwift's own MCP door (kanban t_aeefb4fb): POST /mcp, 11 read tools, api_keys credential.
 mod mcp;

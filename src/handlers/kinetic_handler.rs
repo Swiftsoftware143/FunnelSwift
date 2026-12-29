@@ -2916,7 +2916,7 @@ pub async fn render_card(
         // a claimed host answers only its own workspace's cards, and anything else is 404. The
         // fallback still applies where there is no scope at all (the product domain), which is the
         // only place it was ever meant to keep a printed link working.
-        "SELECT k.id, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.user_id, k.legal_overrides, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.seo_title, k.seo_description, k.seo_image, k.seo_noindex, k.seo_keywords, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, k.header_code, k.footer_code, k.body_code, k.cookie_banner_enabled, k.cookie_banner_privacy_url, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding, EXISTS(SELECT 1 FROM tenant_logos tl WHERE tl.tenant_id = k.tenant_id) AS has_logo FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active AND ($2::uuid IS NULL OR k.tenant_id = $2) ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
+        "SELECT k.id, k.layout_version, k.content_v2, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.user_id, k.legal_overrides, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.seo_title, k.seo_description, k.seo_image, k.seo_noindex, k.seo_keywords, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, k.header_code, k.footer_code, k.body_code, k.cookie_banner_enabled, k.cookie_banner_privacy_url, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding, EXISTS(SELECT 1 FROM tenant_logos tl WHERE tl.tenant_id = k.tenant_id) AS has_logo FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active AND ($2::uuid IS NULL OR k.tenant_id = $2) ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
     )
     .bind(&slug)
     .bind(scope)
@@ -3090,6 +3090,29 @@ pub async fn render_card(
     }
 
     let r = row.unwrap();
+    // KINETIC CARDS V2 DISPATCH (crates/kinetic-cards): a card that has migrated content
+    // (layout_version >= 2 with a `content_v2` document) renders on the locked v2 layout instead
+    // of the legacy block renderer. Legacy cards (layout_version 1) keep the renderer below, so a
+    // pre-backfill install serves every card exactly as it did.
+    if r.try_get::<Option<i16>, _>("layout_version")
+        .unwrap_or(None)
+        .unwrap_or(1)
+        >= 2
+        && r.try_get::<Option<serde_json::Value>, _>("content_v2")
+            .unwrap_or(None)
+            .is_some()
+    {
+        let query = uri
+            .query()
+            .map(|qs| {
+                serde_urlencoded::from_str::<std::collections::HashMap<String, String>>(qs)
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        if let Some(resp) = crate::kinetic_v2::render_v2(&r, &query, &headers).await {
+            return resp;
+        }
+    }
     // SAY SO WHEN A BRANDED DOMAIN IS ANSWERING ANOTHER WORKSPACE'S CARD (t_89f6de9c). The
     // fallback exists so links printed before addresses were scoped keep working; it must never
     // be silent, or the same cross-workspace render is rediscovered as a fresh defect.

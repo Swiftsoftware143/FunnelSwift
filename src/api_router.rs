@@ -234,18 +234,18 @@ pub fn create_router(
         .route("/b/:slug/vcard", get(kinetic_handler::download_vcard))
         .route("/m/:slug/vcard", get(kinetic_handler::download_vcard))
         .route("/c/:slug/vcard", get(kinetic_handler::download_vcard))
-        .route("/k/:slug/lead", post(kinetic_handler::submit_lead))
+        .route("/k/:slug/lead", post(crate::kinetic_v2::lead_route))
         // The public "Claim reward" button (David): a card shows its ONE picked IncentiveSwift
         // campaign; a click records an "opened" hand-off (the lead-back webhook confirms it).
         .route(
             "/k/:slug/reward",
             get(reward_handler::list_card_reward).post(reward_handler::claim_card_reward),
         )
-        .route("/b/:slug/lead", post(kinetic_handler::submit_lead))
-        .route("/m/:slug/lead", post(kinetic_handler::submit_lead))
+        .route("/b/:slug/lead", post(crate::kinetic_v2::lead_route))
+        .route("/m/:slug/lead", post(crate::kinetic_v2::lead_route))
         // /c, /f and /h render the same cards as /k, /b and /m but had no lead route at all —
         // three of the six public card types could not capture a lead.
-        .route("/c/:slug/lead", post(kinetic_handler::submit_lead))
+        .route("/c/:slug/lead", post(crate::kinetic_v2::lead_route))
         // Card password gate (`has_card_gating`) — verifies the card password and sets
         // the unlock cookie; the gate page reloads on 2xx.
         .route("/k/:slug/unlock", post(kinetic_handler::unlock_card))
@@ -1944,5 +1944,10 @@ pub fn create_router(
                 .make_span_with(crate::tracing_redact::RedactMakeSpan)
                 .on_response(crate::tracing_redact::RedactOnResponse),
         )
-        .with_state(state)
+        .with_state(state.clone())
+        // Kinetic Cards v2 (crates/kinetic-cards): assets + editor/agent API + Save contact /
+        // calendar / QR / tap. Merged AFTER `with_state` (both routers are `Router<()>` here), so
+        // the crate's own `editor()` bearer check is its credential boundary — the public page and
+        // lead form stay on the app's `/k/:slug` handlers above, which dispatch to v2.
+        .merge(crate::kinetic_v2::router(state))
 }
