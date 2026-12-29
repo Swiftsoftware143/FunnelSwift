@@ -81,14 +81,21 @@ pub async fn handle_conversion_webhook(
             ));
         }
         let campaign_slug = payload["campaign_slug"].as_str().unwrap_or("");
+        let tenant_id: Option<Uuid> = payload["tenant_id"]
+            .as_str()
+            .and_then(|s| Uuid::parse_str(s).ok());
+        // Match workspace + campaign + email before flipping. `status = 'opened'` makes the second
+        // identical webhook a no-op (there is no longer an 'opened' row to match).
         let confirmed = sqlx::query(
             "UPDATE lead_reward_claims SET status = 'claimed', claimed_at = NOW() \
              WHERE lead_email = $1 AND status = 'opened' \
                AND ($2 = '' OR campaign_slug = $2) \
+               AND ($3::uuid IS NULL OR tenant_id = $3) \
              ORDER BY opened_at DESC LIMIT 1 RETURNING id",
         )
         .bind(&claimed_email)
         .bind(campaign_slug)
+        .bind(tenant_id)
         .fetch_optional(&state.pool)
         .await?;
         return Ok(Json(json!({

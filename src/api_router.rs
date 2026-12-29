@@ -212,6 +212,11 @@ pub fn create_router(
             "/funnel/:slug/submit",
             post(funnel_handler::submit_funnel_lead),
         )
+        // The "Claim reward" button on the funnel thank-you too (David).
+        .route(
+            "/funnel/:slug/reward",
+            get(reward_handler::list_funnel_reward).post(reward_handler::claim_funnel_reward),
+        )
         // The mini page's password gate (kanban t_78c342b5) — same cookie, token scheme and JSON
         // shapes as the card's `/k/:slug/unlock`, so a wrong password is a policy answer.
         .route("/funnel/:slug/unlock", post(funnel_handler::unlock_funnel))

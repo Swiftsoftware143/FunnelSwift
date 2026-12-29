@@ -701,6 +701,7 @@
         document.addEventListener('keydown', function(e) {
             if (e.key === 'Escape') closeModal();
         });
+var _rewardEndpoint = window.location.pathname.replace(/\/$/, '') + '/reward';
         var _leadEmail = '';
         var _reward = null;
         async function handleFormSubmit(event) {
@@ -731,7 +732,7 @@
         }
         async function loadReward() {
             try {
-                var res = await fetch('/k/{{ slug }}/reward');
+                var res = await fetch(_rewardEndpoint);
                 if (!res.ok) return;
                 var data = await res.json();
                 _reward = data && data.reward;
@@ -747,7 +748,7 @@
             if (!_leadEmail) { msg.textContent = 'Enter your email first.'; return; }
             msg.textContent = 'Opening…';
             try {
-                var res = await fetch('/k/{{ slug }}/reward', {
+                var res = await fetch(_rewardEndpoint, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ email: _leadEmail })

@@ -422,6 +422,8 @@ pub async fn update_funnel(
             .any(|(k, _, _)| payload.get(*k).is_some())
         && payload.get("is_active").is_none()
         && payload.get("ask_phone").is_none()
+        && payload.get("reward_campaign_slug").is_none()
+        && payload.get("reward_campaign_name").is_none()
         && !GATE_FIELDS.iter().any(|k| payload.get(*k).is_some())
     {
         return Err(AppError::BadRequest(
@@ -593,10 +595,22 @@ pub async fn update_funnel(
         }
     }
 
+    let reward_campaign_slug = payload
+        .get("reward_campaign_slug")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string());
+    let reward_campaign_name = payload
+        .get("reward_campaign_name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string());
+
     sqlx::query(
         "UPDATE funnels SET name=$1, headline=$2, subheadline=$3, cta_label=$4, thank_you=$5, \
          is_active=$6, ask_phone=$7, password_hash=$8, consent_required=$9, age_gate_type=$10, \
-         age_gate_message=$11, consent_decline_redirect=$12 WHERE id=$13 AND tenant_id=$14",
+         age_gate_message=$11, consent_decline_redirect=$12, \
+         reward_campaign_slug=CASE WHEN $13::text IS NULL THEN reward_campaign_slug ELSE NULLIF($13::text,'') END, \
+         reward_campaign_name=CASE WHEN $14::text IS NULL THEN reward_campaign_name ELSE NULLIF($14::text,'') END \
+         WHERE id=$15 AND tenant_id=$16",
     )
     .bind(&name)
     .bind(&headline)
@@ -610,6 +624,8 @@ pub async fn update_funnel(
     .bind(age_gate_type.as_deref())
     .bind(age_gate_message.as_deref())
     .bind(consent_decline_redirect.as_deref())
+    .bind(reward_campaign_slug.as_deref())
+    .bind(reward_campaign_name.as_deref())
     .bind(id)
     .bind(tenant_id)
     .execute(&state.pool)
