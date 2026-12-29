@@ -1806,6 +1806,8 @@ pub async fn preview_blocks(
         &card_buttons,
         &crate::card_blocks::BlockOptions {
             accent: &block_accent,
+            bg: "",
+            text: "",
             lead_action: &lead_action,
             // The preview shows the same button the live page will, reusing the slug already
             // validated for the form's action; with no usable slug there is no route to offer.
@@ -1816,8 +1818,11 @@ pub async fn preview_blocks(
             },
             business_card: preview_page_type
                 .as_deref()
-                .map(|t| t.trim().eq_ignore_ascii_case("business_card"))
+                .map(crate::card_types::is_business_card)
                 .unwrap_or(false),
+            card_name: "",
+            card_avatar: "",
+            company: "",
         },
     );
     Ok(Json(json!({
@@ -3167,6 +3172,10 @@ pub async fn render_card(
     // superset) serves NO badge — the markup is simply absent, so hiding it with CSS is impossible.
     // Every other plan (the free tiers, Capture Starter) keeps the badge.
     let page_template_type: String = r.try_get("template_type").unwrap_or_default();
+    // A DIGITAL BUSINESS CARD is the canonical `business_card` type OR the legacy theme id
+    // `biz_executive` (three live /david cards). Both render the same fixed card shape and get the
+    // docked "Save contact" button + always-on call-back form (David, 2026-12-28).
+    let is_business_card = crate::card_types::is_business_card(&page_template_type);
     let is_white_label: String = r.try_get("white_label").unwrap_or_else(|_| "false".into());
     let has_remove_branding: String = r
         .try_get("remove_branding")
@@ -3469,14 +3478,40 @@ pub async fn render_card(
     // app's default accent rather than emitting a broken declaration.
     let block_accent =
         crate::card_blocks::safe_css_fragment(&accent).unwrap_or_else(|| "#6366f1".to_string());
+    // The person's name (the card title) and the company (the avatar block's catchphrase, which
+    // moves off the circle and onto the role line on a business card) — handed to the block
+    // renderer so the photo circle falls back to INITIALS and the role line reads "Title · Company".
+    let card_name = r.try_get::<String, _>("title").unwrap_or_default();
+    let card_company = layout_blocks
+        .as_array()
+        .and_then(|a| {
+            a.iter().find(|b| {
+                matches!(
+                    b.get("type").and_then(|t| t.as_str()),
+                    Some("avatar") | Some("logo_mark")
+                )
+            })
+        })
+        .and_then(|b| {
+            ["catchphrase", "name"]
+                .iter()
+                .find_map(|k| b.get(*k).and_then(|v| v.as_str()))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
     let blocks = crate::card_blocks::render(
         &layout_blocks,
         &card_buttons,
         &crate::card_blocks::BlockOptions {
             accent: &block_accent,
-            business_card: page_template_type
-                .trim()
-                .eq_ignore_ascii_case("business_card"),
+            bg: &bg,
+            text: &text,
+            business_card: is_business_card,
+            card_name: &card_name,
+            card_avatar: avatar_raw.as_deref().unwrap_or(""),
+            company: &card_company,
             // The "Save contact" button downloads from the page's OWN prefix, exactly as the lead
             // form posts to it; `/thank/:slug` has no `:slug/vcard` route, so it uses `/k/`.
             vcard_href: &format!(
@@ -3590,6 +3625,28 @@ pub async fn render_card(
         format!(
             "<div class=\"card\">\n{av_html}\n<h1>{title}</h1>\n{tag_html}\n{bio_html}\n{cta_html}\n{social_html}\n</div>"
         )
+    };
+
+    // SAVE CONTACT, DOCKED (David, 2026-12-28). A full-width button pinned to the bottom of the
+    // page column, fading into the page colour behind it, that saves the person's contact file.
+    // Every business card gets it (both the `business_card` block shape and the legacy block
+    // cards), so tapping "Save contact" on a phone opens Add-contact with the fields filled.
+    let save_contact_dock = if is_business_card {
+        let dock_href = format!(
+            "/{}/{}/vcard",
+            if matches!(prefix, "k" | "b" | "m" | "c" | "f" | "h") {
+                prefix
+            } else {
+                "k"
+            },
+            slug
+        );
+        format!(
+            "<div class=\"kc-dock\"><a class=\"kc-save-btn\" href=\"{}\" download>Save contact</a></div>",
+            html_escape(&dock_href)
+        )
+    } else {
+        String::new()
     };
 
     // ── Tenant site meta overrides for OG tags ──
@@ -3839,6 +3896,9 @@ body{{font-family:'Plus Jakarta Sans','Inter',system-ui,-apple-system,sans-serif
 .glow{{position:fixed;top:40%;left:50%;transform:translate(-50%,-50%);width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,{accent}26 0%,transparent 70%);pointer-events:none;z-index:0}}
 {pattern_rule}
 .card{{position:relative;z-index:2;max-width:360px;width:100%;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px}}
+.kc-dock{{position:sticky;bottom:0;z-index:5;width:100%;max-width:360px;padding:20px 0 14px;margin-top:16px;background:linear-gradient(to bottom,rgba(0,0,0,0),{bg} 55%)}}
+.kc-save-btn{{display:block;width:100%;margin:0 auto;padding:14px 22px;border-radius:14px;background:{accent};color:#fff;font-size:15px;font-weight:700;text-decoration:none;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.35)}}
+.kc-save-btn:active{{transform:translateY(1px)}}
 .av{{width:80px;height:80px;border-radius:50%;object-fit:cover;box-shadow:0 0 0 4px {accent},0 0 24px {accent}66}}
 .av-wrap{{position:relative;display:inline-flex;border-radius:50%}}
 .av-wrap::after{{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 4px {accent},0 0 24px {accent}66;pointer-events:none;opacity:.85}}
@@ -3907,7 +3967,7 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 <div class="glow"></div>
 <div class="pattern"></div>
 {custom_header}
-{page_head}{blocks_section}
+{page_head}{blocks_section}{save_contact_dock}
 {custom_body}
 <script>
 (function(){{try{{var c="{card_id_tracker}";if(!c||c.length<10)return;var a="https://funnelswift.net";var u=navigator.userAgent||"";if(/bot|crawler|spider/i.test(u))return;var s=(function(){{try{{var k="fs_sid",v=sessionStorage.getItem(k);if(!v){{v=Date.now().toString(36)+Math.random().toString(36).slice(2,10);sessionStorage.setItem(k,v)}}return v}}catch(e){{return""}}}})();function t(e,x){{var b={{event_type:e||"view",session_id:s.substring(0,64),user_agent:u.substring(0,500),referrer_url:document.referrer||"",device_type:screen.width<768?"mobile":screen.width<1024?"tablet":"desktop",screen_size:(screen.width||0)+"x"+(screen.height||0)}};var p=new URLSearchParams(location.search);["utm_source","utm_medium","utm_campaign","utm_content","utm_term"].forEach(function(k){{var v=p.get(k);if(v)b[k]=v}});if(x)Object.assign(b,x);try{{if(window.fetch){{fetch(a+"/card/"+c+"/track",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(b),keepalive:!0}});return}}}}catch(e){{}}var r=new XMLHttpRequest();r.open("POST",a+"/card/"+c+"/track",!0);r.setRequestHeader("Content-Type","application/json");r.send(JSON.stringify(b))}}setTimeout(function(){{t("view")}},100);var lv=0;document.addEventListener("visibilitychange",function(){{if(document.visibilityState==="hidden"&&!lv){{lv=1;t("leave")}}}});document.querySelectorAll("a[href]").forEach(function(e){{e.addEventListener("click",function(){{t("click",{{click_label:(e.textContent||"").trim().substring(0,100),click_url:e.getAttribute("href")||""}})}})}})}}catch(e){{}}}})();
@@ -3934,6 +3994,7 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
         fb_html = fb_html,
         page_head = page_head,
         blocks_section = blocks_section,
+        save_contact_dock = save_contact_dock,
         blocks_css = blocks_css,
         blocks_script = blocks_script,
         branding_html = branding_html,
@@ -3985,8 +4046,8 @@ pub async fn download_vcard(
     // A saved contact must describe the card the visitor is looking at, i.e. the one scoped to
     // this host's workspace (t_89f6de9c) — not any install-wide holder of the same address.
     let scope = request_scope(&state, &public_host, &headers).await;
-    let row: Option<(String, serde_json::Value)> = sqlx::query_as(
-        "SELECT COALESCE(title, ''), COALESCE(layout_blocks, '[]'::jsonb) \
+    let row: Option<(String, serde_json::Value, Option<String>)> = sqlx::query_as(
+        "SELECT COALESCE(title, ''), COALESCE(layout_blocks, '[]'::jsonb), avatar_url \
            FROM kinetic_cards WHERE slug = $1 AND is_active \
          ORDER BY (tenant_id = $2) DESC NULLS LAST, created_at ASC, id LIMIT 1",
     )
@@ -3994,7 +4055,7 @@ pub async fn download_vcard(
     .bind(scope)
     .fetch_optional(&state.pool)
     .await?;
-    let Some((title, blocks)) = row else {
+    let Some((title, blocks, avatar_url)) = row else {
         return Err(AppError::NotFound("Card not found".into()));
     };
 
@@ -4002,7 +4063,12 @@ pub async fn download_vcard(
     // the page emits as its canonical): a saved contact must not carry a redirect.
     let card_url = resolve_canonical_url(&public_host, "k", &slug);
 
-    let Some(vcard) = crate::card_blocks::vcard_for(&blocks, &title, &card_url) else {
+    let Some(vcard) = crate::card_blocks::vcard_for(
+        &blocks,
+        &title,
+        &card_url,
+        avatar_url.as_deref().unwrap_or(""),
+    ) else {
         return Err(AppError::NotFound(
             "This card has no contact details to save.".into(),
         ));

@@ -79,15 +79,30 @@ impl Rendered {
 pub struct BlockOptions<'a> {
     /// `kinetic_cards.accent_color` — the theme colour the button/inputs are drawn from.
     pub accent: &'a str,
+    /// `kinetic_cards.bg_color` / `text_color` — the page's own ground and ink, so a pop-up form's
+    /// sheet is drawn in the card's theme rather than a fixed light panel over a dark page (David,
+    /// 2026-12-28).
+    pub bg: &'a str,
+    pub text: &'a str,
     /// Where the `lead_form` posts: `/<prefix>/<slug>/lead` on the page's OWN prefix.
     pub lead_action: &'a str,
     /// Where the card's savable contact file is served: `/<prefix>/<slug>/vcard` on the page's
     /// OWN prefix. Empty means a business-card block renders no "Save contact" button.
     pub vcard_href: &'a str,
-    /// The page is a DIGITAL BUSINESS CARD (`template_type = 'business_card'`). A card has a fixed
-    /// shape, so a lead form there is ALWAYS the pop-up, whatever a stored block says (David,
-    /// 2026-12-11: "the form must not be inline at all").
+    /// The page is a DIGITAL BUSINESS CARD (`template_type = 'business_card'`, or the legacy theme
+    /// id `biz_executive`). A card has a fixed shape, so a lead form there is ALWAYS the pop-up,
+    /// whatever a stored block says (David, 2026-12-11: "the form must not be inline at all").
     pub business_card: bool,
+    /// The card's own title — the person's name on a business card. The avatar block's monogram
+    /// falls back to the person's INITIALS (DG), never the company's first letter (David,
+    /// 2026-12-28).
+    pub card_name: &'a str,
+    /// The card's `avatar_url` — the person's photo, uploaded in the console's "Avatar/Logo URL".
+    /// The avatar block prefers it; the initials above are the fallback when there is no photo.
+    pub card_avatar: &'a str,
+    /// The company name, read from the avatar block's catchphrase (the caption dropped from under
+    /// the circle) so the role line can carry "Title · Company" instead (David, 2026-12-28).
+    pub company: &'a str,
 }
 
 /// The sentence a refused write gets, verbatim (David, 2026-12-11). The editor shows the API's own
@@ -144,6 +159,24 @@ fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 
 fn esc(v: Option<&str>) -> String {
     html_escape(v.unwrap_or(""))
+}
+
+/// A person's initials from a full name: the first letter of the first word and the first letter
+/// of the last word (uppercased), or just the first letter of a single-word name. "David J
+/// Giraudy" → "DG". The business-card photo circle falls back to these initials, never the
+/// company's first letter (David, 2026-12-28).
+fn initials_of(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().filter(|w| !w.is_empty()).collect();
+    let mut ini = String::new();
+    if let Some(first) = words.first().and_then(|w| w.chars().next()) {
+        ini.push(first.to_ascii_uppercase());
+    }
+    if words.len() > 1 {
+        if let Some(last) = words.last().and_then(|w| w.chars().next()) {
+            ini.push(last.to_ascii_uppercase());
+        }
+    }
+    ini
 }
 
 /// An href that can be rendered, or `None` when the stored value must not become a link.
@@ -304,7 +337,15 @@ fn lead_fields(block: &Value) -> Vec<Value> {
     }
 }
 
-fn lead_form_html(block: &Value, action: &str, index: usize, business_card: bool) -> String {
+fn lead_form_html(
+    block: &Value,
+    action: &str,
+    index: usize,
+    business_card: bool,
+    accent: &str,
+    bg: &str,
+    text: &str,
+) -> String {
     let title = esc(s(block, "form_title"));
     let submit_label = match s(block, "button_text").or_else(|| s(block, "button")) {
         Some(b) => b.to_string(),
@@ -432,12 +473,12 @@ fn lead_form_html(block: &Value, action: &str, index: usize, business_card: bool
     format!(
         "<style>\
          .kdlg{{border:0;padding:0;border-radius:18px 18px 0 0;width:100%;max-width:520px;margin:auto auto 0;\
-         box-shadow:0 -10px 40px #0f172a3d;background:#fff;color:#0f172a}}\
+         box-shadow:0 -10px 40px rgba(0,0,0,.55);background:{bg};color:{text};border:1px solid {accent}55}}\
          .kdlg::backdrop{{background:#0f172a66}}\
          .kdlg-bar{{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 4px}}\
          .kdlg-t{{font-size:15px;font-weight:800}}\
          .kdlg-x{{border:0;background:transparent;font-size:26px;line-height:1;padding:0;cursor:pointer;\
-         opacity:.55;width:44px;height:44px;display:flex;align-items:center;justify-content:center}}\
+         opacity:.55;width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:inherit}}\
          .kdlg .kform{{padding:2px 16px calc(16px + env(safe-area-inset-bottom))}}\
          .kdlg .kform-title{{display:none}}\
          /* 16px is the floor that stops iOS zooming the page when a field is focused (David, 2026-12-11). */\
@@ -461,6 +502,9 @@ fn lead_form_html(block: &Value, action: &str, index: usize, business_card: bool
         label = html_escape(&trigger_label),
         title = title,
         form_html = form_html,
+        accent = accent,
+        bg = bg,
+        text = text,
     )
 }
 
@@ -488,6 +532,74 @@ fn link_row(label: &str, url: &str, extra: &str) -> Option<String> {
         html_escape(&href),
         html_escape(label)
     ))
+}
+
+/// One plain inline-SVG glyph from the fixed contact set (phone, message, mail, globe, calendar,
+/// chat) — the icon slot's replacement for the emoji people typed into labels (David, 2026-12-28).
+/// Every path uses `currentColor` so the icon inherits the row's own colour.
+fn svg_icon(kind: &str) -> &'static str {
+    match kind {
+        "phone" => "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z\"/></svg>",
+        "message" => "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z\"/></svg>",
+        "mail" => "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\"/><path d=\"m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7\"/></svg>",
+        "globe" => "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20\"/><path d=\"M2 12h20\"/></svg>",
+        "calendar" => "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\" ry=\"2\"/><line x1=\"16\" y1=\"2\" x2=\"16\" y2=\"6\"/><line x1=\"8\" y1=\"2\" x2=\"8\" y2=\"6\"/><line x1=\"3\" y1=\"10\" x2=\"21\" y2=\"10\"/></svg>",
+        "chat" => "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z\"/><path d=\"M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1\"/></svg>",
+        _ => "",
+    }
+}
+
+/// The icon the row gets, chosen by its URL scheme: `tel:` → phone, `sms:` → message, `mailto:` →
+/// mail, `http(s):` → globe. An unrecognised scheme gets no icon. This is the automatic icon set
+/// that replaces the emoji stored in label text, so the icon slot is never empty (David 2026-12-28).
+fn scheme_icon(url: &str) -> &'static str {
+    let l = url.to_ascii_lowercase();
+    if l.starts_with("tel:") {
+        svg_icon("phone")
+    } else if l.starts_with("sms:") {
+        svg_icon("message")
+    } else if l.starts_with("mailto:") {
+        svg_icon("mail")
+    } else if l.starts_with("http://") || l.starts_with("https://") {
+        svg_icon("globe")
+    } else {
+        ""
+    }
+}
+
+/// The human-readable value a contact row shows on its second line: a phone's digits, an email
+/// address, or a website's bare host (no scheme, no path). A street address is NEVER returned —
+/// only call/text/email/website values exist on a business card.
+fn contact_value(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let l = t.to_ascii_lowercase();
+    if l.starts_with("mailto:") {
+        return Some(t.trim_start_matches("mailto:").trim().to_string());
+    }
+    if l.starts_with("tel:") || l.starts_with("sms:") {
+        let digits: String = t
+            .trim_start_matches("tel:")
+            .trim_start_matches("sms:")
+            .chars()
+            .filter(|c| c.is_ascii_digit() || *c == '+')
+            .collect();
+        return (!digits.is_empty()).then_some(digits);
+    }
+    if l.starts_with("http://") || l.starts_with("https://") {
+        // bare host, dropping scheme/path/query — the "Website" value reads `swiftsoftware.net`
+        let host = t
+            .split_once("://")
+            .map(|(_, rest)| rest)
+            .unwrap_or(t)
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or(t);
+        return (!host.is_empty()).then(|| host.to_string());
+    }
+    None
 }
 
 /// `{platform|icon|name, url|href}` rows — the shape both `bio_link` and `thank_you` use, with
@@ -650,55 +762,164 @@ fn features_html(block: &Value) -> String {
     format!("<section class=\"kblock\">{heading}{intro}<div class=\"kfeatures\">{items}</div></section>")
 }
 
-fn business_card_html(block: &Value, opts: &BlockOptions<'_>) -> String {
-    let mut out = String::from("<section class=\"kblock kbc\">");
-    if let Some(u) = s(block, "avatar_url").or_else(|| s(block, "company_logo_url")) {
-        if let Some(img) = image_html(u, "", "kbc-av") {
-            out.push_str(&img);
+/// Strip a LEADING emoji cluster (emoji codepoints, variation selectors, zero-width joiners and
+/// the space that follows) from a label, so "✉️ Email me" reads "Email me". The emoji set is the
+/// same block the card owners typed into labels instead of the icon slot (David, 2026-12-28).
+fn strip_leading_emoji(label: &str) -> &str {
+    let mut idx = 0;
+    for ch in label.chars() {
+        let cp = ch as u32;
+        let is_emoji = matches!(
+            cp,
+            0x1F300..=0x1FAFF
+                | 0x2600..=0x27BF
+                | 0xFE00..=0xFE0F
+                | 0x200D
+                | 0x2190..=0x21FF
+                | 0x2300..=0x23FF
+                | 0x2B00..=0x2BFF
+        );
+        if is_emoji || ch == ' ' {
+            idx += ch.len_utf8();
+        } else {
+            break;
         }
     }
-    if let Some(n) = s(block, "name") {
-        out.push_str(&format!("<h2 class=\"kbc-name\">{}</h2>", html_escape(n)));
+    &label[idx..]
+}
+
+/// Whether a (stripped) link label names a contact row's website — the one place an `https:` link
+/// still shows its value as a second line rather than reading as a plain link.
+fn is_contact_label(label: &str) -> bool {
+    matches!(
+        label.trim().to_ascii_lowercase().as_str(),
+        "website" | "web" | "site" | "url" | "domain" | "www"
+    )
+}
+
+/// One contact row: the scheme's inline SVG icon, the label on line one and the human value on
+/// line two (David, 2026-12-28: "Call / (929) 309-7465"). A street address never reaches here —
+/// only call/text/email/website rows exist.
+fn contact_row_html(label: &str, value: &str, href: &str) -> String {
+    format!(
+        "<a class=\"kbc-row\" href=\"{}\" rel=\"noopener\"><span class=\"kbc-row-ico\">{}</span>\
+         <span class=\"kbc-row-txt\"><span class=\"kbc-row-label\">{}</span>\
+         <span class=\"kbc-row-value\">{}</span></span></a>",
+        html_escape(href),
+        scheme_icon(href),
+        html_escape(label),
+        html_escape(value)
+    )
+}
+
+/// The business card's buttons split into (primary, secondary): the FIRST button (or one marked
+/// `primary:true`) is the single filled call-to-action, every later one is a ghost/secondary link
+/// (David, 2026-12-28 — one main button, the rest secondary).
+fn business_card_buttons_html(block: &Value) -> (String, String) {
+    let mut primary = String::new();
+    let mut secondary = String::new();
+    let items = block
+        .get("buttons")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut first = true;
+    for it in &items {
+        let label = s(it, "label").or_else(|| s(it, "text"));
+        let url = s(it, "url").or_else(|| s(it, "href"));
+        let (Some(label), Some(url)) = (label, url) else {
+            continue;
+        };
+        let Some(href) = safe_url(url) else {
+            continue;
+        };
+        let is_primary = it.get("primary").and_then(|v| v.as_bool()).unwrap_or(false) || first;
+        let row = format!(
+            "<a class=\"kbtn kbtn-block{}\" href=\"{}\" rel=\"noopener\">{}</a>",
+            if is_primary { "" } else { " kbtn-ghost" },
+            html_escape(&href),
+            html_escape(label)
+        );
+        if is_primary {
+            primary.push_str(&row);
+        } else {
+            secondary.push_str(&row);
+        }
+        first = false;
     }
-    let meta = [s(block, "title"), s(block, "company")]
+    (primary, secondary)
+}
+
+fn business_card_html(block: &Value, opts: &BlockOptions<'_>) -> String {
+    let mut out = String::from("<section class=\"kblock kbc\">");
+    // PHOTO (David, 2026-12-28): the person's picture (the card's avatar, handed in by
+    // render_card), else the person's INITIALS — never the company's first letter.
+    let name = s(block, "name").map(str::to_string).or_else(|| {
+        let n = opts.card_name.trim();
+        (!n.is_empty()).then(|| n.to_string())
+    });
+    let initials = name.as_deref().map(initials_of).unwrap_or_default();
+    let photo = s(block, "avatar_url").or_else(|| s(block, "company_logo_url"));
+    match photo.and_then(|u| image_html(u, "", "kbc-av")) {
+        Some(img) => out.push_str(&format!("<div class=\"kbc-photo\">{img}</div>")),
+        None => out.push_str(&format!(
+            "<div class=\"kbc-photo\"><div class=\"kbc-mono\">{}</div></div>",
+            html_escape(&initials)
+        )),
+    }
+    // NAME is the <h1> — the person's name at the top, once (David, 2026-12-28).
+    if let Some(n) = &name {
+        out.push_str(&format!("<h1 class=\"kbc-name\">{}</h1>", html_escape(n)));
+    }
+    // ROLE LINE: "Title · Company". The block's own `company` wins; otherwise the card-level
+    // company (the avatar block's catchphrase) so the role line is never doubled.
+    let title = s(block, "title");
+    let company = s(block, "company").map(str::to_string).or_else(|| {
+        let c = opts.company.trim();
+        (!c.is_empty()).then(|| c.to_string())
+    });
+    let role = [title.map(str::to_string), company]
         .into_iter()
         .flatten()
-        .map(html_escape)
+        .filter(|x| !x.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
-    if !meta.is_empty() {
-        out.push_str(&format!("<p class=\"kbc-meta\">{meta}</p>"));
+    if !role.is_empty() {
+        out.push_str(&format!("<p class=\"kbc-role\">{}</p>", html_escape(&role)));
     }
     if let Some(h) = s(block, "headline") {
         out.push_str(&format!("<p class=\"kbc-head\">{}</p>", html_escape(h)));
     }
+    // INTRO paragraph.
     if let Some(b) = s(block, "biography").or_else(|| s(block, "catchphrase")) {
-        out.push_str(&format!("<p class=\"kbc-bio\">{}</p>", html_escape(b)));
+        out.push_str(&format!("<p class=\"kbc-intro\">{}</p>", html_escape(b)));
     }
-    // Contact rows: the legacy flat fields, plus the rich `phones`/`emails` lists.
+    // MAIN BUTTON first (the one filled call-to-action), then the CONTACT ROWS, then the
+    // SECONDARY links — the fixed business-card order (David, 2026-12-28).
+    let (primary_btn, secondary_btn) = business_card_buttons_html(block);
+    if !primary_btn.is_empty() {
+        out.push_str(&format!("<div class=\"kbc-buttons\">{primary_btn}</div>"));
+    }
+    // CONTACT ROWS (label + value + icon): the flat phone/email/website fields and the rich lists.
     let mut rows = String::new();
-    for (key, scheme) in [("phone", "tel"), ("email", "mailto")] {
+    for (key, scheme, label) in [("phone", "tel", "Call"), ("email", "mailto", "Email")] {
         if let Some(v) = s(block, key) {
             if let Some(href) = contact_href(scheme, v) {
-                rows.push_str(&format!(
-                    "<a class=\"kbc-row\" href=\"{}\">{}</a>",
-                    html_escape(&href),
-                    html_escape(v)
-                ));
+                rows.push_str(&contact_row_html(label, v, &href));
             }
         }
     }
     for list in ["phones", "emails"] {
-        let scheme = if list == "phones" { "tel" } else { "mailto" };
+        let (scheme, label) = if list == "phones" {
+            ("tel", "Call")
+        } else {
+            ("mailto", "Email")
+        };
         if let Some(arr) = block.get(list).and_then(|v| v.as_array()) {
             for it in arr {
                 if let Some(v) = s(it, "value") {
                     if let Some(href) = contact_href(scheme, v) {
-                        rows.push_str(&format!(
-                            "<a class=\"kbc-row\" href=\"{}\">{}</a>",
-                            html_escape(&href),
-                            html_escape(v)
-                        ));
+                        rows.push_str(&contact_row_html(label, v, &href));
                     }
                 }
             }
@@ -710,25 +931,15 @@ fn business_card_html(block: &Value, opts: &BlockOptions<'_>) -> String {
         } else {
             format!("https://{w}")
         };
-        if let Some(a) = link_row(w, &href, "block") {
-            rows.push_str(&a);
-        }
+        let value = contact_value(&href).unwrap_or_else(|| w.to_string());
+        rows.push_str(&contact_row_html("Website", &value, &href));
     }
     if !rows.is_empty() {
         out.push_str(&format!("<div class=\"kbc-rows\">{rows}</div>"));
     }
-    // SAVE CONTACT (2026-11-27). The card is sold as "tap to save contact" and the theme
-    // catalogue ships `download:` actions, but the served page had no way to save the person:
-    // the contact rows are tel:/mailto: links and nothing wrote a contact file. The data is
-    // already in this block, so the button offers the file `vcard_for` builds from the same
-    // fields the page renders — and from nothing else.
-    if !opts.vcard_href.is_empty() && s(block, "name").is_some() {
-        out.push_str(&format!(
-            "<a class=\"kbc-save\" href=\"{}\" download>Save contact</a>",
-            html_escape(opts.vcard_href)
-        ));
+    if !secondary_btn.is_empty() {
+        out.push_str(&format!("<div class=\"kbc-buttons\">{secondary_btn}</div>"));
     }
-    out.push_str(&button_rows_html(block));
     out.push_str(&socials_html(block));
     out.push_str("</section>");
     out
@@ -773,21 +984,40 @@ fn fold_vcard(lines: &[String]) -> String {
     out
 }
 
-/// The card's `business_card` block as a VCARD 3.0 document, or `None` when the card carries no
-/// contact block (or no name) to save.
+/// The card as a VCARD 3.0 document, or `None` when the card carries no contact details (or no
+/// name) to save.
 ///
 /// WHY (2026-11-27): `www/kinetic.html` tells visitors a Kinetic card lets them "tap to save
 /// contact", and six shipped themes advertise a `download:` action, but no served card has ever
-/// been able to produce a contact file. The block already holds the name, job title, company,
-/// phone(s), email(s), website and catchphrase; this builds the file from exactly those fields —
-/// never from the owner's `users` row, because a public card must not publish contact details its
-/// owner did not put on it. `card_url` is the card's own public address, built by the handler from
-/// the host the visitor used.
-pub fn vcard_for(blocks: &Value, card_title: &str, card_url: &str) -> Option<String> {
-    let block = blocks
-        .as_array()?
-        .iter()
-        .find(|b| s(b, "type") == Some("business_card"))?;
+/// been able to produce a contact file. The data comes from exactly what the owner put on the
+/// card — never from the owner's `users` row, because a public card must not publish contact
+/// details its owner did not put on it. `card_url` is the card's own public address, built by the
+/// handler from the host the visitor used.
+///
+/// Two shapes produce a file: an explicit `business_card` layout block, and — since none of the
+/// five live `/david` cards carries one — a SYNTHESIS from the card's ordinary blocks (title_block,
+/// avatar, link_list), so every business card's "Save contact" actually saves a real contact
+/// (David, 2026-12-28). `avatar_url` is the card's own photo; when set it becomes the PHOTO line.
+pub fn vcard_for(
+    blocks: &Value,
+    card_title: &str,
+    card_url: &str,
+    avatar_url: &str,
+) -> Option<String> {
+    let arr = blocks.as_array()?;
+    if let Some(block) = arr.iter().find(|b| s(b, "type") == Some("business_card")) {
+        return business_card_vcard(block, card_title, card_url, avatar_url);
+    }
+    synthesise_vcard(arr, card_title, card_url, avatar_url)
+}
+
+/// The `business_card` block as a vCard.
+fn business_card_vcard(
+    block: &Value,
+    card_title: &str,
+    card_url: &str,
+    avatar_url: &str,
+) -> Option<String> {
     let name = s(block, "name").or_else(|| {
         let t = card_title.trim();
         if t.is_empty() {
@@ -839,6 +1069,7 @@ pub fn vcard_for(blocks: &Value, card_title: &str, card_url: &str) -> Option<Str
         };
         lines.push(format!("URL:{}", vesc(&href)));
     }
+    push_vcard_photo(&mut lines, avatar_url);
     let url = card_url.trim();
     if !url.is_empty() {
         lines.push(format!("URL:{}", vesc(url)));
@@ -848,6 +1079,146 @@ pub fn vcard_for(blocks: &Value, card_title: &str, card_url: &str) -> Option<Str
     }
     lines.push("END:VCARD".to_string());
     Some(fold_vcard(&lines))
+}
+
+/// The `PHOTO` line, added only when the card actually has a picture. A vCard must not carry an
+/// empty PHOTO property.
+fn push_vcard_photo(lines: &mut Vec<String>, avatar_url: &str) {
+    let u = avatar_url.trim();
+    if !u.is_empty() {
+        lines.push(format!("PHOTO;VALUE=URI:{}", vesc(u)));
+    }
+}
+
+/// Synthesise a vCard from a business card's ORDINARY blocks — the live `/david` cards carry
+/// `avatar` / `title_block` / `glass_bio` / `link_list` / `lead_form`, not a `business_card`
+/// block. Name is the card title; title is the first title_block headline; company is the avatar
+/// catchphrase (or the "· Company" tail of the headline); phones/emails/website are the
+/// link_list rows' `tel:`/`sms:`/`mailto:`/`http(s):` targets.
+fn synthesise_vcard(
+    blocks: &[Value],
+    card_title: &str,
+    card_url: &str,
+    avatar_url: &str,
+) -> Option<String> {
+    let mut name = card_title.trim().to_string();
+    let mut title = String::new();
+    let mut company = String::new();
+    let mut phones: Vec<String> = Vec::new();
+    let mut emails: Vec<String> = Vec::new();
+    let mut website: Option<String> = None;
+
+    for b in blocks {
+        match s(b, "type") {
+            Some("title_block") | Some("headline") => {
+                if title.is_empty() {
+                    title = s(b, "headline")
+                        .or_else(|| s(b, "title"))
+                        .unwrap_or("")
+                        .to_string();
+                }
+            }
+            Some("avatar") | Some("logo_mark") if company.is_empty() => {
+                company = s(b, "catchphrase")
+                    .or_else(|| s(b, "name"))
+                    .unwrap_or("")
+                    .to_string();
+            }
+            _ => {}
+        }
+        // A link_list's rows carry the contact data; a cta/button block's own `url` can too.
+        for key in ["items", "links", "buttons"] {
+            if let Some(items) = b.get(key).and_then(|v| v.as_array()) {
+                for it in items {
+                    let url = s(it, "url")
+                        .or_else(|| s(it, "href"))
+                        .or_else(|| s(it, "link"));
+                    collect_contact_target(url, &mut phones, &mut emails, &mut website);
+                }
+            }
+        }
+        collect_contact_target(s(b, "url"), &mut phones, &mut emails, &mut website);
+    }
+
+    // Company tail of the role line ("Account Manager · SwiftImpact Solutions" → SwiftImpact).
+    if company.trim().is_empty() {
+        if let Some((_, tail)) = title.split_once('·') {
+            company = tail.trim().to_string();
+        }
+    }
+    if name.is_empty() {
+        name = title.clone();
+    }
+    // A card with NO contact data (a plain hero card, nothing but a heading) offers nothing to
+    // save — an empty contact in a phone's address book is worse than a refusal.
+    let has_contact_data = !title.trim().is_empty()
+        || !company.trim().is_empty()
+        || !phones.is_empty()
+        || !emails.is_empty()
+        || website.is_some();
+    if name.is_empty() || !has_contact_data {
+        return None;
+    }
+
+    let mut lines: Vec<String> = vec!["BEGIN:VCARD".to_string(), "VERSION:3.0".to_string()];
+    let (last, first) = match name.rsplit_once(' ') {
+        Some((first, last)) => (last, first),
+        None => ("", name.as_str()),
+    };
+    lines.push(format!("N:{};{};;;", vesc(last), vesc(first)));
+    lines.push(format!("FN:{}", vesc(&name)));
+    if !company.trim().is_empty() {
+        lines.push(format!("ORG:{}", vesc(company.trim())));
+    }
+    if !title.trim().is_empty() {
+        lines.push(format!("TITLE:{}", vesc(title.trim())));
+    }
+    for p in phones {
+        lines.push(format!("TEL;TYPE=CELL:{}", vesc(&p)));
+    }
+    for e in emails {
+        lines.push(format!("EMAIL;TYPE=INTERNET:{}", vesc(&e)));
+    }
+    if let Some(w) = website {
+        lines.push(format!("URL:{}", vesc(&w)));
+    }
+    push_vcard_photo(&mut lines, avatar_url);
+    let url = card_url.trim();
+    if !url.is_empty() {
+        lines.push(format!("URL:{}", vesc(url)));
+    }
+    lines.push("END:VCARD".to_string());
+    Some(fold_vcard(&lines))
+}
+
+/// Classify one stored URL and collect it into the right contact slot (phone/email/website).
+fn collect_contact_target(
+    raw: Option<&str>,
+    phones: &mut Vec<String>,
+    emails: &mut Vec<String>,
+    website: &mut Option<String>,
+) {
+    let Some(raw) = raw else { return };
+    let t = raw.trim();
+    let l = t.to_ascii_lowercase();
+    if l.starts_with("tel:") {
+        let v = t.trim_start_matches("tel:").to_string();
+        if !v.is_empty() && !phones.contains(&v) {
+            phones.push(v);
+        }
+    } else if l.starts_with("sms:") {
+        let v = t.trim_start_matches("sms:").to_string();
+        if !v.is_empty() && !phones.contains(&v) {
+            phones.push(v);
+        }
+    } else if l.starts_with("mailto:") {
+        let v = t.trim_start_matches("mailto:").to_string();
+        if !v.is_empty() && !emails.contains(&v) {
+            emails.push(v);
+        }
+    } else if (l.starts_with("http://") || l.starts_with("https://")) && website.is_none() {
+        *website = Some(t.to_string());
+    }
 }
 
 fn bio_link_html(block: &Value) -> String {
@@ -1457,33 +1828,48 @@ fn link_list_html(block: &Value) -> Option<String> {
         .and_then(|v| v.as_array())?;
     let mut rows = String::new();
     for it in items {
-        let label = s(it, "label")
+        let raw_label = s(it, "label")
             .or_else(|| s(it, "title"))
             .or_else(|| s(it, "text"))
             .or_else(|| s(it, "name"));
         let url = s(it, "url")
             .or_else(|| s(it, "href"))
             .or_else(|| s(it, "link"));
-        let (Some(label), Some(url)) = (label, url) else {
+        let (Some(raw_label), Some(url)) = (raw_label, url) else {
             continue;
         };
         let Some(href) = safe_url(url) else {
             continue;
         };
-        let icon = s(it, "icon").or_else(|| s(it, "emoji"));
-        let desc = s(it, "description").or_else(|| s(it, "subtitle"));
-        // Render the icon span ONLY when the row actually carries an icon, so an icon-less row's
-        // label lines up with the card's other text instead of leaving a blank ~40px slot
-        // (David 2026-12-28).
+        // Emoji people typed into the label text are dropped — the scheme's inline SVG sits in the
+        // icon slot instead, so the icon slot is never empty (David, 2026-12-28).
+        let label = strip_leading_emoji(raw_label);
+        let icon = match scheme_icon(&href) {
+            "" => s(it, "icon").or_else(|| s(it, "emoji")).map(html_escape),
+            svg => Some(svg.to_string()),
+        };
+        // CONTACT ROWS SHOW THEIR VALUE on a second line (Call / (929) 309-7465). tel:/sms:/mailto:
+        // always; a website only when its label is a contact word. A street address is never
+        // rendered — no block ever carries one.
+        let l = href.to_ascii_lowercase();
+        let scheme_contact =
+            l.starts_with("tel:") || l.starts_with("sms:") || l.starts_with("mailto:");
+        let web_contact =
+            (l.starts_with("http://") || l.starts_with("https://")) && is_contact_label(label);
+        let value = (scheme_contact || web_contact)
+            .then(|| contact_value(&href))
+            .flatten();
+        let desc = value.or_else(|| {
+            s(it, "description")
+                .or_else(|| s(it, "subtitle"))
+                .map(|d| d.to_string())
+        });
         let icon_html = match icon.filter(|i| !i.trim().is_empty()) {
-            Some(ic) => format!(
-                "<span class=\"klink-ico\" aria-hidden=\"true\">{}</span>",
-                esc(Some(ic))
-            ),
+            Some(ic) => format!("<span class=\"klink-ico\" aria-hidden=\"true\">{ic}</span>"),
             None => String::new(),
         };
         let desc_html = match desc {
-            Some(d) => format!("<span class=\"klink-desc\">{}</span>", html_escape(d)),
+            Some(d) => format!("<span class=\"klink-desc\">{}</span>", html_escape(&d)),
             None => String::new(),
         };
         // One primary action per list: the first link is filled, the rest are secondary, so the
@@ -1528,7 +1914,7 @@ fn link_list_html(block: &Value) -> Option<String> {
 
 /// `title_block` / `headline` — the name-and-subtitle header the theme catalogue opens every card
 /// with (and the shape David's own card carries).
-fn title_block_html(block: &Value) -> Option<String> {
+fn title_block_html(block: &Value, opts: &BlockOptions<'_>) -> Option<String> {
     let headline = s(block, "headline")
         .or_else(|| s(block, "title"))
         .or_else(|| s(block, "text"));
@@ -1538,9 +1924,17 @@ fn title_block_html(block: &Value) -> Option<String> {
     }
     let mut out = String::from("<section class=\"kblock ktitle\">");
     if let Some(h) = headline {
+        // On a business card the company moves OFF the avatar caption and ONTO the role line
+        // ("Founder & Account Manager · SwiftSoftware"), unless the headline already names it.
+        let h =
+            if opts.business_card && !opts.company.trim().is_empty() && !h.contains(opts.company) {
+                format!("{} · {}", h, opts.company.trim())
+            } else {
+                h.to_string()
+            };
         out.push_str(&format!(
             "<h2 class=\"khero-title\">{}</h2>",
-            html_escape(h)
+            html_escape(&h)
         ));
     }
     if let Some(st) = subtitle {
@@ -1566,23 +1960,43 @@ fn glass_bio_html(block: &Value) -> Option<String> {
 /// image is used when the block carries one; otherwise the monogram is the catchphrase's first
 /// letter, drawn in the card's accent. The catchphrase/initial text is always shown, so a block
 /// with no image still renders the words the owner typed.
-fn avatar_html(block: &Value) -> Option<String> {
-    let img = s(block, "image_url")
-        .or_else(|| s(block, "avatar_url"))
-        .or_else(|| s(block, "image"))
-        .or_else(|| s(block, "url"));
+fn avatar_html(block: &Value, opts: &BlockOptions<'_>) -> Option<String> {
+    // On a business card the circle is the person's PHOTO (the card's avatar) or their INITIALS —
+    // never the company's first letter, and the company caption under the circle is dropped (it
+    // moved to the role line) (David, 2026-12-28). Every other card keeps its own image/monogram
+    // and caption exactly as before.
+    let img = if opts.business_card {
+        let u = opts.card_avatar.trim();
+        if u.is_empty() {
+            None
+        } else {
+            image_html(u, "", "kbc-av")
+        }
+    } else {
+        s(block, "image_url")
+            .or_else(|| s(block, "avatar_url"))
+            .or_else(|| s(block, "image"))
+            .or_else(|| s(block, "url"))
+            .and_then(|u| image_html(u, "", "kbc-av"))
+    };
     let phrase = s(block, "catchphrase")
         .or_else(|| s(block, "name"))
         .or_else(|| s(block, "headline"));
-    let initial = s(block, "initial").map(|i| i.to_string()).or_else(|| {
-        phrase.and_then(|p| {
-            p.chars()
-                .find(|c| c.is_alphanumeric())
-                .map(|c| c.to_string())
+    let initial = if opts.business_card {
+        let ini = initials_of(opts.card_name);
+        (!ini.is_empty()).then_some(ini)
+    } else {
+        s(block, "initial").map(|i| i.to_string()).or_else(|| {
+            phrase.and_then(|p| {
+                p.chars()
+                    .find(|c| c.is_alphanumeric())
+                    .map(|c| c.to_string())
+            })
         })
-    });
-    let image = img.and_then(|u| image_html(u, "", "kbc-av"));
-    if image.is_none() && initial.is_none() && phrase.is_none() {
+    };
+    let image = img;
+    let has_caption = phrase.is_some() && !opts.business_card;
+    if image.is_none() && initial.is_none() && !has_caption {
         return None;
     }
     let mut out = String::from("<section class=\"kblock kavatar\">");
@@ -1597,8 +2011,10 @@ fn avatar_html(block: &Value) -> Option<String> {
             }
         }
     }
-    if let Some(p) = phrase {
-        out.push_str(&format!("<p class=\"khero-sub\">{}</p>", html_escape(p)));
+    if has_caption {
+        if let Some(p) = phrase {
+            out.push_str(&format!("<p class=\"khero-sub\">{}</p>", html_escape(p)));
+        }
     }
     out.push_str("</section>");
     Some(out)
@@ -2640,7 +3056,15 @@ fn single_block(block: &Value, opts: &BlockOptions<'_>, form_index: &mut usize) 
         "features" | "feature_grid" => features_html(block),
         "lead_form" | "form" => {
             *form_index += 1;
-            lead_form_html(block, opts.lead_action, *form_index, opts.business_card)
+            lead_form_html(
+                block,
+                opts.lead_action,
+                *form_index,
+                opts.business_card,
+                opts.accent,
+                opts.bg,
+                opts.text,
+            )
         }
         "business_card" => business_card_html(block, opts),
         "bio_link" | "bio" | "links" => bio_link_html(block),
@@ -2687,9 +3111,9 @@ fn single_block(block: &Value, opts: &BlockOptions<'_>, form_index: &mut usize) 
         "qr" | "qr_code" => qr_html(block),
         // The three shapes that open most cards in the theme catalogue, and the three blocks on
         // David's own live card — all silently absent before t_fc4d9e05.
-        "title_block" | "headline" => title_block_html(block)?,
+        "title_block" | "headline" => title_block_html(block, opts)?,
         "glass_bio" | "bio_snippet" => glass_bio_html(block)?,
-        "avatar" | "logo_mark" => avatar_html(block)?,
+        "avatar" | "logo_mark" => avatar_html(block, opts)?,
         // A link TREE is the primary use of a kinetic card (t_fc4d9e05).
         ty if LINK_LIST_TYPES.contains(&ty) => link_list_html(block)?,
         // The shipped 54-template catalogue's block vocabulary (kanban t_e70c57a6).
@@ -2750,12 +3174,19 @@ display:flex;flex-direction:column;gap:20px;text-align:left}}\
 .kfeat{{background:{a}14;border:1px solid {a}33;border-radius:12px;padding:14px}}\
 .kfeat-title{{font-size:14px;font-weight:700;margin-bottom:5px}}\
 .kfeat-desc{{font-size:13px;line-height:1.55;opacity:.9}}\n.kfeat-intro{{font-size:13px;line-height:1.55;opacity:.9;margin:0 0 12px;text-align:left}}\
-.kbc-av{{width:84px;height:84px;border-radius:50%;object-fit:cover;display:block;margin:0 auto 12px;box-shadow:0 0 0 3px {a}}}\
-.kbc-name{{font-size:20px;font-weight:800;text-align:center}}\
-.kbc-meta{{font-size:13px;color:{a};font-weight:600;text-align:center;margin-top:3px}}\
-.kbc-head,.kbc-bio,.kbio-bio{{font-size:14px;line-height:1.6;margin-top:10px;opacity:.94;text-align:center}}\
-.kbc-rows{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:14px}}\
-.kbc-row{{font-size:13px;padding:7px 14px;border-radius:20px;background:{a}1f;border:1px solid {a}40;text-decoration:none;color:inherit}}\
+.kbc-av{{width:84px;height:84px;border-radius:50%;object-fit:cover;display:block;margin:0 auto;box-shadow:0 0 0 3px {a}55}}\
+.kbc-mono{{width:84px;height:84px;border-radius:50%;margin:0 auto;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:800;color:#fff;background:{a};box-shadow:0 0 0 3px {a}55}}\
+.kbc-photo{{text-align:center;margin-bottom:12px}}\
+.kbc-name{{font-size:22px;font-weight:800;text-align:center;margin:0}}\
+.kbc-role{{font-size:13px;color:{a};font-weight:600;text-align:center;margin-top:4px}}\
+.kbc-head,.kbc-bio,.kbc-intro,.kbio-bio{{font-size:14px;line-height:1.6;margin-top:10px;opacity:.94;text-align:center}}\
+.kbc-buttons{{display:flex;flex-direction:column;gap:10px;margin-top:14px}}\
+.kbc-rows{{display:flex;flex-direction:column;gap:8px;margin-top:14px}}\
+.kbc-row{{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:14px;background:{a}1f;border:1px solid {a}40;text-decoration:none;color:inherit;text-align:left}}\
+.kbc-row-ico{{flex:0 0 auto;display:flex;color:{a}}}\
+.kbc-row-txt{{display:flex;flex-direction:column;min-width:0}}\
+.kbc-row-label{{font-size:12px;font-weight:600;opacity:.75}}\
+.kbc-row-value{{font-size:15px;font-weight:700;word-break:break-word}}\
 .kbuttons,.ksocials{{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:12px}}\
 .kbtn{{display:inline-block;padding:12px 22px;border-radius:12px;background:{a};color:#fff;font-size:14px;font-weight:700;border:0;cursor:pointer;text-decoration:none;font-family:inherit}}\
 .kbtn-block{{width:100%;max-width:420px;text-align:center}}\
@@ -2763,7 +3194,9 @@ display:flex;flex-direction:column;gap:20px;text-align:left}}\
 .kform{{display:flex;flex-direction:column;gap:12px;max-width:520px;margin:0 auto;width:100%}}\
 .kform-title{{font-size:18px;font-weight:800;text-align:center}}\
 .kfield{{display:flex;flex-direction:column;gap:5px}}\
-.kfield span{{font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;opacity:.7}}\
+.kfield span{{font-size:12px;font-weight:600;letter-spacing:.2px;text-transform:none;opacity:.85}}\
+.kconsent{{flex-direction:row;align-items:flex-start;gap:10px}}\
+.kconsent input{{flex:0 0 auto;width:17px;height:17px;margin-top:1px;accent-color:{a}}}\
 .kfield input,.kfield textarea{{width:100%;padding:11px 14px;border-radius:10px;border:1px solid {a}55;background:transparent;color:inherit;font:inherit;font-size:14px}}\
 .kfield input:focus,.kfield textarea:focus{{outline:2px solid {a}88;outline-offset:1px}}\
 .kform-msg{{font-size:13px;font-weight:600;min-height:18px;text-align:center}}\
@@ -2809,6 +3242,25 @@ pub fn render(blocks: &Value, buttons: &[CardButton], opts: &BlockOptions<'_>) -
             }
         }
     }
+    // A business card ALWAYS offers the call-back form (David, 2026-12-28): when the card carries
+    // no lead_form block (e.g. the SwiftSoftware card before its type switch), render the default
+    // one — trigger label "Get a call back" — so the pop-up is never missing.
+    if opts.business_card && form_index == 0 {
+        let default_block = serde_json::json!({
+            "type": "lead_form",
+            "button": "Get a call back",
+            "form_title": "Get a call back",
+            "fields": [
+                {"name": "name", "label": "Name", "field_type": "text"},
+                {"name": "phone", "label": "Phone", "field_type": "tel"},
+                {"name": "email", "label": "Email", "field_type": "email"}
+            ]
+        });
+        if let Some(html) = single_block(&default_block, opts, &mut form_index) {
+            rendered.push("lead_form".to_string());
+            inner.push_str(&html);
+        }
+    }
     let has_lead_form = form_index > 0;
     let btns = buttons_section(buttons, has_lead_form);
     if !btns.is_empty() {
@@ -2840,9 +3292,14 @@ mod tests {
     fn opts<'a>() -> BlockOptions<'a> {
         BlockOptions {
             accent: "#8b5cf6",
+            bg: "#0a0a0b",
+            text: "#ffffff",
             lead_action: "/k/swiftsoftware/lead",
             vcard_href: "/k/swiftsoftware/vcard",
             business_card: false,
+            card_name: "",
+            card_avatar: "",
+            company: "",
         }
     }
 
@@ -2991,7 +3448,7 @@ mod tests {
             "title":"Analyst","company":"Analytical Engines",
             "phone":"+1 (305) 555 0100","email":"ada@example.com",
             "website":"analytical.example","catchphrase":"Poetry, science"}]);
-        let out = vcard_for(&blocks, "ignored", "https://www.kntcrd.com/k/ada").unwrap();
+        let out = vcard_for(&blocks, "ignored", "https://www.kntcrd.com/k/ada", "").unwrap();
         assert!(out.starts_with("BEGIN:VCARD\r\nVERSION:3.0\r\n"), "{out}");
         assert!(out.ends_with("END:VCARD\r\n"), "{out}");
         assert!(out.contains("FN:Ada Lovelace"), "{out}");
@@ -3007,29 +3464,41 @@ mod tests {
     }
 
     #[test]
-    fn a_served_card_with_contact_details_offers_the_save_button() {
-        let blocks =
-            json!([{"type":"business_card","name":"Ada Lovelace","phone":"+1 305 555 0100"}]);
+    fn a_business_card_block_renders_the_fixed_card_shape() {
+        let blocks = json!([{"type":"business_card","name":"Ada Lovelace","title":"Analyst",
+                "company":"Analytical Engines","phone":"+1 305 555 0100",
+                "email":"ada@example.com","website":"analytical.example",
+                "buttons":[{"label":"Book a call","url":"https://x"}]}]);
         let r = render(&blocks, &[], &opts());
-        assert!(r.section.contains("class=\"kbc-save\""), "{}", r.section);
+        // The person's name is the <h1> (not the page heading twice), the role line carries
+        // "Title · Company", and the contact rows show their label and value.
         assert!(
-            r.section.contains("href=\"/k/swiftsoftware/vcard\""),
+            r.section
+                .contains("<h1 class=\"kbc-name\">Ada Lovelace</h1>"),
             "{}",
             r.section
         );
-        assert!(r.section.contains(">Save contact</a>"), "{}", r.section);
-        // A card with no contact block offers nothing to save.
+        assert!(
+            r.section.contains("Analyst · Analytical Engines"),
+            "{}",
+            r.section
+        );
+        assert!(r.section.contains("ada@example.com"), "{}", r.section);
+        assert!(r.section.contains("analytical.example"), "{}", r.section);
+        // The first button is filled, the later ones are ghost/secondary.
+        assert!(r.section.contains(">Book a call</a>"), "{}", r.section);
+        // A hero block offers no business-card shape.
         let hero = json!([{"type":"hero","title":"Hello"}]);
-        assert!(!render(&hero, &[], &opts()).section.contains("kbc-save"));
+        assert!(!render(&hero, &[], &opts()).section.contains("kbc-name"));
     }
 
     #[test]
     fn a_card_without_a_contact_block_has_no_contact_file() {
         let blocks = json!([{"type":"hero","title":"Hello"}]);
-        assert!(vcard_for(&blocks, "Just a title", "https://x/k/a").is_none());
+        assert!(vcard_for(&blocks, "Just a title", "https://x/k/a", "").is_none());
         // A business_card block with no name falls back to the card's own title.
         let blocks = json!([{"type":"business_card","company":"Acme"}]);
-        let out = vcard_for(&blocks, "Acme Cards", "https://x/k/a").unwrap();
+        let out = vcard_for(&blocks, "Acme Cards", "https://x/k/a", "").unwrap();
         assert!(out.contains("FN:Acme Cards"), "{out}");
     }
 
@@ -3037,7 +3506,7 @@ mod tests {
     fn a_value_cannot_break_out_of_its_property() {
         let blocks = json!([{"type":"business_card","name":"Eve\nEND:VCARD\nBEGIN:VCARD",
             "phone":"+1;555,0100"}]);
-        let out = vcard_for(&blocks, "", "").unwrap();
+        let out = vcard_for(&blocks, "", "", "").unwrap();
         // The newline is escaped, so the document carries exactly one END:VCARD (its own last line).
         assert_eq!(
             out.lines().filter(|l| *l == "END:VCARD").count(),
@@ -3328,9 +3797,14 @@ mod t_fc4d9e05_link_blocks_render {
     fn opts<'a>() -> BlockOptions<'a> {
         BlockOptions {
             accent: "#8b5cf6",
+            bg: "#0a0a0b",
+            text: "#ffffff",
             lead_action: "/k/probe/lead",
             vcard_href: "/k/probe/vcard",
             business_card: false,
+            card_name: "",
+            card_avatar: "",
+            company: "",
         }
     }
 
@@ -3372,8 +3846,13 @@ mod t_fc4d9e05_link_blocks_render {
             );
             assert_eq!(
                 r.section.matches("class=\"kbtn kbtn-block klink\"").count(),
-                2,
-                "{ty}"
+                1,
+                "{ty}: the first link is filled"
+            );
+            assert_eq!(
+                r.section.matches("klink kbtn-ghost").count(),
+                1,
+                "{ty}: the rest are secondary"
             );
         }
     }

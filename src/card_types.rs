@@ -147,6 +147,18 @@ pub fn stored(template_type: Option<&str>, kind: Option<&str>) -> String {
         .unwrap_or_else(|| raw.to_string())
 }
 
+/// Whether a stored `template_type` renders as a DIGITAL BUSINESS CARD on the public page.
+///
+/// The canonical id is `business_card`. The legacy theme id `biz_executive` (the value the old
+/// theme catalogue wrote before the value-space decision — three live `/david` cards) renders the
+/// SAME fixed shape, so the page treats it as a business card WITHOUT canonicalising the stored
+/// value: `stored()` deliberately keeps an unknown value verbatim, and the editor appends any
+/// unknown stored value to its select so it stays representable (see the module doc).
+pub fn is_business_card(raw: &str) -> bool {
+    matches!(canonical(raw), Some("business_card"))
+        || raw.trim().eq_ignore_ascii_case("biz_executive")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,6 +248,20 @@ mod tests {
         assert_eq!(stored(None, Some("hero")), "mini_page");
         assert_eq!(stored(None, None), DEFAULT_CARD_TYPE);
         assert_eq!(stored(None, Some("digital-card")), "digital-card");
+    }
+
+    #[test]
+    fn is_business_card_names_both_the_canonical_id_and_the_legacy_theme_id() {
+        assert!(is_business_card("business_card"));
+        assert!(is_business_card("business-card"));
+        assert!(is_business_card("business"));
+        assert!(is_business_card("  business_card  "));
+        // the legacy theme id renders the same fixed shape but is NOT canonicalised on write
+        assert!(is_business_card("biz_executive"));
+        assert!(!is_business_card("bio_link"));
+        assert!(!is_business_card("mini_page"));
+        assert!(!is_business_card("default"));
+        assert!(!is_business_card(""));
     }
 
     #[test]
