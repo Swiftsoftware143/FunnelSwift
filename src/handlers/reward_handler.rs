@@ -173,13 +173,18 @@ async fn claim(
         ));
     }
     let ip = client_ip(headers);
-    let col = src.column;
+    // The source is either a card or a funnel — its id lives in exactly one column.
+    let (card_id, funnel_id) = if src.column == "card_id" {
+        (Some(src.id), None)
+    } else {
+        (None, Some(src.id))
+    };
 
     // Rate-limit: one open per email AND per IP AND per source per minute.
-    let recent_email: i64 = sqlx::query_scalar(&format!(
-        "SELECT count(*) FROM lead_reward_claims WHERE {col} = $1 AND lead_email = $2 \
-         AND opened_at > NOW() - interval '1 minute'"
-    ))
+    let recent_email: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM lead_reward_claims WHERE (card_id = $1 OR funnel_id = $1) \
+         AND lead_email = $2 AND opened_at > NOW() - interval '1 minute'",
+    )
     .bind(src.id)
     .bind(&email)
     .fetch_one(&state.pool)
@@ -187,10 +192,10 @@ async fn claim(
     let recent_ip: i64 = if ip.is_empty() {
         0
     } else {
-        sqlx::query_scalar(&format!(
-            "SELECT count(*) FROM lead_reward_claims WHERE {col} = $1 AND ip = $2 \
-             AND opened_at > NOW() - interval '1 minute'"
-        ))
+        sqlx::query_scalar(
+            "SELECT count(*) FROM lead_reward_claims WHERE (card_id = $1 OR funnel_id = $1) \
+             AND ip = $2 AND opened_at > NOW() - interval '1 minute'",
+        )
         .bind(src.id)
         .bind(&ip)
         .fetch_one(&state.pool)
@@ -213,13 +218,14 @@ async fn claim(
         .unwrap_or("")
         .to_string();
 
-    sqlx::query(&format!(
+    sqlx::query(
         "INSERT INTO lead_reward_claims \
-         (tenant_id, {col}, lead_email, ip, campaign_slug, campaign_name, campaign_link, status) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'opened')"
-    ))
+         (tenant_id, card_id, funnel_id, lead_email, ip, campaign_slug, campaign_name, campaign_link, status) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'opened')",
+    )
     .bind(src.tenant_id)
-    .bind(src.id)
+    .bind(card_id)
+    .bind(funnel_id)
     .bind(&email)
     .bind(if ip.is_empty() { None } else { Some(ip) })
     .bind(campaign_slug)
