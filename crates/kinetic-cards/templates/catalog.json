@@ -1,0 +1,4470 @@
+{
+ "version": 2,
+ "templates": [
+  {
+   "id": "biz_executive",
+   "name": "Executive",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Avatar with ring glow, job title, 2×2 contact grid, LinkedIn and X.",
+   "header": "avatar_ring",
+   "contacts": "tiles",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "stats",
+    "testimonials",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Jordan Ellis",
+     "title": "Chief Operating Officer",
+     "org": "Northwind Group",
+     "tagline": "Runs operations for multi-site service companies."
+    },
+    "primary": {
+     "label": "Book a meeting",
+     "kind": "book",
+     "value": "https://example.com/book"
+    },
+    "contacts": [
+     {
+      "kind": "call",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "text",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "email",
+      "value": "jordan@example.com"
+     },
+     {
+      "kind": "website",
+      "value": "https://example.com"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "stats",
+      "items": [
+       {
+        "value": "18 yrs",
+        "label": "Leading ops"
+       },
+       {
+        "value": "40+",
+        "label": "Sites run"
+       },
+       {
+        "value": "3",
+        "label": "Exits"
+       }
+      ]
+     }
+    ],
+    "socials": [
+     {
+      "network": "linkedin",
+      "url": "https://www.linkedin.com/in/example"
+     },
+     {
+      "network": "x",
+      "url": "https://x.com/example"
+     }
+    ],
+    "template": "biz_executive"
+   }
+  },
+  {
+   "id": "biz_creative",
+   "name": "Creative Pro",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Photo header, skill badges and portfolio links.",
+   "header": "photo",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "tags",
+    "gallery",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "sunset_kinetic",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Rae Okafor",
+     "title": "Brand & Motion Designer",
+     "tagline": "Brand systems, motion and launch campaigns."
+    },
+    "primary": {
+     "label": "Start a project",
+     "kind": "form"
+    },
+    "contacts": [
+     {
+      "kind": "email",
+      "value": "rae@example.com"
+     },
+     {
+      "kind": "website",
+      "value": "https://example.com"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "tags",
+      "items": [
+       "Branding",
+       "Motion",
+       "Packaging",
+       "Figma",
+       "After Effects"
+      ],
+      "title": "Skills"
+     },
+     {
+      "type": "gallery",
+      "items": [
+       {
+        "url": "sample:work1",
+        "alt": "Photo 1"
+       },
+       {
+        "url": "sample:work2",
+        "alt": "Photo 2"
+       },
+       {
+        "url": "sample:work3",
+        "alt": "Photo 3"
+       },
+       {
+        "url": "sample:work4",
+        "alt": "Photo 4"
+       }
+      ],
+      "title": "Recent work"
+     }
+    ],
+    "links": [
+     {
+      "title": "Portfolio",
+      "url": "https://example.com/work",
+      "description": "Case studies from the last two years",
+      "icon": "briefcase"
+     },
+     {
+      "title": "Dribbble shots",
+      "url": "https://dribbble.com/example",
+      "icon": "sparkle"
+     }
+    ],
+    "form": {
+     "title": "Start a project",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": false,
+      "message": true
+     },
+     "intro": "Tell me a little about it.",
+     "success": "Thanks, I'll reply within a day."
+    },
+    "template": "biz_creative"
+   }
+  },
+  {
+   "id": "biz_realestate",
+   "name": "Real Estate Agent",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Photo with agency badge, Schedule a Tour, Zillow and Realtor.",
+   "header": "photo",
+   "contacts": "rows",
+   "gallery": "carousel",
+   "form": "sheet",
+   "blocks": [
+    "stats",
+    "gallery",
+    "testimonials",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ocean",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Maya Torres",
+     "title": "Realtor",
+     "org": "Lakeside Realty",
+     "tagline": "Helping families buy and sell in Central Florida.",
+     "badges": [
+      "Lakeside Realty",
+      "Top 5% 2026"
+     ]
+    },
+    "primary": {
+     "label": "Schedule a tour",
+     "kind": "book",
+     "value": "https://example.com/tour"
+    },
+    "contacts": [
+     {
+      "kind": "call",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "text",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "email",
+      "value": "maya@example.com"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "stats",
+      "items": [
+       {
+        "value": "120+",
+        "label": "Homes sold"
+       },
+       {
+        "value": "9 yrs",
+        "label": "Local"
+       },
+       {
+        "value": "4.9",
+        "label": "Client rating"
+       }
+      ]
+     },
+     {
+      "type": "gallery",
+      "items": [
+       {
+        "url": "sample:home1",
+        "alt": "Listing",
+        "caption": "Listing"
+       },
+       {
+        "url": "sample:home2",
+        "alt": "Listing",
+        "caption": "Listing"
+       },
+       {
+        "url": "sample:home3",
+        "alt": "Listing",
+        "caption": "Listing"
+       }
+      ],
+      "title": "Featured listings"
+     }
+    ],
+    "socials": [
+     {
+      "network": "zillow",
+      "url": "https://www.zillow.com/profile/example"
+     },
+     {
+      "network": "realtor",
+      "url": "https://www.realtor.com/realestateagents/example"
+     },
+     {
+      "network": "instagram",
+      "url": "https://instagram.com/example"
+     }
+    ],
+    "template": "biz_realestate"
+   }
+  },
+  {
+   "id": "biz_medical",
+   "name": "Medical Practice",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Credentials and certification badges, Book Appointment.",
+   "header": "photo",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "tags",
+    "schedule",
+    "faq",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ghost_white",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Dr. Priya Raman",
+     "title": "Family Medicine",
+     "org": "Oakview Health",
+     "badges": [
+      "MD",
+      "Board certified"
+     ]
+    },
+    "primary": {
+     "label": "Book appointment",
+     "kind": "book",
+     "value": "https://example.com/appointments"
+    },
+    "contacts": [
+     {
+      "kind": "call",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "website",
+      "value": "https://example.com"
+     },
+     {
+      "kind": "directions",
+      "value": "https://maps.google.com/?q=Oakview+Health"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "tags",
+      "items": [
+       "Annual physicals",
+       "Telehealth",
+       "Pediatrics",
+       "Chronic care"
+      ],
+      "title": "Services"
+     },
+     {
+      "type": "schedule",
+      "items": [
+       {
+        "when": "Mon to Thu",
+        "what": "8 AM to 6 PM"
+       },
+       {
+        "when": "Fri",
+        "what": "8 AM to 2 PM"
+       }
+      ],
+      "title": "Hours"
+     },
+     {
+      "type": "faq",
+      "items": [
+       {
+        "q": "Do you take new patients?",
+        "a": "Yes, book online or call the office."
+       },
+       {
+        "q": "Is telehealth covered?",
+        "a": "Most plans cover it. Call us to check yours."
+       }
+      ]
+     }
+    ],
+    "template": "biz_medical"
+   }
+  },
+  {
+   "id": "biz_startup",
+   "name": "Tech Founder",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Logo mark, Currently Building, product and investor links.",
+   "header": "logo",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "stats",
+    "tags",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "cyber_dark",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Sam Whitfield",
+     "title": "Founder & CEO",
+     "org": "Lattice",
+     "tagline": "Currently building: a scheduling API for clinics.",
+     "status": {
+      "text": "Currently building",
+      "tone": "live"
+     }
+    },
+    "primary": {
+     "label": "Try the beta",
+     "kind": "link",
+     "value": "https://example.com/beta"
+    },
+    "contacts": [
+     {
+      "kind": "email",
+      "value": "sam@example.com"
+     },
+     {
+      "kind": "website",
+      "value": "https://example.com"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "stats",
+      "items": [
+       {
+        "value": "2.4k",
+        "label": "Beta users"
+       },
+       {
+        "value": "Seed",
+        "label": "Stage"
+       }
+      ]
+     }
+    ],
+    "links": [
+     {
+      "title": "Product",
+      "url": "https://example.com",
+      "description": "What we're building",
+      "icon": "sparkle"
+     },
+     {
+      "title": "Investor update",
+      "url": "https://example.com/investors",
+      "description": "Monthly letter",
+      "icon": "chart"
+     }
+    ],
+    "socials": [
+     {
+      "network": "linkedin",
+      "url": "https://www.linkedin.com/in/example"
+     },
+     {
+      "network": "x",
+      "url": "https://x.com/example"
+     },
+     {
+      "network": "github",
+      "url": "https://github.com/example"
+     }
+    ],
+    "template": "biz_startup"
+   }
+  },
+  {
+   "id": "biz_realestate_luxury",
+   "name": "Luxury Agent",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Frosted-glass headshot, gold borders, marble grid.",
+   "header": "glass",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "stats",
+    "gallery",
+    "testimonials",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "gold_premium",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Victoria Hale",
+     "title": "Luxury Property Advisor",
+     "org": "Hale & Co.",
+     "tagline": "Waterfront and estate homes, privately marketed.",
+     "badges": [
+      "$400M+ sold"
+     ]
+    },
+    "primary": {
+     "label": "Request a private showing",
+     "kind": "form"
+    },
+    "contacts": [
+     {
+      "kind": "call",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "email",
+      "value": "victoria@example.com"
+     },
+     {
+      "kind": "website",
+      "value": "https://example.com"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "stats",
+      "items": [
+       {
+        "value": "$400M+",
+        "label": "Sold"
+       },
+       {
+        "value": "60+",
+        "label": "Estates"
+       }
+      ]
+     },
+     {
+      "type": "gallery",
+      "items": [
+       {
+        "url": "sample:estate1",
+        "alt": "Estate",
+        "caption": "Estate"
+       },
+       {
+        "url": "sample:estate2",
+        "alt": "Estate",
+        "caption": "Estate"
+       },
+       {
+        "url": "sample:estate3",
+        "alt": "Estate",
+        "caption": "Estate"
+       },
+       {
+        "url": "sample:estate4",
+        "alt": "Estate",
+        "caption": "Estate"
+       }
+      ],
+      "title": "Portfolio"
+     }
+    ],
+    "form": {
+     "title": "Request a private showing",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": true,
+      "message": false
+     },
+     "consent": "I agree to be contacted about my request."
+    },
+    "template": "biz_realestate_luxury"
+   }
+  },
+  {
+   "id": "biz_local_service",
+   "name": "Local Service Pro",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "One-tap Call, Directions and Book, Open Now, Google stars.",
+   "header": "logo",
+   "contacts": "quick",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "rating",
+    "tags",
+    "schedule",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ocean",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Bright Path Plumbing",
+     "tagline": "Licensed plumbers. Same-day service.",
+     "status": {
+      "text": "Open now",
+      "tone": "open"
+     }
+    },
+    "primary": {
+     "label": "Get a free quote",
+     "kind": "form"
+    },
+    "contacts": [
+     {
+      "kind": "call",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "directions",
+      "value": "https://maps.google.com/?q=Bright+Path+Plumbing"
+     },
+     {
+      "kind": "book",
+      "value": "https://example.com/book"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "rating",
+      "stars": 4.9,
+      "count": 312,
+      "source": "Google"
+     },
+     {
+      "type": "tags",
+      "items": [
+       "Leaks",
+       "Water heaters",
+       "Drains",
+       "Repipes"
+      ],
+      "title": "Services"
+     },
+     {
+      "type": "schedule",
+      "items": [
+       {
+        "when": "Mon to Sat",
+        "what": "7 AM to 7 PM"
+       },
+       {
+        "when": "Sun",
+        "what": "Emergencies only"
+       }
+      ],
+      "title": "Hours"
+     }
+    ],
+    "form": {
+     "title": "Get a call back",
+     "fields": {
+      "name": true,
+      "email": false,
+      "phone": true,
+      "message": false
+     },
+     "intro": "Leave your number and I'll call you back.",
+     "button": "Call me back",
+     "consent": "I agree to get calls and texts about my request. Msg & data rates may apply. Reply STOP to opt out.",
+     "success": "Thanks. I'll call you back soon."
+    },
+    "template": "biz_local_service"
+   }
+  },
+  {
+   "id": "biz_salon_clinic",
+   "name": "Salon / Clinic",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Practitioner photo, instant booking, service menu that opens.",
+   "header": "photo",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "rating",
+    "faq",
+    "gallery",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "rose",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Lena Park",
+     "title": "Lead Stylist",
+     "org": "Studio Nine",
+     "tagline": "Color, cuts and bridal styling.",
+     "status": {
+      "text": "Booking this week",
+      "tone": "available"
+     }
+    },
+    "primary": {
+     "label": "Book now",
+     "kind": "book",
+     "value": "https://example.com/book"
+    },
+    "contacts": [
+     {
+      "kind": "call",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "text",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "directions",
+      "value": "https://maps.google.com/?q=Studio+Nine"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "rating",
+      "stars": 5.0,
+      "count": 187,
+      "source": "Google"
+     },
+     {
+      "type": "faq",
+      "items": [
+       {
+        "q": "Color",
+        "a": "Full color, balayage and gloss. 2 to 3 hours."
+       },
+       {
+        "q": "Cuts",
+        "a": "Women's, men's and kids' cuts. 45 minutes."
+       },
+       {
+        "q": "Bridal",
+        "a": "Trial and day-of styling."
+       }
+      ],
+      "title": "Services"
+     },
+     {
+      "type": "gallery",
+      "items": [
+       {
+        "url": "sample:look1",
+        "alt": "Photo 1"
+       },
+       {
+        "url": "sample:look2",
+        "alt": "Photo 2"
+       },
+       {
+        "url": "sample:look3",
+        "alt": "Photo 3"
+       }
+      ],
+      "title": "Recent looks"
+     }
+    ],
+    "socials": [
+     {
+      "network": "instagram",
+      "url": "https://instagram.com/example"
+     },
+     {
+      "network": "tiktok",
+      "url": "https://tiktok.com/@example"
+     }
+    ],
+    "template": "biz_salon_clinic"
+   }
+  },
+  {
+   "id": "biz_saas_founder",
+   "name": "SaaS Founder",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Terminal type, live metric counters, calendar link.",
+   "header": "terminal",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "stats",
+    "tags",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "cyber_dark",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Alex Rivera",
+     "title": "Founder",
+     "org": "Shipfast",
+     "tagline": "Building tools for small dev teams."
+    },
+    "primary": {
+     "label": "Book a call",
+     "kind": "book",
+     "value": "https://example.com/call"
+    },
+    "contacts": [
+     {
+      "kind": "email",
+      "value": "alex@example.com"
+     },
+     {
+      "kind": "website",
+      "value": "https://example.com"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "stats",
+      "items": [
+       {
+        "value": "1,840",
+        "label": "Customers"
+       },
+       {
+        "value": "99.98%",
+        "label": "Uptime"
+       },
+       {
+        "value": "42",
+        "label": "Countries"
+       }
+      ],
+      "title": "Live"
+     }
+    ],
+    "socials": [
+     {
+      "network": "github",
+      "url": "https://github.com/example"
+     },
+     {
+      "network": "x",
+      "url": "https://x.com/example"
+     }
+    ],
+    "template": "biz_saas_founder"
+   }
+  },
+  {
+   "id": "biz_freelancer",
+   "name": "Freelancer",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Availability and rate badge, skill tags, CV download.",
+   "header": "avatar",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "tags",
+    "testimonials",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Chris Nolan-Bay",
+     "title": "Freelance Full-Stack Developer",
+     "tagline": "Rust, TypeScript and Postgres.",
+     "status": {
+      "text": "Available for hire",
+      "tone": "available"
+     },
+     "badges": [
+      "$95/hr"
+     ]
+    },
+    "primary": {
+     "label": "Hire me",
+     "kind": "form"
+    },
+    "contacts": [
+     {
+      "kind": "email",
+      "value": "chris@example.com"
+     },
+     {
+      "kind": "website",
+      "value": "https://example.com"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "tags",
+      "items": [
+       "Rust",
+       "Axum",
+       "React",
+       "Postgres",
+       "AWS"
+      ],
+      "title": "Skills"
+     }
+    ],
+    "links": [
+     {
+      "title": "Download my CV",
+      "url": "https://example.com/cv.pdf",
+      "description": "PDF, 2 pages",
+      "icon": "download"
+     }
+    ],
+    "form": {
+     "title": "Hire me",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": false,
+      "message": true
+     },
+     "intro": "What are you building?"
+    },
+    "template": "biz_freelancer"
+   }
+  },
+  {
+   "id": "biz_marketer_growth",
+   "name": "Growth Marketer",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Campaign stats, case studies, email capture.",
+   "header": "avatar_ring",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "inline",
+   "blocks": [
+    "stats",
+    "features",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "sunset_kinetic",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Dana Brooks",
+     "title": "Growth Marketer",
+     "tagline": "Paid social and lifecycle for DTC brands."
+    },
+    "primary": {
+     "label": "Get my growth checklist",
+     "kind": "form"
+    },
+    "contacts": [
+     {
+      "kind": "email",
+      "value": "dana@example.com"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "stats",
+      "items": [
+       {
+        "value": "3.2x",
+        "label": "Avg ROAS"
+       },
+       {
+        "value": "$18M",
+        "label": "Ad spend run"
+       }
+      ]
+     },
+     {
+      "type": "features",
+      "items": [
+       {
+        "title": "Skincare brand",
+        "body": "Cut cost per sale 41% in 90 days.",
+        "icon": "chart"
+       },
+       {
+        "title": "Coffee subscription",
+        "body": "Grew repeat orders 2.3x.",
+        "icon": "chart"
+       }
+      ],
+      "title": "Case studies"
+     },
+     {
+      "type": "form"
+     }
+    ],
+    "form": {
+     "title": "Get my growth checklist",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": false,
+      "message": false
+     },
+     "intro": "The 12 checks I run on every new account.",
+     "button": "Send it to me"
+    },
+    "template": "biz_marketer_growth"
+   }
+  },
+  {
+   "id": "biz_photographer",
+   "name": "Photographer / Videographer",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Full-bleed portfolio, Book a Shoot, service cards.",
+   "header": "cover",
+   "contacts": "rows",
+   "gallery": "full",
+   "form": "sheet",
+   "blocks": [
+    "gallery",
+    "features",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Noah Grant",
+     "title": "Photographer & Videographer",
+     "tagline": "Weddings, brands and events.",
+     "cover_url": "sample:cover"
+    },
+    "primary": {
+     "label": "Book a shoot",
+     "kind": "form"
+    },
+    "contacts": [
+     {
+      "kind": "text",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "email",
+      "value": "noah@example.com"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "gallery",
+      "items": [
+       {
+        "url": "sample:shot1",
+        "alt": "Photo 1"
+       },
+       {
+        "url": "sample:shot2",
+        "alt": "Photo 2"
+       },
+       {
+        "url": "sample:shot3",
+        "alt": "Photo 3"
+       }
+      ],
+      "title": "Portfolio"
+     },
+     {
+      "type": "features",
+      "items": [
+       {
+        "title": "Weddings",
+        "body": "Full day, two shooters, film.",
+        "icon": "heart"
+       },
+       {
+        "title": "Brand content",
+        "body": "Photo and short video for social.",
+        "icon": "sparkle"
+       }
+      ],
+      "title": "Services"
+     }
+    ],
+    "socials": [
+     {
+      "network": "instagram",
+      "url": "https://instagram.com/example"
+     },
+     {
+      "network": "youtube",
+      "url": "https://youtube.com/@example"
+     }
+    ],
+    "form": {
+     "title": "Book a shoot",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": true,
+      "message": true
+     },
+     "intro": "Date, place and what you have in mind.",
+     "consent": "I agree to be contacted about my booking."
+    },
+    "template": "biz_photographer"
+   }
+  },
+  {
+   "id": "biz_micro_saas",
+   "name": "Indie Maker / Micro SaaS",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "MRR badge, Try It Free, Product Hunt.",
+   "header": "logo",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "stats",
+    "features",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "emerald_glass",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Pagecheck",
+     "tagline": "Uptime alerts for one-person businesses.",
+     "badges": [
+      "$12k MRR",
+      "Bootstrapped"
+     ]
+    },
+    "primary": {
+     "label": "Try it free",
+     "kind": "link",
+     "value": "https://example.com/signup"
+    },
+    "contacts": [
+     {
+      "kind": "email",
+      "value": "hi@example.com"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "features",
+      "items": [
+       {
+        "title": "Alerts in 30 seconds",
+        "icon": "sparkle"
+       },
+       {
+        "title": "Status page included",
+        "icon": "globe"
+       }
+      ]
+     }
+    ],
+    "socials": [
+     {
+      "network": "product_hunt",
+      "url": "https://www.producthunt.com/products/example"
+     },
+     {
+      "network": "x",
+      "url": "https://x.com/example"
+     }
+    ],
+    "template": "biz_micro_saas"
+   }
+  },
+  {
+   "id": "biz_vc_partner",
+   "name": "Venture Capitalist",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Fund size and portfolio stats, Pitch Us.",
+   "header": "photo",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "stats",
+    "tags",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ghost_white",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Elena Marsh",
+     "title": "General Partner",
+     "org": "Harbor Ventures",
+     "tagline": "Seed and Series A, B2B software."
+    },
+    "primary": {
+     "label": "Pitch us",
+     "kind": "form"
+    },
+    "contacts": [
+     {
+      "kind": "email",
+      "value": "elena@example.com"
+     },
+     {
+      "kind": "website",
+      "value": "https://example.com"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "stats",
+      "items": [
+       {
+        "value": "$120M",
+        "label": "Fund II"
+       },
+       {
+        "value": "34",
+        "label": "Portfolio"
+       }
+      ]
+     },
+     {
+      "type": "tags",
+      "items": [
+       "B2B SaaS",
+       "Fintech",
+       "Health IT"
+      ],
+      "title": "Focus"
+     }
+    ],
+    "socials": [
+     {
+      "network": "linkedin",
+      "url": "https://www.linkedin.com/in/example"
+     }
+    ],
+    "form": {
+     "title": "Pitch us",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": false,
+      "message": true
+     },
+     "intro": "One line on what you do and a deck link."
+    },
+    "template": "biz_vc_partner"
+   }
+  },
+  {
+   "id": "biz_angel_investor",
+   "name": "Angel Investor",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Exited-founder tag, focus tags, Pitch Me.",
+   "header": "avatar",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "stats",
+    "tags",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ocean",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Marcus Lee",
+     "title": "Angel Investor",
+     "tagline": "Writing $25k to $100k checks in pre-seed.",
+     "badges": [
+      "Exited founder"
+     ]
+    },
+    "primary": {
+     "label": "Pitch me",
+     "kind": "form"
+    },
+    "contacts": [
+     {
+      "kind": "email",
+      "value": "marcus@example.com"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "stats",
+      "items": [
+       {
+        "value": "28",
+        "label": "Investments"
+       },
+       {
+        "value": "6",
+        "label": "Exits"
+       }
+      ]
+     },
+     {
+      "type": "tags",
+      "items": [
+       "Marketplaces",
+       "Logistics",
+       "Climate"
+      ],
+      "title": "Focus"
+     }
+    ],
+    "socials": [
+     {
+      "network": "linkedin",
+      "url": "https://www.linkedin.com/in/example"
+     },
+     {
+      "network": "x",
+      "url": "https://x.com/example"
+     }
+    ],
+    "form": {
+     "title": "Pitch me",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": false,
+      "message": true
+     },
+     "intro": "What you're building, in two lines."
+    },
+    "template": "biz_angel_investor"
+   }
+  },
+  {
+   "id": "biz_investment_firm",
+   "name": "Investment Firm",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "AUM stat, asset-class tags, investor portal.",
+   "header": "logo",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "stats",
+    "tags",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "gold_premium",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Crestline Capital",
+     "tagline": "Private credit and real assets since 2009."
+    },
+    "primary": {
+     "label": "Contact investor relations",
+     "kind": "email",
+     "value": "ir@example.com"
+    },
+    "contacts": [
+     {
+      "kind": "call",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "website",
+      "value": "https://example.com"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "stats",
+      "items": [
+       {
+        "value": "$2.4B",
+        "label": "Assets under management"
+       },
+       {
+        "value": "15 yrs",
+        "label": "Track record"
+       }
+      ]
+     },
+     {
+      "type": "tags",
+      "items": [
+       "Private credit",
+       "Real estate",
+       "Infrastructure"
+      ],
+      "title": "Asset classes"
+     }
+    ],
+    "links": [
+     {
+      "title": "Investor portal",
+      "url": "https://example.com/portal",
+      "description": "For current investors",
+      "icon": "briefcase"
+     }
+    ],
+    "template": "biz_investment_firm"
+   }
+  },
+  {
+   "id": "biz_gym_fitness",
+   "name": "Gym / Fitness",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Class schedule, Book a Session, membership tiers.",
+   "header": "logo",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "schedule",
+    "pricing",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "sunset_kinetic",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Forge Fitness",
+     "tagline": "Strength classes and personal training.",
+     "status": {
+      "text": "Open now",
+      "tone": "open"
+     }
+    },
+    "primary": {
+     "label": "Book a session",
+     "kind": "book",
+     "value": "https://example.com/book"
+    },
+    "contacts": [
+     {
+      "kind": "call",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "directions",
+      "value": "https://maps.google.com/?q=Forge+Fitness"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "schedule",
+      "items": [
+       {
+        "when": "Mon 6:00 AM",
+        "what": "Strength 101"
+       },
+       {
+        "when": "Wed 6:00 PM",
+        "what": "Kettlebells"
+       },
+       {
+        "when": "Sat 9:00 AM",
+        "what": "Open gym"
+       }
+      ],
+      "title": "This week"
+     },
+     {
+      "type": "pricing",
+      "items": [
+       {
+        "name": "Basic",
+        "price": "$39",
+        "period": "month",
+        "features": [
+         "Open gym",
+         "1 class a week"
+        ]
+       },
+       {
+        "name": "Unlimited",
+        "price": "$79",
+        "period": "month",
+        "features": [
+         "All classes",
+         "Open gym",
+         "1 PT session"
+        ],
+        "highlight": true
+       }
+      ],
+      "title": "Memberships"
+     }
+    ],
+    "socials": [
+     {
+      "network": "instagram",
+      "url": "https://instagram.com/example"
+     }
+    ],
+    "template": "biz_gym_fitness"
+   }
+  },
+  {
+   "id": "biz_cleaning_residential",
+   "name": "Residential Cleaning",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Before/after gallery, one-tap call and book.",
+   "header": "logo",
+   "contacts": "quick",
+   "gallery": "pairs",
+   "form": "sheet",
+   "blocks": [
+    "rating",
+    "gallery",
+    "faq",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ocean",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Fresh Nest Cleaning",
+     "tagline": "Weekly, deep and move-out cleans.",
+     "status": {
+      "text": "Booking this week",
+      "tone": "available"
+     }
+    },
+    "primary": {
+     "label": "Get a free quote",
+     "kind": "form"
+    },
+    "contacts": [
+     {
+      "kind": "call",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "text",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "book",
+      "value": "https://example.com/book"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "rating",
+      "stars": 4.8,
+      "count": 96,
+      "source": "Google"
+     },
+     {
+      "type": "gallery",
+      "items": [
+       {
+        "url": "sample:clean1",
+        "alt": "Before",
+        "caption": "Before"
+       },
+       {
+        "url": "sample:clean2",
+        "alt": "After",
+        "caption": "After"
+       },
+       {
+        "url": "sample:clean3",
+        "alt": "Before",
+        "caption": "Before"
+       },
+       {
+        "url": "sample:clean4",
+        "alt": "After",
+        "caption": "After"
+       }
+      ],
+      "title": "Before and after"
+     },
+     {
+      "type": "faq",
+      "items": [
+       {
+        "q": "Do you bring supplies?",
+        "a": "Yes, all supplies and equipment."
+       },
+       {
+        "q": "Are you insured?",
+        "a": "Yes, fully insured and bonded."
+       }
+      ]
+     }
+    ],
+    "form": {
+     "title": "Get a call back",
+     "fields": {
+      "name": true,
+      "email": false,
+      "phone": true,
+      "message": false
+     },
+     "intro": "Leave your number and I'll call you back.",
+     "button": "Call me back",
+     "consent": "I agree to get calls and texts about my request. Msg & data rates may apply. Reply STOP to opt out.",
+     "success": "Thanks. I'll call you back soon."
+    },
+    "template": "biz_cleaning_residential"
+   }
+  },
+  {
+   "id": "biz_cleaning_commercial",
+   "name": "Commercial Cleaning",
+   "type": "business_card",
+   "layout": "business_card",
+   "summary": "Facility sizes and service tiers.",
+   "header": "logo",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "tags",
+    "features",
+    "testimonials",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ghost_white",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "ClearSpace Facility Services",
+     "tagline": "Nightly office and medical cleaning."
+    },
+    "primary": {
+     "label": "Request a walkthrough",
+     "kind": "form"
+    },
+    "contacts": [
+     {
+      "kind": "call",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "email",
+      "value": "sales@example.com"
+     },
+     {
+      "kind": "website",
+      "value": "https://example.com"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "tags",
+      "items": [
+       "Up to 5,000 sq ft",
+       "5,000 to 25,000 sq ft",
+       "25,000+ sq ft"
+      ],
+      "title": "Facility sizes"
+     },
+     {
+      "type": "features",
+      "items": [
+       {
+        "title": "Essential",
+        "body": "Nightly trash, floors and restrooms.",
+        "icon": "check"
+       },
+       {
+        "title": "Plus",
+        "body": "Adds kitchens, glass and monthly deep clean.",
+        "icon": "check"
+       },
+       {
+        "title": "Medical",
+        "body": "OSHA-ready cleaning for clinics.",
+        "icon": "check"
+       }
+      ],
+      "title": "Service tiers"
+     }
+    ],
+    "form": {
+     "title": "Request a walkthrough",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": true,
+      "message": true
+     },
+     "consent": "I agree to be contacted about my request."
+    },
+    "template": "biz_cleaning_commercial"
+   }
+  },
+  {
+   "id": "bio_creator",
+   "name": "Content Creator",
+   "type": "bio_link",
+   "layout": "bio_link",
+   "summary": "Avatar with engagement ring, video embed, stacked links.",
+   "header": "avatar_ring",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "stats",
+    "media",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "rose",
+   "motion": true,
+   "sample": {
+    "header": {
+     "name": "Jules Martin",
+     "tagline": "Budget travel and food. New video every Friday."
+    },
+    "primary": {
+     "label": "Watch the latest video",
+     "kind": "link",
+     "value": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    },
+    "blocks": [
+     {
+      "type": "stats",
+      "items": [
+       {
+        "value": "410k",
+        "label": "Followers"
+       },
+       {
+        "value": "8.2%",
+        "label": "Engagement"
+       }
+      ]
+     },
+     {
+      "type": "media",
+      "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "title": "Latest video"
+     }
+    ],
+    "links": [
+     {
+      "title": "My travel gear",
+      "url": "https://example.com/gear",
+      "description": "Everything in my bag",
+      "icon": "cart",
+      "featured": true
+     },
+     {
+      "title": "Work with me",
+      "url": "https://example.com/brands",
+      "description": "Media kit and rates",
+      "icon": "briefcase"
+     },
+     {
+      "title": "Free packing list",
+      "url": "https://example.com/list",
+      "icon": "gift"
+     }
+    ],
+    "socials": [
+     {
+      "network": "youtube",
+      "url": "https://youtube.com/@example"
+     },
+     {
+      "network": "tiktok",
+      "url": "https://tiktok.com/@example"
+     },
+     {
+      "network": "instagram",
+      "url": "https://instagram.com/example"
+     }
+    ],
+    "template": "bio_creator"
+   }
+  },
+  {
+   "id": "bio_musician",
+   "name": "Musician / Artist",
+   "type": "bio_link",
+   "layout": "bio_link",
+   "summary": "Album art up top, music player, streaming links.",
+   "header": "album",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "media",
+    "schedule",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Nova Lane",
+     "tagline": "New single \"Low Tide\" out now.",
+     "cover_url": "sample:album"
+    },
+    "primary": {
+     "label": "Listen now",
+     "kind": "link",
+     "value": "https://open.spotify.com/track/example"
+    },
+    "blocks": [
+     {
+      "type": "media",
+      "url": "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"
+     },
+     {
+      "type": "schedule",
+      "items": [
+       {
+        "when": "Mar 14",
+        "what": "Orlando",
+        "detail": "The Social"
+       },
+       {
+        "when": "Mar 21",
+        "what": "Tampa",
+        "detail": "Crowbar"
+       }
+      ],
+      "title": "Shows"
+     }
+    ],
+    "links": [
+     {
+      "title": "Spotify",
+      "url": "https://open.spotify.com/artist/example",
+      "icon": "music"
+     },
+     {
+      "title": "Apple Music",
+      "url": "https://music.apple.com/artist/example",
+      "icon": "music"
+     },
+     {
+      "title": "Merch",
+      "url": "https://example.com/merch",
+      "icon": "cart"
+     }
+    ],
+    "socials": [
+     {
+      "network": "instagram",
+      "url": "https://instagram.com/example"
+     },
+     {
+      "network": "tiktok",
+      "url": "https://tiktok.com/@example"
+     }
+    ],
+    "template": "bio_musician"
+   }
+  },
+  {
+   "id": "bio_coach",
+   "name": "Coach / Consultant",
+   "type": "bio_link",
+   "layout": "bio_link",
+   "summary": "Credentials, Book a Free Discovery Call, testimonials.",
+   "header": "photo",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "tags",
+    "testimonials",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "emerald_glass",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Imani Clarke",
+     "title": "Career Coach",
+     "tagline": "Helping new managers lead with confidence.",
+     "badges": [
+      "ICF certified",
+      "10 yrs"
+     ]
+    },
+    "primary": {
+     "label": "Book a free discovery call",
+     "kind": "book",
+     "value": "https://example.com/discovery"
+    },
+    "blocks": [
+     {
+      "type": "testimonials",
+      "items": [
+       {
+        "quote": "Imani helped me get promoted in six months.",
+        "name": "Ravi S.",
+        "role": "Engineering Manager"
+       },
+       {
+        "quote": "Clear, practical and kind.",
+        "name": "Tess W."
+       }
+      ]
+     }
+    ],
+    "links": [
+     {
+      "title": "1:1 coaching",
+      "url": "https://example.com/coaching",
+      "description": "12-week program",
+      "icon": "user"
+     },
+     {
+      "title": "Free guide: first 90 days",
+      "url": "https://example.com/guide",
+      "icon": "gift"
+     }
+    ],
+    "socials": [
+     {
+      "network": "linkedin",
+      "url": "https://www.linkedin.com/in/example"
+     }
+    ],
+    "template": "bio_coach"
+   }
+  },
+  {
+   "id": "bio_shop",
+   "name": "Online Store",
+   "type": "bio_link",
+   "layout": "bio_link",
+   "summary": "Featured products, discount pill, category links.",
+   "header": "logo",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "products",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ghost_white",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Kindred Goods",
+     "tagline": "Small-batch candles and home goods.",
+     "status": {
+      "text": "15% off with code WELCOME15",
+      "tone": "live"
+     }
+    },
+    "primary": {
+     "label": "Shop all",
+     "kind": "link",
+     "value": "https://example.com/shop"
+    },
+    "blocks": [
+     {
+      "type": "products",
+      "items": [
+       {
+        "title": "Cedar & Smoke candle",
+        "url": "https://example.com/p/cedar",
+        "image": "sample:product1",
+        "price": "$28"
+       },
+       {
+        "title": "Linen spray",
+        "url": "https://example.com/p/linen",
+        "image": "sample:product2",
+        "price": "$18"
+       },
+       {
+        "title": "Gift set",
+        "url": "https://example.com/p/gift",
+        "image": "sample:product3",
+        "price": "$54"
+       },
+       {
+        "title": "Matches",
+        "url": "https://example.com/p/matches",
+        "image": "sample:product4",
+        "price": "$8"
+       }
+      ],
+      "title": "Best sellers"
+     }
+    ],
+    "links": [
+     {
+      "title": "Candles",
+      "url": "https://example.com/c/candles",
+      "icon": "cart"
+     },
+     {
+      "title": "Gifts under $30",
+      "url": "https://example.com/c/gifts",
+      "icon": "gift"
+     }
+    ],
+    "socials": [
+     {
+      "network": "instagram",
+      "url": "https://instagram.com/example"
+     },
+     {
+      "network": "pinterest",
+      "url": "https://pinterest.com/example"
+     }
+    ],
+    "template": "bio_shop"
+   }
+  },
+  {
+   "id": "bio_author",
+   "name": "Author / Writer",
+   "type": "bio_link",
+   "layout": "bio_link",
+   "summary": "3D book cover, Latest Book grid, newsletter.",
+   "header": "book",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "inline",
+   "blocks": [
+    "products",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "gold_premium",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "E. M. Calloway",
+     "tagline": "Latest book: The Lantern House",
+     "cover_url": "sample:book"
+    },
+    "primary": {
+     "label": "Get the book",
+     "kind": "link",
+     "value": "https://example.com/lantern-house"
+    },
+    "blocks": [
+     {
+      "type": "products",
+      "items": [
+       {
+        "title": "The Lantern House",
+        "url": "https://example.com/b/1",
+        "image": "sample:product1"
+       },
+       {
+        "title": "Salt Roads",
+        "url": "https://example.com/b/2",
+        "image": "sample:product2"
+       },
+       {
+        "title": "The Quiet Year",
+        "url": "https://example.com/b/3",
+        "image": "sample:product3"
+       }
+      ],
+      "title": "Books"
+     },
+     {
+      "type": "form"
+     }
+    ],
+    "form": {
+     "title": "Get the newsletter",
+     "fields": {
+      "name": false,
+      "email": true,
+      "phone": false,
+      "message": false
+     },
+     "intro": "One letter a month. New chapters first.",
+     "button": "Subscribe"
+    },
+    "template": "bio_author"
+   }
+  },
+  {
+   "id": "bio_podcaster",
+   "name": "Podcaster",
+   "type": "bio_link",
+   "layout": "bio_link",
+   "summary": "Show logo, episode player, platform links.",
+   "header": "album",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "media",
+    "people",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "sunset_kinetic",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Main Street Money",
+     "tagline": "Small business stories, every Tuesday.",
+     "cover_url": "sample:show"
+    },
+    "primary": {
+     "label": "Listen to the latest episode",
+     "kind": "link",
+     "value": "https://example.com/latest"
+    },
+    "blocks": [
+     {
+      "type": "media",
+      "url": "https://open.spotify.com/episode/7makk4oTQel546B0PZlDM5",
+      "title": "Latest episode"
+     },
+     {
+      "type": "people",
+      "items": [
+       {
+        "name": "Dee Harper",
+        "role": "Host"
+       },
+       {
+        "name": "Luis Ortega",
+        "role": "Co-host"
+       }
+      ],
+      "title": "Hosts"
+     }
+    ],
+    "links": [
+     {
+      "title": "Apple Podcasts",
+      "url": "https://podcasts.apple.com/podcast/example",
+      "icon": "mic"
+     },
+     {
+      "title": "Spotify",
+      "url": "https://open.spotify.com/show/example",
+      "icon": "mic"
+     },
+     {
+      "title": "Be a guest",
+      "url": "https://example.com/guest",
+      "icon": "user"
+     }
+    ],
+    "template": "bio_podcaster"
+   }
+  },
+  {
+   "id": "page_saas",
+   "name": "SaaS Product",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Hero, feature grid, pricing table, integrations.",
+   "header": "hero",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "features",
+    "pricing",
+    "logos",
+    "faq",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Invoices that chase themselves",
+     "tagline": "Ledgerly sends reminders, takes card payments and syncs to your books."
+    },
+    "primary": {
+     "label": "Start free trial",
+     "kind": "link",
+     "value": "https://example.com/signup"
+    },
+    "secondary": [
+     {
+      "label": "Watch a 2-minute demo",
+      "kind": "link",
+      "value": "https://example.com/demo"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "features",
+      "items": [
+       {
+        "title": "Auto reminders",
+        "body": "Polite nudges on your schedule.",
+        "icon": "mail"
+       },
+       {
+        "title": "Pay by card",
+        "body": "One tap from the invoice.",
+        "icon": "cart"
+       },
+       {
+        "title": "Syncs to QuickBooks",
+        "body": "Every payment, reconciled.",
+        "icon": "chart"
+       }
+      ],
+      "title": "Features"
+     },
+     {
+      "type": "pricing",
+      "items": [
+       {
+        "name": "Starter",
+        "price": "$19",
+        "period": "month",
+        "features": [
+         "50 invoices",
+         "Card payments"
+        ]
+       },
+       {
+        "name": "Pro",
+        "price": "$49",
+        "period": "month",
+        "features": [
+         "Unlimited invoices",
+         "Reminders",
+         "Sync"
+        ],
+        "highlight": true
+       }
+      ],
+      "title": "Pricing"
+     },
+     {
+      "type": "logos",
+      "items": [
+       {
+        "url": "sample:logo1",
+        "alt": "QuickBooks"
+       },
+       {
+        "url": "sample:logo2",
+        "alt": "Xero"
+       },
+       {
+        "url": "sample:logo3",
+        "alt": "Stripe"
+       },
+       {
+        "url": "sample:logo4",
+        "alt": "Zapier"
+       }
+      ],
+      "title": "Works with"
+     }
+    ],
+    "template": "page_saas"
+   }
+  },
+  {
+   "id": "page_event",
+   "name": "Event / Conference",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Countdown, speaker grid, schedule, tickets.",
+   "header": "cover",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "event",
+    "countdown",
+    "people",
+    "schedule",
+    "faq",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "sunset_kinetic",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Local Growth Summit 2027",
+     "tagline": "One day for owners of service businesses.",
+     "cover_url": "sample:event"
+    },
+    "primary": {
+     "label": "Get tickets",
+     "kind": "link",
+     "value": "https://example.com/tickets"
+    },
+    "secondary": [
+     {
+      "label": "Add to calendar",
+      "kind": "calendar"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "event",
+      "starts_at": "2027-04-10T09:00:00-04:00",
+      "ends_at": "2027-04-10T17:00:00-04:00",
+      "time_zone_label": "Eastern",
+      "venue": "Orange County Convention Center, Orlando"
+     },
+     {
+      "type": "countdown",
+      "ends_at": "2027-04-10T09:00:00-04:00",
+      "label": "Doors open in"
+     },
+     {
+      "type": "people",
+      "items": [
+       {
+        "name": "Ana Ruiz",
+        "role": "Founder, Ruiz HVAC"
+       },
+       {
+        "name": "Ben Cole",
+        "role": "Author"
+       },
+       {
+        "name": "Kay Nguyen",
+        "role": "CMO, Brightline"
+       }
+      ],
+      "title": "Speakers"
+     },
+     {
+      "type": "schedule",
+      "items": [
+       {
+        "when": "9:00 AM",
+        "what": "Opening keynote"
+       },
+       {
+        "when": "11:00 AM",
+        "what": "Hiring panel"
+       },
+       {
+        "when": "2:00 PM",
+        "what": "Marketing workshop"
+       }
+      ],
+      "title": "Schedule"
+     }
+    ],
+    "template": "page_event"
+   }
+  },
+  {
+   "id": "page_restaurant",
+   "name": "Restaurant",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Food carousel, Reserve and Order Online, hours.",
+   "header": "cover",
+   "contacts": "rows",
+   "gallery": "carousel",
+   "form": "sheet",
+   "blocks": [
+    "rating",
+    "gallery",
+    "schedule",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "gold_premium",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Casa Lumen",
+     "tagline": "Coastal Mexican kitchen and mezcal bar.",
+     "cover_url": "sample:food",
+     "status": {
+      "text": "Open now",
+      "tone": "open"
+     }
+    },
+    "primary": {
+     "label": "Reserve a table",
+     "kind": "book",
+     "value": "https://example.com/reserve"
+    },
+    "secondary": [
+     {
+      "label": "Order online",
+      "kind": "link",
+      "value": "https://example.com/order"
+     }
+    ],
+    "contacts": [
+     {
+      "kind": "call",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "directions",
+      "value": "https://maps.google.com/?q=Casa+Lumen"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "rating",
+      "stars": 4.7,
+      "count": 1204,
+      "source": "Google"
+     },
+     {
+      "type": "gallery",
+      "items": [
+       {
+        "url": "sample:dish1",
+        "alt": "Tacos al pastor",
+        "caption": "Tacos al pastor"
+       },
+       {
+        "url": "sample:dish2",
+        "alt": "Ceviche",
+        "caption": "Ceviche"
+       },
+       {
+        "url": "sample:dish3",
+        "alt": "Churros",
+        "caption": "Churros"
+       }
+      ],
+      "title": "From the kitchen"
+     },
+     {
+      "type": "schedule",
+      "items": [
+       {
+        "when": "Tue to Thu",
+        "what": "5 PM to 10 PM"
+       },
+       {
+        "when": "Fri to Sat",
+        "what": "5 PM to 11 PM"
+       },
+       {
+        "when": "Sun",
+        "what": "11 AM to 3 PM brunch"
+       }
+      ],
+      "title": "Hours"
+     }
+    ],
+    "template": "page_restaurant"
+   }
+  },
+  {
+   "id": "page_agency",
+   "name": "Agency Portfolio",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Value prop, client logos, case studies.",
+   "header": "hero",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "logos",
+    "features",
+    "testimonials",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ghost_white",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "We make local brands impossible to ignore",
+     "tagline": "Fieldwork Studio: brand, web and paid social."
+    },
+    "primary": {
+     "label": "Book a strategy call",
+     "kind": "book",
+     "value": "https://example.com/call"
+    },
+    "blocks": [
+     {
+      "type": "logos",
+      "items": [
+       {
+        "url": "sample:logo1",
+        "alt": "Client"
+       },
+       {
+        "url": "sample:logo2",
+        "alt": "Client"
+       },
+       {
+        "url": "sample:logo3",
+        "alt": "Client"
+       },
+       {
+        "url": "sample:logo4",
+        "alt": "Client"
+       }
+      ],
+      "title": "Trusted by"
+     },
+     {
+      "type": "features",
+      "items": [
+       {
+        "title": "Harbor Dental",
+        "body": "New brand and site, 2x new patients.",
+        "icon": "chart"
+       },
+       {
+        "title": "Peak Roofing",
+        "body": "Paid social, 38% lower lead cost.",
+        "icon": "chart"
+       }
+      ],
+      "title": "Case studies"
+     },
+     {
+      "type": "testimonials",
+      "items": [
+       {
+        "quote": "They moved faster than our in-house team.",
+        "name": "Lia M.",
+        "role": "Owner, Harbor Dental"
+       }
+      ]
+     }
+    ],
+    "template": "page_agency"
+   }
+  },
+  {
+   "id": "page_course",
+   "name": "Online Course",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Instructor, curriculum, pricing, Enroll Now.",
+   "header": "hero",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "people",
+    "steps",
+    "pricing",
+    "faq",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ocean",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Bookkeeping for Busy Owners",
+     "tagline": "Six short lessons. Close your month in an hour."
+    },
+    "primary": {
+     "label": "Enroll now",
+     "kind": "link",
+     "value": "https://example.com/enroll"
+    },
+    "blocks": [
+     {
+      "type": "people",
+      "items": [
+       {
+        "name": "Carla Diaz, CPA",
+        "role": "Your instructor"
+       }
+      ],
+      "title": "Instructor"
+     },
+     {
+      "type": "steps",
+      "items": [
+       {
+        "title": "Set up your chart of accounts"
+       },
+       {
+        "title": "Connect your bank"
+       },
+       {
+        "title": "The weekly 15-minute routine"
+       },
+       {
+        "title": "Close the month"
+       }
+      ],
+      "title": "What you'll learn"
+     },
+     {
+      "type": "pricing",
+      "items": [
+       {
+        "name": "Course",
+        "price": "$149",
+        "period": "one time",
+        "features": [
+         "6 lessons",
+         "Templates",
+         "Lifetime access"
+        ],
+        "highlight": true
+       }
+      ],
+      "title": "Price"
+     }
+    ],
+    "template": "page_course"
+   }
+  },
+  {
+   "id": "page_agency_tech",
+   "name": "Tech Agency",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Terminal hero, live dashboards, ROI calculator.",
+   "header": "terminal",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "stats",
+    "roi_calculator",
+    "logos",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "cyber_dark",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "We build the systems behind your growth",
+     "tagline": "Automation, CRMs and AI agents for service companies."
+    },
+    "primary": {
+     "label": "Get a free audit",
+     "kind": "form"
+    },
+    "blocks": [
+     {
+      "type": "stats",
+      "items": [
+       {
+        "value": "212",
+        "label": "Automations live"
+       },
+       {
+        "value": "38k",
+        "label": "Hours saved"
+       }
+      ],
+      "title": "Live"
+     },
+     {
+      "type": "roi_calculator",
+      "title": "What's a faster follow-up worth?"
+     }
+    ],
+    "form": {
+     "title": "Get a free audit",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": true,
+      "message": true
+     },
+     "consent": "I agree to be contacted about my request."
+    },
+    "template": "page_agency_tech"
+   }
+  },
+  {
+   "id": "page_marketing_agency",
+   "name": "Marketing Agency",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Revenue stats, service tiers, case carousel.",
+   "header": "hero",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "stats",
+    "pricing",
+    "features",
+    "testimonials",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "sunset_kinetic",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Marketing that pays for itself",
+     "tagline": "Growth plans for home service companies."
+    },
+    "primary": {
+     "label": "Book a call",
+     "kind": "book",
+     "value": "https://example.com/call"
+    },
+    "blocks": [
+     {
+      "type": "stats",
+      "items": [
+       {
+        "value": "$48M",
+        "label": "Client revenue"
+       },
+       {
+        "value": "140+",
+        "label": "Clients"
+       }
+      ]
+     },
+     {
+      "type": "pricing",
+      "items": [
+       {
+        "name": "Launch",
+        "price": "$1,500",
+        "period": "month",
+        "features": [
+         "Ads",
+         "Landing page"
+        ]
+       },
+       {
+        "name": "Scale",
+        "price": "$3,500",
+        "period": "month",
+        "features": [
+         "Ads",
+         "SEO",
+         "Email"
+        ],
+        "highlight": true
+       }
+      ],
+      "title": "Plans"
+     },
+     {
+      "type": "features",
+      "items": [
+       {
+        "title": "Pool company",
+        "body": "3x booked jobs in one season.",
+        "icon": "chart"
+       },
+       {
+        "title": "Roofer",
+        "body": "$410k from one campaign.",
+        "icon": "chart"
+       }
+      ],
+      "title": "Results"
+     }
+    ],
+    "template": "page_marketing_agency"
+   }
+  },
+  {
+   "id": "page_vc_firm",
+   "name": "VC Firm",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Fund dashboard, thesis grid, portfolio wall.",
+   "header": "hero",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "stats",
+    "features",
+    "logos",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Backing the next generation of vertical software",
+     "tagline": "Northfield Partners. Seed to Series A."
+    },
+    "primary": {
+     "label": "Pitch us",
+     "kind": "form"
+    },
+    "blocks": [
+     {
+      "type": "stats",
+      "items": [
+       {
+        "value": "$300M",
+        "label": "Under management"
+       },
+       {
+        "value": "52",
+        "label": "Companies"
+       },
+       {
+        "value": "11",
+        "label": "Exits"
+       }
+      ]
+     },
+     {
+      "type": "features",
+      "items": [
+       {
+        "title": "Vertical SaaS",
+        "icon": "chart"
+       },
+       {
+        "title": "Embedded finance",
+        "icon": "chart"
+       },
+       {
+        "title": "AI for operations",
+        "icon": "sparkle"
+       }
+      ],
+      "title": "Thesis"
+     },
+     {
+      "type": "logos",
+      "items": [
+       {
+        "url": "sample:logo1",
+        "alt": "Portfolio"
+       },
+       {
+        "url": "sample:logo2",
+        "alt": "Portfolio"
+       },
+       {
+        "url": "sample:logo3",
+        "alt": "Portfolio"
+       },
+       {
+        "url": "sample:logo4",
+        "alt": "Portfolio"
+       },
+       {
+        "url": "sample:logo5",
+        "alt": "Portfolio"
+       },
+       {
+        "url": "sample:logo6",
+        "alt": "Portfolio"
+       }
+      ],
+      "title": "Portfolio"
+     }
+    ],
+    "form": {
+     "title": "Pitch us",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": false,
+      "message": true
+     }
+    },
+    "template": "page_vc_firm"
+   }
+  },
+  {
+   "id": "funnel_lead_magnet",
+   "name": "Freebie Lead Magnet",
+   "type": "micro_page",
+   "layout": "offer",
+   "summary": "Mockup, value bullets, email form.",
+   "header": "cover",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "inline",
+   "blocks": [
+    "features",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "emerald_glass",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "The 30-Day Social Calendar",
+     "tagline": "Free download: 30 post ideas for local businesses.",
+     "cover_url": "sample:guide"
+    },
+    "primary": {
+     "label": "Send me the calendar",
+     "kind": "form"
+    },
+    "blocks": [
+     {
+      "type": "features",
+      "items": [
+       {
+        "title": "30 ready-to-post ideas",
+        "icon": "check"
+       },
+       {
+        "title": "Captions you can copy",
+        "icon": "check"
+       },
+       {
+        "title": "Works for any service business",
+        "icon": "check"
+       }
+      ]
+     },
+     {
+      "type": "form"
+     }
+    ],
+    "form": {
+     "title": "Send me the calendar",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": false,
+      "message": false
+     },
+     "button": "Send it to me",
+     "success": "Check your inbox."
+    },
+    "template": "funnel_lead_magnet"
+   }
+  },
+  {
+   "id": "funnel_webinar",
+   "name": "Webinar Registration",
+   "type": "micro_page",
+   "layout": "offer",
+   "summary": "Countdown, host, takeaways, sign-up form.",
+   "header": "hero",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "inline",
+   "blocks": [
+    "countdown",
+    "people",
+    "steps",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Free live training: get 20 more reviews this month",
+     "tagline": "Thursday, 1 PM Eastern. 45 minutes."
+    },
+    "primary": {
+     "label": "Save my seat",
+     "kind": "form"
+    },
+    "blocks": [
+     {
+      "type": "countdown",
+      "ends_at": "2027-02-04T13:00:00-05:00",
+      "label": "Starts in"
+     },
+     {
+      "type": "people",
+      "items": [
+       {
+        "name": "Jamie Fox",
+        "role": "Your host"
+       }
+      ],
+      "title": "Host"
+     },
+     {
+      "type": "steps",
+      "items": [
+       {
+        "title": "The 2 texts that get reviews"
+       },
+       {
+        "title": "When to ask"
+       },
+       {
+        "title": "How to answer bad reviews"
+       }
+      ],
+      "title": "You'll learn"
+     },
+     {
+      "type": "form"
+     }
+    ],
+    "form": {
+     "title": "Save my seat",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": false,
+      "message": false
+     },
+     "button": "Register free",
+     "success": "You're in. The link is in your inbox."
+    },
+    "template": "funnel_webinar"
+   }
+  },
+  {
+   "id": "funnel_flash_sale",
+   "name": "Flash Sale",
+   "type": "micro_page",
+   "layout": "offer",
+   "summary": "Strike-through price, timer, gallery, Buy Now.",
+   "header": "cover",
+   "contacts": "rows",
+   "gallery": "carousel",
+   "form": "sheet",
+   "blocks": [
+    "countdown",
+    "offer",
+    "gallery",
+    "faq",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "rose",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Weekend flash sale: The Everyday Tote",
+     "tagline": "Waxed canvas, leather handles.",
+     "cover_url": "sample:tote"
+    },
+    "primary": {
+     "label": "Buy now",
+     "kind": "link",
+     "value": "https://example.com/buy"
+    },
+    "blocks": [
+     {
+      "type": "countdown",
+      "ends_at": "2027-01-17T23:59:00-05:00",
+      "label": "Sale ends in"
+     },
+     {
+      "type": "offer",
+      "price_now": "$59",
+      "price_was": "$89",
+      "note": "Free shipping this weekend"
+     },
+     {
+      "type": "gallery",
+      "items": [
+       {
+        "url": "sample:tote1",
+        "alt": "Front",
+        "caption": "Front"
+       },
+       {
+        "url": "sample:tote2",
+        "alt": "Inside",
+        "caption": "Inside"
+       },
+       {
+        "url": "sample:tote3",
+        "alt": "Detail",
+        "caption": "Detail"
+       }
+      ]
+     }
+    ],
+    "template": "funnel_flash_sale"
+   }
+  },
+  {
+   "id": "funnel_waitlist",
+   "name": "Product Waitlist",
+   "type": "micro_page",
+   "layout": "offer",
+   "summary": "Teaser, Coming Soon, benefit bullets.",
+   "header": "hero",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "inline",
+   "blocks": [
+    "features",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "cyber_dark",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Your shop's AI front desk",
+     "tagline": "Answers calls, books jobs, follows up. Launching this spring.",
+     "status": {
+      "text": "Coming soon",
+      "tone": "soon"
+     }
+    },
+    "primary": {
+     "label": "Join the waitlist",
+     "kind": "form"
+    },
+    "blocks": [
+     {
+      "type": "features",
+      "items": [
+       {
+        "title": "Answers every call",
+        "icon": "phone"
+       },
+       {
+        "title": "Books into your calendar",
+        "icon": "calendar"
+       },
+       {
+        "title": "Texts back missed callers",
+        "icon": "chat"
+       }
+      ]
+     },
+     {
+      "type": "form"
+     }
+    ],
+    "form": {
+     "title": "Join the waitlist",
+     "fields": {
+      "name": false,
+      "email": true,
+      "phone": false,
+      "message": false
+     },
+     "button": "Join the waitlist",
+     "success": "You're on the list."
+    },
+    "template": "funnel_waitlist"
+   }
+  },
+  {
+   "id": "funnel_survey",
+   "name": "Quiz / Assessment",
+   "type": "micro_page",
+   "layout": "offer",
+   "summary": "Progress bar, first question, Start the Quiz.",
+   "header": "hero",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "progress",
+    "quiz",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ocean",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Is your website losing you leads?",
+     "tagline": "Answer 8 quick questions. Get your score."
+    },
+    "primary": {
+     "label": "Start the quiz",
+     "kind": "link",
+     "value": "https://example.com/quiz"
+    },
+    "blocks": [
+     {
+      "type": "progress",
+      "current": 1,
+      "goal": 8,
+      "label": "Question 1 of 8"
+     },
+     {
+      "type": "quiz",
+      "question": "How fast do you reply to a new lead?",
+      "options": [
+       "Under 5 minutes",
+       "Within an hour",
+       "Same day",
+       "Next day or later"
+      ],
+      "url": "https://example.com/quiz"
+     }
+    ],
+    "template": "funnel_survey"
+   }
+  },
+  {
+   "id": "hero_brand",
+   "name": "Brand Launch",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Animated logo, Coming Soon, email capture.",
+   "header": "logo",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "inline",
+   "blocks": [
+    "features",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "sunset_kinetic",
+   "motion": true,
+   "sample": {
+    "header": {
+     "name": "Solstice Coffee",
+     "tagline": "Small-batch roasts, delivered. Launching June.",
+     "status": {
+      "text": "Coming soon",
+      "tone": "soon"
+     }
+    },
+    "primary": {
+     "label": "Get launch day access",
+     "kind": "form"
+    },
+    "blocks": [
+     {
+      "type": "form"
+     }
+    ],
+    "form": {
+     "title": "Get launch day access",
+     "fields": {
+      "name": false,
+      "email": true,
+      "phone": false,
+      "message": false
+     },
+     "button": "Notify me"
+    },
+    "template": "hero_brand"
+   }
+  },
+  {
+   "id": "hero_app",
+   "name": "App Download",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Phone mockup, ratings, App Store and Play buttons.",
+   "header": "phone",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "rating",
+    "features",
+    "testimonials",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": true,
+   "sample": {
+    "header": {
+     "name": "Tally: shared grocery lists",
+     "tagline": "One list for the whole house, synced live.",
+     "cover_url": "sample:app"
+    },
+    "primary": {
+     "label": "Download on the App Store",
+     "kind": "app_store",
+     "value": "https://apps.apple.com/app/id000000000"
+    },
+    "secondary": [
+     {
+      "label": "Get it on Google Play",
+      "kind": "play_store",
+      "value": "https://play.google.com/store/apps/details?id=com.example"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "rating",
+      "stars": 4.8,
+      "count": 22000,
+      "source": "App Store"
+     },
+     {
+      "type": "features",
+      "items": [
+       {
+        "title": "Live sync",
+        "icon": "sparkle"
+       },
+       {
+        "title": "Sorted by aisle",
+        "icon": "cart"
+       },
+       {
+        "title": "Free for families",
+        "icon": "heart"
+       }
+      ]
+     }
+    ],
+    "template": "hero_app"
+   }
+  },
+  {
+   "id": "hero_community",
+   "name": "Community Hub",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Avatar mosaic, member count, benefit tiles.",
+   "header": "hero",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "people",
+    "stats",
+    "features",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "emerald_glass",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "The Solo Operators Club",
+     "tagline": "A community for one-person businesses."
+    },
+    "primary": {
+     "label": "Join the community",
+     "kind": "link",
+     "value": "https://example.com/join"
+    },
+    "blocks": [
+     {
+      "type": "people",
+      "items": [
+       {
+        "name": "Ari"
+       },
+       {
+        "name": "Bea"
+       },
+       {
+        "name": "Cam"
+       },
+       {
+        "name": "Dev"
+       },
+       {
+        "name": "Eli"
+       },
+       {
+        "name": "Fay"
+       }
+      ],
+      "title": "Members"
+     },
+     {
+      "type": "stats",
+      "items": [
+       {
+        "value": "4,200",
+        "label": "Members"
+       },
+       {
+        "value": "38",
+        "label": "Countries"
+       }
+      ]
+     },
+     {
+      "type": "features",
+      "items": [
+       {
+        "title": "Weekly calls",
+        "icon": "calendar"
+       },
+       {
+        "title": "Templates library",
+        "icon": "book"
+       },
+       {
+        "title": "Deal board",
+        "icon": "briefcase"
+       }
+      ],
+      "title": "What you get"
+     }
+    ],
+    "template": "hero_community"
+   }
+  },
+  {
+   "id": "hero_portfolio",
+   "name": "Personal Portfolio",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Hero image, project cards, Available for Hire.",
+   "header": "cover",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "features",
+    "gallery",
+    "testimonials",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ghost_white",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Hi, I'm Theo. I design calm software.",
+     "tagline": "Product designer, ex-fintech.",
+     "cover_url": "sample:portrait",
+     "status": {
+      "text": "Available for hire",
+      "tone": "available"
+     }
+    },
+    "primary": {
+     "label": "Hire me",
+     "kind": "form"
+    },
+    "blocks": [
+     {
+      "type": "features",
+      "items": [
+       {
+        "title": "Budget app redesign",
+        "body": "Onboarding completion up 34%.",
+        "icon": "chart"
+       },
+       {
+        "title": "Clinic booking flow",
+        "body": "Booked visits up 2x.",
+        "icon": "calendar"
+       }
+      ],
+      "title": "Projects"
+     }
+    ],
+    "form": {
+     "title": "Hire me",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": false,
+      "message": true
+     }
+    },
+    "template": "hero_portfolio"
+   }
+  },
+  {
+   "id": "hero_nonprofit",
+   "name": "Nonprofit / Cause",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Impact stats, Donate Now, progress bar.",
+   "header": "cover",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "stats",
+    "progress",
+    "features",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ocean",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Clean water for 50 schools",
+     "tagline": "Wellspring builds and maintains school water systems.",
+     "cover_url": "sample:water"
+    },
+    "primary": {
+     "label": "Donate now",
+     "kind": "link",
+     "value": "https://example.com/donate"
+    },
+    "blocks": [
+     {
+      "type": "stats",
+      "items": [
+       {
+        "value": "38",
+        "label": "Schools done"
+       },
+       {
+        "value": "21k",
+        "label": "Students served"
+       }
+      ]
+     },
+     {
+      "type": "progress",
+      "current": 68000,
+      "goal": 100000,
+      "prefix": "$",
+      "label": "Raised this year"
+     }
+    ],
+    "template": "hero_nonprofit"
+   }
+  },
+  {
+   "id": "realestate_showcase",
+   "name": "Property Showcase",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Photo carousel, spec pills, Schedule Showing.",
+   "header": "cover",
+   "contacts": "rows",
+   "gallery": "carousel",
+   "form": "sheet",
+   "blocks": [
+    "gallery",
+    "tags",
+    "features",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "gold_premium",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Lakeview Modern",
+     "tagline": "4 bed, 3 bath on a private lake. Winter Park.",
+     "cover_url": "sample:house"
+    },
+    "primary": {
+     "label": "Schedule a showing",
+     "kind": "book",
+     "value": "https://example.com/showing"
+    },
+    "contacts": [
+     {
+      "kind": "call",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "text",
+      "value": "+1 407 555 0142"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "gallery",
+      "items": [
+       {
+        "url": "sample:room1",
+        "alt": "Living room",
+        "caption": "Living room"
+       },
+       {
+        "url": "sample:room2",
+        "alt": "Kitchen",
+        "caption": "Kitchen"
+       },
+       {
+        "url": "sample:room3",
+        "alt": "Dock",
+        "caption": "Dock"
+       },
+       {
+        "url": "sample:room4",
+        "alt": "Primary suite",
+        "caption": "Primary suite"
+       }
+      ]
+     },
+     {
+      "type": "tags",
+      "items": [
+       "4 bed",
+       "3 bath",
+       "3,150 sq ft",
+       "0.6 acre",
+       "Pool"
+      ],
+      "title": "Details"
+     }
+    ],
+    "template": "realestate_showcase"
+   }
+  },
+  {
+   "id": "creator_hub",
+   "name": "Creator Hub",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Pulsing Live Now avatar, lead magnet, embeds.",
+   "header": "live",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "inline",
+   "blocks": [
+    "media",
+    "features",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "rose",
+   "motion": true,
+   "sample": {
+    "header": {
+     "name": "Kai Monroe",
+     "tagline": "Live every weekday at noon.",
+     "status": {
+      "text": "Live now",
+      "tone": "live"
+     }
+    },
+    "primary": {
+     "label": "Join the live stream",
+     "kind": "link",
+     "value": "https://www.youtube.com/@example/live"
+    },
+    "blocks": [
+     {
+      "type": "media",
+      "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+     },
+     {
+      "type": "form"
+     }
+    ],
+    "links": [
+     {
+      "title": "My editing presets",
+      "url": "https://example.com/presets",
+      "icon": "gift",
+      "featured": true
+     },
+     {
+      "title": "Sponsor the show",
+      "url": "https://example.com/sponsor",
+      "icon": "briefcase"
+     }
+    ],
+    "socials": [
+     {
+      "network": "youtube",
+      "url": "https://youtube.com/@example"
+     },
+     {
+      "network": "twitch",
+      "url": "https://twitch.tv/example"
+     }
+    ],
+    "form": {
+     "title": "Get my free presets",
+     "fields": {
+      "name": false,
+      "email": true,
+      "phone": false,
+      "message": false
+     },
+     "button": "Send them to me"
+    },
+    "template": "creator_hub"
+   }
+  },
+  {
+   "id": "ecom_boutique",
+   "name": "Boutique Storefront",
+   "type": "micro_page",
+   "layout": "micro_page",
+   "summary": "Editorial banner, Quick-Add, flash-sale ticker.",
+   "header": "cover",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "products",
+    "faq",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ghost_white",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Maison Wren",
+     "tagline": "The spring edit is here.",
+     "cover_url": "sample:editorial",
+     "status": {
+      "text": "Flash sale: 20% off ends Sunday",
+      "tone": "live"
+     }
+    },
+    "primary": {
+     "label": "Shop the edit",
+     "kind": "link",
+     "value": "https://example.com/edit"
+    },
+    "blocks": [
+     {
+      "type": "products",
+      "items": [
+       {
+        "title": "Linen shirt",
+        "url": "https://example.com/p/1",
+        "image": "sample:product1",
+        "price": "$68"
+       },
+       {
+        "title": "Wide trousers",
+        "url": "https://example.com/p/2",
+        "image": "sample:product2",
+        "price": "$84"
+       },
+       {
+        "title": "Raffia bag",
+        "url": "https://example.com/p/3",
+        "image": "sample:product3",
+        "price": "$56"
+       },
+       {
+        "title": "Silk scarf",
+        "url": "https://example.com/p/4",
+        "image": "sample:product4",
+        "price": "$38"
+       }
+      ],
+      "title": "Quick add"
+     }
+    ],
+    "socials": [
+     {
+      "network": "instagram",
+      "url": "https://instagram.com/example"
+     }
+    ],
+    "template": "ecom_boutique"
+   }
+  },
+  {
+   "id": "starter_biz_card",
+   "name": "Starter Business Card",
+   "type": "starter",
+   "layout": "business_card",
+   "summary": "A simple business card to fill in.",
+   "header": "avatar",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "tags",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Your Name",
+     "title": "Your title",
+     "org": "Your company",
+     "tagline": "One line about what you do."
+    },
+    "primary": {
+     "label": "Get a call back",
+     "kind": "form"
+    },
+    "contacts": [
+     {
+      "kind": "call",
+      "value": "+1 407 555 0142"
+     },
+     {
+      "kind": "email",
+      "value": "you@example.com"
+     },
+     {
+      "kind": "website",
+      "value": "https://example.com"
+     }
+    ],
+    "links": [
+     {
+      "title": "My website",
+      "url": "https://example.com/about",
+      "icon": "globe"
+     }
+    ],
+    "form": {
+     "title": "Get a call back",
+     "fields": {
+      "name": true,
+      "email": false,
+      "phone": true,
+      "message": false
+     },
+     "intro": "Leave your number and I'll call you back.",
+     "button": "Call me back",
+     "consent": "I agree to get calls and texts about my request. Msg & data rates may apply. Reply STOP to opt out.",
+     "success": "Thanks. I'll call you back soon."
+    },
+    "template": "starter_biz_card"
+   }
+  },
+  {
+   "id": "starter_bio_link",
+   "name": "Starter Bio Link",
+   "type": "starter",
+   "layout": "bio_link",
+   "summary": "A simple link-in-bio page to fill in.",
+   "header": "avatar",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "media",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ocean",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Your Name",
+     "tagline": "One line about you."
+    },
+    "links": [
+     {
+      "title": "Your first link",
+      "url": "https://example.com/1",
+      "icon": "link",
+      "featured": true
+     },
+     {
+      "title": "Your second link",
+      "url": "https://example.com/2",
+      "icon": "link"
+     },
+     {
+      "title": "Your third link",
+      "url": "https://example.com/3",
+      "icon": "link"
+     }
+    ],
+    "socials": [
+     {
+      "network": "instagram",
+      "url": "https://instagram.com/example"
+     }
+    ],
+    "template": "starter_bio_link"
+   }
+  },
+  {
+   "id": "starter_mini_page",
+   "name": "Starter Micro Page",
+   "type": "starter",
+   "layout": "micro_page",
+   "summary": "A simple one-screen page to fill in.",
+   "header": "hero",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "features",
+    "testimonials",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Your headline goes here",
+     "tagline": "One sentence on what you offer and who it's for."
+    },
+    "primary": {
+     "label": "Your main button",
+     "kind": "link",
+     "value": "https://example.com"
+    },
+    "blocks": [
+     {
+      "type": "features",
+      "items": [
+       {
+        "title": "First reason to choose you",
+        "icon": "check"
+       },
+       {
+        "title": "Second reason",
+        "icon": "check"
+       },
+       {
+        "title": "Third reason",
+        "icon": "check"
+       }
+      ]
+     }
+    ],
+    "template": "starter_mini_page"
+   }
+  },
+  {
+   "id": "starter_mini_funnel",
+   "name": "Starter Micro Page · Offer",
+   "type": "starter",
+   "layout": "offer",
+   "summary": "A simple offer page with a sign-up form.",
+   "header": "hero",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "inline",
+   "blocks": [
+    "offer",
+    "features",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "rose",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Your offer headline",
+     "tagline": "What they get and why it matters."
+    },
+    "primary": {
+     "label": "Claim the offer",
+     "kind": "form"
+    },
+    "blocks": [
+     {
+      "type": "features",
+      "items": [
+       {
+        "title": "What's included",
+        "icon": "check"
+       },
+       {
+        "title": "Who it's for",
+        "icon": "check"
+       }
+      ]
+     },
+     {
+      "type": "form"
+     }
+    ],
+    "form": {
+     "title": "Claim the offer",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": false,
+      "message": false
+     },
+     "button": "Claim it"
+    },
+    "template": "starter_mini_funnel"
+   }
+  },
+  {
+   "id": "blank_biz_card",
+   "name": "Blank Business Card",
+   "type": "blank_canvas",
+   "layout": "business_card",
+   "summary": "Start from zero. Every block is available.",
+   "header": "avatar",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Your Name"
+    },
+    "template": "blank_biz_card"
+   }
+  },
+  {
+   "id": "blank_bio_link",
+   "name": "Blank Bio Link",
+   "type": "blank_canvas",
+   "layout": "bio_link",
+   "summary": "Start from zero. Every block is available.",
+   "header": "avatar",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Your Name"
+    },
+    "template": "blank_bio_link"
+   }
+  },
+  {
+   "id": "blank_mini_page",
+   "name": "Blank Micro Page",
+   "type": "blank_canvas",
+   "layout": "micro_page",
+   "summary": "Start from zero. Every block is available.",
+   "header": "hero",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Your headline"
+    },
+    "template": "blank_mini_page"
+   }
+  },
+  {
+   "id": "blank_mini_funnel",
+   "name": "Blank Micro Page · Offer",
+   "type": "blank_canvas",
+   "layout": "offer",
+   "summary": "Start from zero. Every block is available.",
+   "header": "hero",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "inline",
+   "blocks": [],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Your offer"
+    },
+    "form": {
+     "title": "Sign up",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": false,
+      "message": false
+     }
+    },
+    "blocks": [
+     {
+      "type": "form"
+     }
+    ],
+    "template": "blank_mini_funnel"
+   }
+  },
+  {
+   "id": "rsvp_event",
+   "name": "Event RSVP",
+   "type": "events",
+   "layout": "form_page",
+   "summary": "Event details, Add to calendar, RSVP with guest count, then your Thank You card.",
+   "header": "cover",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "inline",
+   "blocks": [
+    "event",
+    "people",
+    "faq",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Founders Mixer: Spring 2027",
+     "tagline": "An evening for local owners and operators.",
+     "cover_url": "sample:mixer",
+     "status": {
+      "text": "40 seats left",
+      "tone": "available"
+     }
+    },
+    "primary": {
+     "label": "RSVP",
+     "kind": "form"
+    },
+    "secondary": [
+     {
+      "label": "Add to calendar",
+      "kind": "calendar"
+     }
+    ],
+    "blocks": [
+     {
+      "type": "event",
+      "starts_at": "2027-03-12T18:30:00-05:00",
+      "ends_at": "2027-03-12T21:00:00-05:00",
+      "time_zone_label": "Eastern",
+      "venue": "The Hangar, Orlando",
+      "map_url": "https://maps.google.com/?q=The+Hangar+Orlando",
+      "rsvp_by": "RSVP by Mar 5",
+      "capacity": "40 seats"
+     },
+     {
+      "type": "people",
+      "items": [
+       {
+        "name": "Dana Brooks",
+        "role": "Host"
+       },
+       {
+        "name": "Sam Whitfield",
+        "role": "Host"
+       }
+      ],
+      "title": "Hosts"
+     },
+     {
+      "type": "faq",
+      "items": [
+       {
+        "q": "Can I bring a guest?",
+        "a": "Yes, add them in the guest count."
+       },
+       {
+        "q": "Is there parking?",
+        "a": "Free parking next to the venue."
+       }
+      ]
+     },
+     {
+      "type": "form"
+     }
+    ],
+    "form": {
+     "title": "RSVP",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": false,
+      "message": false,
+      "guests": true,
+      "max_guests": 4
+     },
+     "intro": "Save your spot. We'll send a reminder the day before.",
+     "button": "Save my spot",
+     "success": "You're on the list. See you there."
+    },
+    "template": "rsvp_event"
+   }
+  },
+  {
+   "id": "event_checkin",
+   "name": "Event Check-in",
+   "type": "events",
+   "layout": "form_page",
+   "summary": "Door check-in: guests scan the QR at the door and check in to their RSVP.",
+   "header": "hero",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "inline",
+   "blocks": [
+    "event",
+    "check_in",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "midnight",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Welcome to the Founders Mixer",
+     "tagline": "Check in so we know you're here."
+    },
+    "primary": {
+     "label": "Check in",
+     "kind": "form"
+    },
+    "blocks": [
+     {
+      "type": "event",
+      "starts_at": "2027-03-12T18:30:00-05:00",
+      "ends_at": "2027-03-12T21:00:00-05:00",
+      "time_zone_label": "Eastern",
+      "venue": "The Hangar, Orlando"
+     },
+     {
+      "type": "check_in",
+      "rsvp_card": "sample_rsvp",
+      "allow_walk_in": true
+     },
+     {
+      "type": "form"
+     }
+    ],
+    "form": {
+     "title": "Check in",
+     "fields": {
+      "name": false,
+      "email": true,
+      "phone": false,
+      "message": false,
+      "guests": true,
+      "max_guests": 4
+     },
+     "button": "Check me in",
+     "success": "You're checked in. Enjoy the evening."
+    },
+    "template": "event_checkin"
+   }
+  },
+  {
+   "id": "pitch_submission",
+   "name": "Presenter Pitch",
+   "type": "forms_booking",
+   "layout": "form_page",
+   "summary": "A short form for presenters to send what they're pitching. Works great as a pop-up.",
+   "header": "hero",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "inline",
+   "blocks": [
+    "event",
+    "steps",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "cyber_dark",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Pitch Night: apply to present",
+     "tagline": "Five founders, five minutes each. Tell us what you're building."
+    },
+    "primary": {
+     "label": "Apply to pitch",
+     "kind": "form"
+    },
+    "blocks": [
+     {
+      "type": "event",
+      "starts_at": "2027-04-22T19:00:00-04:00",
+      "ends_at": "2027-04-22T21:00:00-04:00",
+      "time_zone_label": "Eastern",
+      "venue": "Online",
+      "online_url": "https://example.com/live",
+      "rsvp_by": "Apply by Apr 8"
+     },
+     {
+      "type": "steps",
+      "items": [
+       {
+        "title": "Five minutes, no slides required"
+       },
+       {
+        "title": "Early-stage companies",
+        "detail": "Pre-seed to Series A."
+       },
+       {
+        "title": "You'll hear back within a week"
+       }
+      ],
+      "title": "What we look for"
+     },
+     {
+      "type": "form"
+     }
+    ],
+    "form": {
+     "title": "Apply to pitch",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": false,
+      "message": true,
+      "company": true,
+      "topic": true,
+      "topic_label": "What are you pitching?",
+      "link": true,
+      "link_label": "Deck or website",
+      "message_label": "Anything else? (optional)"
+     },
+     "button": "Send my pitch",
+     "success": "Got it. We'll reply within a week."
+    },
+    "template": "pitch_submission"
+   }
+  },
+  {
+   "id": "book_call",
+   "name": "Book a Call",
+   "type": "forms_booking",
+   "layout": "form_page",
+   "summary": "A short card that shows your next open times from the CoreSwift calendar.",
+   "header": "photo",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "sheet",
+   "blocks": [
+    "booking",
+    "steps",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ocean",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Book a call with Dana",
+     "title": "Growth Marketer",
+     "tagline": "A free 30-minute call about your marketing."
+    },
+    "primary": {
+     "label": "Book a call",
+     "kind": "book"
+    },
+    "blocks": [
+     {
+      "type": "booking",
+      "calendar_id": "sample_calendar",
+      "duration_label": "30 minutes",
+      "title": "Next open times"
+     },
+     {
+      "type": "steps",
+      "items": [
+       {
+        "title": "Pick a time"
+       },
+       {
+        "title": "Get a calendar invite and a reminder"
+       },
+       {
+        "title": "We talk for 30 minutes"
+       }
+      ],
+      "title": "How it works"
+     }
+    ],
+    "template": "book_call"
+   }
+  },
+  {
+   "id": "offer_claim",
+   "name": "Offer Claim",
+   "type": "offers_reviews",
+   "layout": "form_page",
+   "summary": "A reward people claim on your IncentiveSwift campaign page. One form, filled in on IncentiveSwift; the lead comes back to FunnelSwift.",
+   "header": "logo",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "inline",
+   "blocks": [
+    "claim",
+    "steps"
+   ],
+   "max_links": 12,
+   "default_theme": "rose",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Studio Nine",
+     "tagline": "A thank-you for new clients."
+    },
+    "blocks": [
+     {
+      "type": "claim",
+      "reward": "20% off your first visit",
+      "details": "Any service. One per person.",
+      "expires": "Ends Feb 28",
+      "campaign_id": "sample_campaign"
+     },
+     {
+      "type": "steps",
+      "items": [
+       {
+        "title": "Tap Claim my reward"
+       },
+       {
+        "title": "Fill in the short form"
+       },
+       {
+        "title": "Show your reward at checkout"
+       }
+      ],
+      "title": "How it works"
+     }
+    ],
+    "template": "offer_claim"
+   }
+  },
+  {
+   "id": "review_request",
+   "name": "Review Request",
+   "type": "offers_reviews",
+   "layout": "form_page",
+   "summary": "Happy customers go to your Google review page; anyone unhappy can send you a private note first.",
+   "header": "logo",
+   "contacts": "rows",
+   "gallery": "grid",
+   "form": "inline",
+   "blocks": [
+    "review",
+    "form"
+   ],
+   "max_links": 12,
+   "default_theme": "ghost_white",
+   "motion": false,
+   "sample": {
+    "header": {
+     "name": "Bright Path Plumbing",
+     "tagline": "Thanks for choosing us."
+    },
+    "blocks": [
+     {
+      "type": "review",
+      "question": "How did we do today?",
+      "review_url": "https://g.page/r/sample/review",
+      "threshold": 4
+     },
+     {
+      "type": "form"
+     }
+    ],
+    "form": {
+     "title": "Tell the owner what happened",
+     "fields": {
+      "name": true,
+      "email": true,
+      "phone": false,
+      "message": true
+     },
+     "intro": "Only the owner sees this.",
+     "button": "Send to the owner",
+     "success": "Thanks. The owner will get back to you."
+    },
+    "template": "review_request"
+   }
+  }
+ ]
+}

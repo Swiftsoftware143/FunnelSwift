@@ -80,6 +80,11 @@ askama = "0.12"
 qrcode = { version = "0.14", default-features = false, features = ["svg", "image"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
+# Kinetic Cards v2: the locked-layout editor + SSR renderer for every card. A local crate
+# (crates/kinetic-cards), not a workspace member — FunnelSwift stays a single package. The
+# `axum07` feature matches this app's axum 0.7.
+kinetic-cards = { path = "crates/kinetic-cards", features = ["axum07"] }
+
 # Private inbox (ported from ADASwift/CoreSwift, kanban t_5592e079): tenant credentials are sealed
 # at rest with AES-256-GCM, the master derived from JWT_SECRET (see `src/secret_box.rs`).
 aes-gcm = "0.10"

@@ -1,0 +1,38 @@
+[package]
+name = "kinetic-cards"
+version = "2.0.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Locked layouts for FunnelSwift Kinetic cards: 5 card types, 54 templates, 8 themes, slot-only API validation, server-side rendering, vCard."
+license = "UNLICENSED"
+publish = false
+
+[features]
+default = []
+# HTTP routes. Pick exactly one to match the host app's axum (FunnelSwift: axum07).
+axum07 = ["dep:axum07"]
+axum08 = ["dep:axum08"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_path_to_error = "0.1"
+# Door QR for event check-in (and any card): SVG only, no image libraries.
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+axum07 = { package = "axum", version = "0.7", optional = true, default-features = false, features = ["json", "form", "query", "tokio", "http1"] }
+axum08 = { package = "axum", version = "0.8", optional = true, default-features = false, features = ["json", "form", "query", "tokio", "http1"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+
+[[example]]
+name = "gallery"
+
+[[example]]
+name = "demo"
+required-features = ["axum07"]
+
+[[example]]
+name = "migrate"

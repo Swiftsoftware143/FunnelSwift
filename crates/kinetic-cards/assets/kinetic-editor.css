@@ -1,0 +1,55 @@
+/* The editor's section list (kinetic-editor.js). Plain colours; drop into any editor page. */
+.ked { --ked-bg: #fff; --ked-fg: #111827; --ked-mute: #5b6475; --ked-line: #dfe3ea; --ked-acc: #4f46e5; --ked-on-acc: #fff; display: flex; flex-direction: column; gap: 8px; font: 15px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ked-fg); }
+@media (prefers-color-scheme: dark) { .ked { --ked-bg: #151821; --ked-fg: #eef0f5; --ked-mute: #9aa3b5; --ked-line: #2a3040; --ked-acc: #8b8cf8; --ked-on-acc: #0b0b1a; } }
+.ked-pin { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; border: 1px dashed var(--ked-line); color: var(--ked-mute); }
+.ked-lock { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--ked-line); color: var(--ked-fg); }
+.ked-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ked-item { display: grid; grid-template-columns: 22px minmax(0, 1fr) 44px 44px 44px; align-items: center; gap: 4px; min-height: 52px; padding: 4px 6px 4px 10px; border-radius: 12px; border: 1px solid var(--ked-line); background: var(--ked-bg); cursor: grab; }
+.ked-item.is-drag { opacity: .5; }
+.ked-item.is-over { border-color: var(--ked-acc); box-shadow: 0 -3px 0 var(--ked-acc); }
+.ked-item.is-new { border-color: var(--ked-acc); }
+.ked-grip { color: var(--ked-mute); font-size: 18px; text-align: center; }
+.ked-name { font-weight: 600; overflow-wrap: anywhere; }
+.ked-btn { width: 44px; height: 44px; border-radius: 10px; border: 1px solid var(--ked-line); background: transparent; color: var(--ked-fg); font: 600 18px/1 inherit; cursor: pointer; }
+.ked-btn:disabled { opacity: .3; cursor: default; }
+.ked-btn:focus-visible, .ked-plus:focus-visible, .ked-opt:focus-visible { outline: 3px solid var(--ked-acc); outline-offset: 1px; }
+.ked-del { color: #dc2626; }
+.ked-add { display: flex; flex-direction: column; gap: 6px; }
+.ked-plus { min-height: 48px; border-radius: 12px; border: 1.5px dashed var(--ked-acc); background: transparent; color: var(--ked-acc); font: 700 15px/1 inherit; cursor: pointer; }
+.ked-plus:disabled { opacity: .4; cursor: default; }
+.ked-menu { display: flex; flex-wrap: wrap; gap: 6px; }
+.ked-menu[hidden] { display: none; }
+.ked-opt { min-height: 40px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--ked-line); background: var(--ked-bg); color: var(--ked-fg); font: inherit; cursor: pointer; }
+@media (hover: none) { .ked-item { cursor: default; } }
+.ked-reward { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; border: 1px solid var(--ked-line); background: var(--ked-bg); }
+.ked-reward.is-off { border-color: #f59e0b; }
+.ked-reward-msg { margin: 0; font-weight: 700; }
+.ked-reward-sub { margin: 0; color: var(--ked-mute); font-size: 14px; }
+.ked-reward-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.ked-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--ked-line); color: var(--ked-fg); text-decoration: none; font-weight: 600; }
+.ked-link--main { background: var(--ked-acc); border-color: var(--ked-acc); color: var(--ked-on-acc); }
+.ked-field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--ked-mute); }
+.ked-select { min-height: 44px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--ked-line); background: var(--ked-bg); color: var(--ked-fg); font: inherit; }
+.ked-menu--groups { flex-direction: column; flex-wrap: nowrap; gap: 12px; }
+.ked-group { display: flex; flex-direction: column; gap: 6px; }
+.ked-group-name { margin: 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--ked-mute); }
+.ked-group-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.ked-pick { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 56px; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--ked-line); background: var(--ked-bg); color: var(--ked-fg); font: inherit; text-align: left; cursor: pointer; }
+.ked-pick b { font-size: 14px; }
+.ked-pick span { font-size: 12px; color: var(--ked-mute); line-height: 1.3; }
+.ked-pick.is-off { opacity: .55; cursor: default; }
+.ked-form { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; border: 1px solid var(--ked-acc); background: var(--ked-bg); }
+.ked-hint { color: var(--ked-mute); font-size: 12px; }
+.ked-link--small { min-height: 36px; margin-left: auto; font-size: 13px; padding: 0 10px; background: transparent; cursor: pointer; font-family: inherit; }
+.ked-name--edit { all: unset; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; min-height: 44px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ked-name--edit:focus-visible { outline: 3px solid var(--ked-acc); outline-offset: 2px; border-radius: 6px; }
+.ked-name--edit::after { content: "Edit"; font-size: 12px; font-weight: 600; color: var(--ked-acc); }
+.ked-badge { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--ked-line); color: var(--ked-fg); }
+.ked-more { border-top: 1px solid var(--ked-line); padding-top: 8px; }
+.ked-more summary { cursor: pointer; font-weight: 600; font-size: 14px; min-height: 32px; display: flex; align-items: center; }
+.ked-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ked-final { margin: 6px 0 0; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; color: var(--ked-mute); }
+.ked-crop { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; border: 1px solid var(--ked-acc); background: var(--ked-bg); }
+.ked-crop-view { position: relative; width: 100%; max-width: 360px; overflow: hidden; border-radius: 12px; background: #000; touch-action: none; cursor: grab; }
+.ked-crop-view.is-round { border-radius: 50%; max-width: 260px; }
+.ked-crop-view img { position: absolute; left: 0; top: 0; max-width: none; user-select: none; -webkit-user-drag: none; }
