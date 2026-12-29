@@ -18,8 +18,8 @@ use kinetic_cards::http::{
     StoredCard,
 };
 use kinetic_cards::model::{CardContent, Utm};
-use kinetic_cards::validate::CardSummary;
 use kinetic_cards::render_page;
+use kinetic_cards::validate::CardSummary;
 use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::Row;
@@ -40,7 +40,10 @@ pub struct Cards {
 static KINETIC: OnceLock<Kinetic<Cards>> = OnceLock::new();
 
 fn kinetic() -> Kinetic<Cards> {
-    KINETIC.get().expect("kinetic v2 host not initialised").clone()
+    KINETIC
+        .get()
+        .expect("kinetic v2 host not initialised")
+        .clone()
 }
 
 fn config() -> Config {
@@ -102,9 +105,17 @@ async fn incentive_status(state: &AppState, tenant: Uuid) -> IncentiveStatus {
         Ok(Some(list)) => IncentiveStatus::Connected(
             list.into_iter()
                 .filter_map(|c| {
-                    let name = c.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let name = c
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
                     let slug = c.get("slug").and_then(|v| v.as_str()).unwrap_or("");
-                    let url = c.get("link").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let url = c
+                        .get("link")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
                     // The campaign's stable id: prefer its slug; fall back to the raw id.
                     let id = if !slug.is_empty() {
                         slug.to_string()
@@ -129,7 +140,10 @@ async fn incentive_status(state: &AppState, tenant: Uuid) -> IncentiveStatus {
 // ── KineticHost ────────────────────────────────────────────────────────────────────────────────
 
 impl KineticHost for Cards {
-    fn card_by_slug(&self, slug: &str) -> impl std::future::Future<Output = Option<StoredCard>> + Send {
+    fn card_by_slug(
+        &self,
+        slug: &str,
+    ) -> impl std::future::Future<Output = Option<StoredCard>> + Send {
         let pool = self.state.pool.clone();
         let slug = slug.to_string();
         async move {
@@ -156,7 +170,10 @@ impl KineticHost for Cards {
         }
     }
 
-    fn editor(&self, headers: &HeaderMap) -> impl std::future::Future<Output = Option<Editor>> + Send {
+    fn editor(
+        &self,
+        headers: &HeaderMap,
+    ) -> impl std::future::Future<Output = Option<Editor>> + Send {
         let state = self.state.clone();
         let headers = headers.clone();
         async move {
@@ -211,18 +228,19 @@ impl KineticHost for Cards {
             .ok()
             .flatten()?;
             let slug: String = row.try_get("slug").ok()?;
-            let content: CardContent = match row.try_get::<Option<Value>, _>("content_v2").ok().flatten() {
-                Some(v) => serde_json::from_value(v).ok()?,
-                // A brand-new card (created with the v2 default) has no content yet: hand back
-                // an empty card on its mapped template so the editor can fill it in.
-                None => {
-                    let tt: Option<String> = row.try_get("template_type").unwrap_or(None);
-                    CardContent {
-                        template: legacy_template_id(tt.as_deref()).to_string(),
-                        ..CardContent::default()
+            let content: CardContent =
+                match row.try_get::<Option<Value>, _>("content_v2").ok().flatten() {
+                    Some(v) => serde_json::from_value(v).ok()?,
+                    // A brand-new card (created with the v2 default) has no content yet: hand back
+                    // an empty card on its mapped template so the editor can fill it in.
+                    None => {
+                        let tt: Option<String> = row.try_get("template_type").unwrap_or(None);
+                        CardContent {
+                            template: legacy_template_id(tt.as_deref()).to_string(),
+                            ..CardContent::default()
+                        }
                     }
-                }
-            };
+                };
             Some(StoredCard {
                 id: id.to_string(),
                 slug,
@@ -415,14 +433,13 @@ impl KineticHost for Cards {
             let Ok(card_uuid) = Uuid::parse_str(&cid) else {
                 return IncentiveStatus::NotConnected;
             };
-            let tenant = sqlx::query_scalar::<_, Uuid>(
-                "SELECT tenant_id FROM kinetic_cards WHERE id = $1",
-            )
-            .bind(card_uuid)
-            .fetch_optional(&state.pool)
-            .await
-            .ok()
-            .flatten();
+            let tenant =
+                sqlx::query_scalar::<_, Uuid>("SELECT tenant_id FROM kinetic_cards WHERE id = $1")
+                    .bind(card_uuid)
+                    .fetch_optional(&state.pool)
+                    .await
+                    .ok()
+                    .flatten();
             match tenant {
                 Some(t) => incentive_status(&state, t).await,
                 None => IncentiveStatus::NotConnected,
@@ -582,8 +599,7 @@ impl KineticHost for Cards {
         let uid = editor.user_id.clone();
         let cid = card_id.to_string();
         async move {
-            let (Ok(tenant), Ok(id)) =
-                (tenant_of_user(&pool, &uid).await, Uuid::parse_str(&cid))
+            let (Ok(tenant), Ok(id)) = (tenant_of_user(&pool, &uid).await, Uuid::parse_str(&cid))
             else {
                 return;
             };
@@ -706,7 +722,11 @@ pub async fn render_v2(
         k.host().card_viewed(&card, headers).await;
     }
     let mut opts = k
-        .options(&card, q.get("sent").map(|v| v == "1").unwrap_or(false), embed)
+        .options(
+            &card,
+            q.get("sent").map(|v| v == "1").unwrap_or(false),
+            embed,
+        )
         .await;
     opts.incoming_utm = kinetic_cards::http::utm_from(q);
     opts.age_ok = q.get("age_ok").map(|v| v == "1").unwrap_or(false);
@@ -726,8 +746,14 @@ pub async fn render_v2(
     let html = render_page(&card.content, &opts);
     let mut resp = (
         [
-            (header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=60")),
-            (header::HeaderName::from_static("x-kinetic-layout"), HeaderValue::from_static("2")),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=60"),
+            ),
+            (
+                header::HeaderName::from_static("x-kinetic-layout"),
+                HeaderValue::from_static("2"),
+            ),
         ],
         Html(html),
     )
@@ -774,13 +800,15 @@ pub async fn lead_route(
 
     if is_v2 {
         match serde_urlencoded::from_bytes::<HashMap<String, String>>(&body) {
-            Ok(form) => kinetic_cards::http::lead_handler(
-                State(kinetic()),
-                Path(slug),
-                headers,
-                axum::Form(form),
-            )
-            .await,
+            Ok(form) => {
+                kinetic_cards::http::lead_handler(
+                    State(kinetic()),
+                    Path(slug),
+                    headers,
+                    axum::Form(form),
+                )
+                .await
+            }
             Err(_) => (
                 StatusCode::BAD_REQUEST,
                 Json(serde_json::json!({ "status": "bad_request" })),
