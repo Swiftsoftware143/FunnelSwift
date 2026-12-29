@@ -1,31 +1,25 @@
 {
   "app": "FunnelSwift Mobile",
   "platform": "android",
-  "version": "1.0.67",
-  "versionCode": 47,
-  "version_source": "versionName 1.0.67 / versionCode 47 from android/app/build.gradle + app.json; size/sha256/md5 measured from the served funnelswift.apk on this run",
-  "size": 111117009,
-  "sha256": "acc2b6e1a09f67016f4dbfae362369dce05e934994204d9d174a42b4e433f28a",
-  "md5": "ddd8197b3032d493f8a585cb4c36f68c",
-  "build": "ddd8197b",
+  "version": "1.0.68",
+  "versionCode": 48,
+  "version_source": "versionName 1.0.68 / versionCode 48 from android/app/build.gradle + app.json; size/sha256/md5 measured from the served funnelswift.apk on this run",
+  "size": 111123257,
+  "sha256": "5d574930f5b6e4e44cf91d5025e03a2db8d84d32857374ac6a3f6d2834958882",
+  "md5": "fb9867897b8fe83e53cfb199d9dc6717",
+  "build": "fb986789",
   "live_routes": [
     "https://funnelswift.net/funnelswift.apk",
-    "https://funnelswift.net/funnelswift-ddd8197b.apk"
+    "https://funnelswift.net/funnelswift-fb986789.apk"
   ],
   "mirrors_byte_identical": true,
   "naming": "funnelswift-<md5[0:8]>.apk is the immutable versioned mirror; funnelswift.apk is the stable alias (same bytes)",
   "binary_in_git": false,
-  "binary_location": "/opt/swift/nginx/www/funnelswift/{funnelswift.apk,funnelswift-ddd8197b.apk} (served by nginx)",
+  "binary_location": "/opt/swift/nginx/www/funnelswift/{funnelswift.apk,funnelswift-fb986789.apk} (served by nginx)",
   "guard_class": "ARTIFACT-MIRROR",
   "why_not_in_git": "110 MB served-only binary: guard class ARTIFACT-MIRROR. This record is the tracked provenance; the bytes stay out of both repos.",
   "recorded_by": "scripts/sync-apk-manifest.py",
   "history": [
-    {
-      "build": "864b88a8",
-      "version": "1.0.25",
-      "published": "2026-11-30",
-      "note": "home screen Today/This Week read leads_today and leads_this_week; versionCode 5"
-    },
     {
       "build": "654e0cb9",
       "version": "1.0.30",
@@ -162,6 +156,12 @@
       "build": "ddd8197b",
       "version": "1.0.67",
       "published": "2026-12-16",
+      "note": "recorded by scripts/sync-apk-manifest.py from the served bytes"
+    },
+    {
+      "build": "fb986789",
+      "version": "1.0.68",
+      "published": "2026-12-29",
       "note": "recorded by scripts/sync-apk-manifest.py from the served bytes"
     }
   ]
