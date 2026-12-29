@@ -358,7 +358,7 @@ pub async fn legal_footer(
 
     let footer = if has_any {
         format!(
-            "<div style=\"margin:18px auto 0;text-align:center;font-size:11px;color:#94a3b8;max-width:520px;padding:0 16px\">By using this page you agree to the {links}.</div>",
+            "<div style=\"margin:18px auto 0;text-align:center;font-size:11px;color:#cbd5e1;max-width:520px;padding:0 16px\">By using this page you agree to the {links}.</div>",
             links = links,
         )
     } else {

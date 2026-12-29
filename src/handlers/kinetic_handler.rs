@@ -3833,10 +3833,10 @@ pub async fn render_card(
 {seo_meta}
 <style>
 *{{margin:0;padding:0;box-sizing:border-box}}
-body{{font-family:'Plus Jakarta Sans','Inter',system-ui,-apple-system,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;padding:24px 16px;color:{text};overflow-x:hidden}}
+body{{font-family:'Plus Jakarta Sans','Inter',system-ui,-apple-system,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;min-height:100dvh;padding:24px 16px;color:{text};background:{bg};overflow-x:hidden}}
 .bg{{position:fixed;inset:0;z-index:-1;background:{bg_gradient}}}
 .noise{{position:fixed;inset:0;z-index:0;opacity:.035;background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");pointer-events:none}}
-.glow{{position:fixed;top:40%;left:50%;transform:translate(-50%,-50%);width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,{accent}44 0%,transparent 70%);pointer-events:none;z-index:0}}
+.glow{{position:fixed;top:40%;left:50%;transform:translate(-50%,-50%);width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,{accent}26 0%,transparent 70%);pointer-events:none;z-index:0}}
 {pattern_rule}
 .card{{position:relative;z-index:2;max-width:360px;width:100%;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px}}
 .av{{width:80px;height:80px;border-radius:50%;object-fit:cover;box-shadow:0 0 0 4px {accent},0 0 24px {accent}66}}
@@ -3844,7 +3844,7 @@ body{{font-family:'Plus Jakarta Sans','Inter',system-ui,-apple-system,sans-serif
 .av-wrap::after{{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 4px {accent},0 0 24px {accent}66;pointer-events:none;opacity:.85}}
 h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 .tag{{font-size:14px;color:{accent};font-weight:600;letter-spacing:.5px}}
-.bio{{font-size:14px;line-height:1.6;opacity:.85;max-width:300px}}
+.bio{{font-size:14px;line-height:1.6;opacity:.92;max-width:300px}}
 .cta{{display:inline-block;padding:14px 36px;background:{accent};color:{text};border-radius:14px;font-size:15px;font-weight:700;text-decoration:none;box-shadow:0 4px 18px {accent}44;transition:transform .2s,box-shadow .2s;margin-top:4px}}
 .cta:hover{{transform:translateY(-2px);box-shadow:0 6px 24px {accent}66}}
 .cta:active{{transform:translateY(0) scale(.98);box-shadow:0 2px 10px {accent}44}}
@@ -3852,7 +3852,7 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 .s-icon{{display:inline-flex;align-items:center;gap:4px;padding:7px 16px;background:rgba(255,255,255,.08);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.12);border-radius:20px;font-size:12px;color:{text};text-decoration:none;transition:background-color .2s,border-color .2s}}
 .s-icon:hover{{background:rgba(255,255,255,.15);border-color:rgba(255,255,255,.25)}}
 .s-icon:active{{background:rgba(255,255,255,.2)}}
-.branding-badge{{position:fixed;bottom:16px;right:16px;font-size:11px;padding:8px 14px;border-radius:12px;background:rgba(255,255,255,.1);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);color:{text};text-decoration:none;z-index:10;transition:transform .2s,background-color .2s,border-color .2s,color .2s,box-shadow .2s;font-weight:600;letter-spacing:.3px;display:flex;flex-direction:column;align-items:center;gap:3px;text-align:center;line-height:1.3}}
+.branding-badge{{position:static;margin:14px auto 0;font-size:11px;padding:8px 14px;border-radius:12px;background:rgba(255,255,255,.1);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);color:{text};text-decoration:none;z-index:10;transition:transform .2s,background-color .2s,border-color .2s,color .2s,box-shadow .2s;font-weight:600;letter-spacing:.3px;display:flex;flex-direction:column;align-items:center;gap:3px;text-align:center;line-height:1.3}}
 .branding-badge .branding-powered{{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:1.2px;opacity:.7}}
 .branding-badge .branding-cta{{font-size:11px;font-weight:600}}
 .branding-badge:hover{{background:rgba(255,255,255,.18);border-color:{accent};color:{accent};transform:translateY(-1px);box-shadow:0 4px 16px {accent}33}}
@@ -3891,7 +3891,7 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
   .cta,.s-icon,.branding-badge{{transition:none!important}}
   .cta:hover,.cta:active{{transform:none}}
 }}
-@keyframes fadeIn{{from{{opacity:0;transform:translateY(16px)}}to{{opacity:1;transform:translateY(0)}}}}
+@keyframes fadeIn{{from{{transform:translateY(16px)}}to{{transform:translateY(0)}}}}
 @keyframes ringPulse{{0%,100%{{transform:scale(1);opacity:.85}}50%{{transform:scale(1.07);opacity:.35}}}}
 @keyframes drift{{0%,100%{{transform:translate3d(-4%,-3%,0) scale(1.05)}}50%{{transform:translate3d(4%,3%,0) scale(1.12)}}}}
 {blocks_css}</style>
@@ -3907,17 +3907,17 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 <div class="glow"></div>
 <div class="pattern"></div>
 {custom_header}
-{branding_html}
 {page_head}{blocks_section}
 {custom_body}
 <script>
 (function(){{try{{var c="{card_id_tracker}";if(!c||c.length<10)return;var a="https://funnelswift.net";var u=navigator.userAgent||"";if(/bot|crawler|spider/i.test(u))return;var s=(function(){{try{{var k="fs_sid",v=sessionStorage.getItem(k);if(!v){{v=Date.now().toString(36)+Math.random().toString(36).slice(2,10);sessionStorage.setItem(k,v)}}return v}}catch(e){{return""}}}})();function t(e,x){{var b={{event_type:e||"view",session_id:s.substring(0,64),user_agent:u.substring(0,500),referrer_url:document.referrer||"",device_type:screen.width<768?"mobile":screen.width<1024?"tablet":"desktop",screen_size:(screen.width||0)+"x"+(screen.height||0)}};var p=new URLSearchParams(location.search);["utm_source","utm_medium","utm_campaign","utm_content","utm_term"].forEach(function(k){{var v=p.get(k);if(v)b[k]=v}});if(x)Object.assign(b,x);try{{if(window.fetch){{fetch(a+"/card/"+c+"/track",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(b),keepalive:!0}});return}}}}catch(e){{}}var r=new XMLHttpRequest();r.open("POST",a+"/card/"+c+"/track",!0);r.setRequestHeader("Content-Type","application/json");r.send(JSON.stringify(b))}}setTimeout(function(){{t("view")}},100);var lv=0;document.addEventListener("visibilitychange",function(){{if(document.visibilityState==="hidden"&&!lv){{lv=1;t("leave")}}}});document.querySelectorAll("a[href]").forEach(function(e){{e.addEventListener("click",function(){{t("click",{{click_label:(e.textContent||"").trim().substring(0,100),click_url:e.getAttribute("href")||""}})}})}})}}catch(e){{}}}})();
-</script>{blocks_script}{legal_footer}{cookie_banner}{custom_footer}
+</script>{blocks_script}{legal_footer}{cookie_banner}{branding_html}{custom_footer}
 </body>
 </html>"#,
         page_title_display = page_title_display,
         og_desc = og_desc,
         text = text,
+        bg = bg,
         bg_gradient = bg_gradient,
         pattern_rule = pattern_rule,
         accent = accent,

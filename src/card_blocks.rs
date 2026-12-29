@@ -306,9 +306,21 @@ fn lead_fields(block: &Value) -> Vec<Value> {
 
 fn lead_form_html(block: &Value, action: &str, index: usize, business_card: bool) -> String {
     let title = esc(s(block, "form_title"));
-    let button = match s(block, "button_text").or_else(|| s(block, "button")) {
+    let submit_label = match s(block, "button_text").or_else(|| s(block, "button")) {
         Some(b) => b.to_string(),
         None => "Send".to_string(),
+    };
+    // The button that OPENS the form reads as a call-to-action, not as the form's submit verb
+    // (David 2026-12-28: the trigger read only "Send"). Keep an owner-set CTA verbatim; otherwise
+    // fall back to "Get a call back" rather than leaking the submit label into the page.
+    let trigger_label = match s(block, "button") {
+        Some(b) if !b.trim().is_empty() => b.to_string(),
+        _ => match s(block, "button_text") {
+            Some(b) if !b.trim().is_empty() && !b.trim().eq_ignore_ascii_case("send") => {
+                b.to_string()
+            }
+            _ => "Get a call back".to_string(),
+        },
     };
     let default_ph = s(block, "placeholder").unwrap_or("");
     let mut fields_html = String::new();
@@ -389,7 +401,7 @@ fn lead_form_html(block: &Value, action: &str, index: usize, business_card: bool
         "<form class=\"kblock kform\" id=\"kc-lead-form-{index}\" {FORM_ATTR}=\"{}\" \
          action=\"{}\" method=\"post\" novalidate>\
          {trap}<h3 class=\"kform-title\">{title}</h3>{fields_html}{consent}\
-         <button type=\"submit\" class=\"kbtn\">{button}</button>\
+         <button type=\"submit\" class=\"kbtn\">{submit_label}</button>\
          <p class=\"kform-msg\" data-kc-msg role=\"status\" aria-live=\"polite\"></p></form>",
         html_escape(action),
         html_escape(action),
@@ -446,7 +458,7 @@ fn lead_form_html(block: &Value, action: &str, index: usize, business_card: bool
          onclick=\"this.closest('dialog').close()\">&times;</button></div>\
          {form_html}</dialog>",
         dlg = dlg_id,
-        label = html_escape(&button),
+        label = html_escape(&trigger_label),
         title = title,
         form_html = form_html,
     )
@@ -605,6 +617,7 @@ fn hero_html(block: &Value) -> String {
 
 fn features_html(block: &Value) -> String {
     let mut items = String::new();
+    let mut intro = String::new();
     if let Some(arr) = block.get("items").and_then(|v| v.as_array()) {
         for it in arr {
             let title = esc(s(it, "title"));
@@ -614,6 +627,12 @@ fn features_html(block: &Value) -> String {
             if title.is_empty() && desc.is_empty() {
                 continue;
             }
+            // A description with no title is an intro line, not a card: the empty <h3> rendered a
+            // blank card box (David 2026-12-28). Hoist it above the grid instead.
+            if title.is_empty() {
+                intro.push_str(&format!("<p class=\"kfeat-intro\">{}</p>", desc));
+                continue;
+            }
             items.push_str(&format!(
                 "<div class=\"kfeat\">\
                  <h3 class=\"kfeat-title\">{title}</h3>\
@@ -621,14 +640,14 @@ fn features_html(block: &Value) -> String {
             ));
         }
     }
-    if items.is_empty() {
+    if items.is_empty() && intro.is_empty() {
         return String::new();
     }
     let heading = match s(block, "title").or_else(|| s(block, "headline")) {
         Some(t) => format!("<h2 class=\"ksect-title\">{}</h2>", html_escape(t)),
         None => String::new(),
     };
-    format!("<section class=\"kblock\">{heading}<div class=\"kfeatures\">{items}</div></section>")
+    format!("<section class=\"kblock\">{heading}{intro}<div class=\"kfeatures\">{items}</div></section>")
 }
 
 fn business_card_html(block: &Value, opts: &BlockOptions<'_>) -> String {
@@ -1453,18 +1472,25 @@ fn link_list_html(block: &Value) -> Option<String> {
         };
         let icon = s(it, "icon").or_else(|| s(it, "emoji"));
         let desc = s(it, "description").or_else(|| s(it, "subtitle"));
-        // The icon column is ALWAYS emitted, empty when the row has no icon, so every label starts
-        // at the same x — a row without an icon must not shift left of the rows above it.
-        let icon_html = format!(
-            "<span class=\"klink-ico\" aria-hidden=\"true\">{}</span>",
-            esc(icon)
-        );
+        // Render the icon span ONLY when the row actually carries an icon, so an icon-less row's
+        // label lines up with the card's other text instead of leaving a blank ~40px slot
+        // (David 2026-12-28).
+        let icon_html = match icon.filter(|i| !i.trim().is_empty()) {
+            Some(ic) => format!(
+                "<span class=\"klink-ico\" aria-hidden=\"true\">{}</span>",
+                esc(Some(ic))
+            ),
+            None => String::new(),
+        };
         let desc_html = match desc {
             Some(d) => format!("<span class=\"klink-desc\">{}</span>", html_escape(d)),
             None => String::new(),
         };
+        // One primary action per list: the first link is filled, the rest are secondary, so the
+        // most important action stands out instead of every row competing for attention.
+        let ghost = if rows.is_empty() { "" } else { " kbtn-ghost" };
         rows.push_str(&format!(
-            "<a class=\"kbtn kbtn-block klink\" href=\"{}\" rel=\"noopener\">{icon_html}\
+            "<a class=\"kbtn kbtn-block klink{ghost}\" href=\"{}\" rel=\"noopener\">{icon_html}\
              <span class=\"klink-label\">{}</span>{desc_html}</a>",
             html_escape(&href),
             html_escape(label)
@@ -2723,11 +2749,11 @@ display:flex;flex-direction:column;gap:20px;text-align:left}}\
 .kfeatures{{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}}\
 .kfeat{{background:{a}14;border:1px solid {a}33;border-radius:12px;padding:14px}}\
 .kfeat-title{{font-size:14px;font-weight:700;margin-bottom:5px}}\
-.kfeat-desc{{font-size:13px;line-height:1.55;opacity:.82}}\
+.kfeat-desc{{font-size:13px;line-height:1.55;opacity:.9}}\n.kfeat-intro{{font-size:13px;line-height:1.55;opacity:.9;margin:0 0 12px;text-align:left}}\
 .kbc-av{{width:84px;height:84px;border-radius:50%;object-fit:cover;display:block;margin:0 auto 12px;box-shadow:0 0 0 3px {a}}}\
 .kbc-name{{font-size:20px;font-weight:800;text-align:center}}\
 .kbc-meta{{font-size:13px;color:{a};font-weight:600;text-align:center;margin-top:3px}}\
-.kbc-head,.kbc-bio,.kbio-bio{{font-size:14px;line-height:1.6;margin-top:10px;opacity:.88;text-align:center}}\
+.kbc-head,.kbc-bio,.kbio-bio{{font-size:14px;line-height:1.6;margin-top:10px;opacity:.94;text-align:center}}\
 .kbc-rows{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:14px}}\
 .kbc-row{{font-size:13px;padding:7px 14px;border-radius:20px;background:{a}1f;border:1px solid {a}40;text-decoration:none;color:inherit}}\
 .kbuttons,.ksocials{{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:12px}}\
@@ -2743,7 +2769,7 @@ display:flex;flex-direction:column;gap:20px;text-align:left}}\
 .kform-msg{{font-size:13px;font-weight:600;min-height:18px;text-align:center}}\
 .kok{{color:#22c55e}}.kerr{{color:#f87171}}\
 .kcap{{font-size:12px;text-align:center;opacity:.75;margin-top:8px}}\
-.kqr{{display:block;margin:0 auto;width:100%;max-width:200px}}\n.kbc-save{{display:block;width:max-content;margin:14px auto 0;padding:11px 22px;border-radius:999px;background:{a};color:#fff;font-size:14px;font-weight:700;text-decoration:none}}\n.klink{{display:flex;flex-wrap:wrap;align-items:center;gap:12px;width:100%;max-width:100%;margin:8px 0;padding:14px 18px;border-radius:14px;background:{a}b3;color:#fff;text-align:left}}\n.klink-ico{{font-size:18px;line-height:1;flex:0 0 1.5em;text-align:center}}\n.klink-label{{font-size:15px;font-weight:700;flex:1 1 auto;word-break:break-word}}\n.klink-desc{{display:block;flex-basis:100%;font-size:12px;font-weight:500;opacity:.85;margin-top:2px}}\n.kavatar{{text-align:center}}\n.kavatar-mono{{width:84px;height:84px;border-radius:50%;margin:0 auto 12px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:800;color:#fff;background:{a};box-shadow:0 0 0 3px {a}55}}\n.ktitle{{text-align:center}}\n.kbadge{{display:inline-block;padding:6px 14px;border-radius:999px;font-size:12px;font-weight:700;background:{a}22;border:1px solid {a}55}}\n.kbtn-ghost{{background:transparent;border:1px solid {a}66;color:inherit}}\n.kdual{{display:flex;flex-direction:column;gap:10px}}\n.kstats{{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}}\n.kstat{{flex:1 1 90px;max-width:180px;text-align:center;padding:12px 8px;background:{a}14;border:1px solid {a}33;border-radius:12px}}\n.kstat-ico{{font-size:18px;display:block;margin-bottom:2px}}\n.kstat-val{{font-size:20px;font-weight:800;display:block}}\n.kstat-label{{font-size:11px;opacity:.8;display:block}}\n.kactiongrid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}}\n.kaction{{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 8px;background:{a}14;border:1px solid {a}33;border-radius:12px}}\n.kaction-ico{{font-size:22px}}\n.kaction-label{{font-size:12px;font-weight:600}}\n.kcardgrid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}}\n.kcard{{background:{a}14;border:1px solid {a}33;border-radius:12px;padding:14px;text-align:left}}\n.kcard-ico{{font-size:22px;display:block;margin-bottom:4px}}\n.kcard-title{{font-size:14px;font-weight:700;margin:0 0 4px}}\n.kcard-desc{{font-size:13px;line-height:1.5;opacity:.85;margin:0}}\n.kcard-price{{display:inline-block;margin-top:8px;font-size:14px;font-weight:800;color:{a}}}\n.kchips{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}}\n.kchip{{font-size:12px;font-weight:600;padding:6px 12px;border-radius:999px;background:{a}1f;border:1px solid {a}40}}\n.ktrust-text{{font-size:12px;text-align:center;opacity:.85;margin:0}}\n.kquote blockquote{{font-size:14px;line-height:1.6;font-style:italic;margin:0;text-align:center}}\n.kreview-head{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;margin-bottom:8px}}\n.kstars{{color:{a};font-weight:800}}\n.kreview-count,.kreview-source{{font-size:12px;opacity:.8}}\n.kreview-quote{{font-size:13px;line-height:1.5;opacity:.85;margin:4px 0;text-align:center}}\n.klist{{display:flex;flex-direction:column;gap:8px}}\n.kitem{{display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.5}}\n.kitem-ico{{flex:0 0 1.2em;text-align:center;color:{a}}}\n.kcountdown{{text-align:center}}\n.kcountdown-label{{font-size:12px;text-transform:uppercase;letter-spacing:.5px;opacity:.8;margin:0 0 4px}}\n.kcountdown-date{{font-size:24px;font-weight:800;margin:0}}\n.kinfo{{text-align:center}}\n.kinfo-title{{font-size:15px;font-weight:700;margin:0 0 10px}}\n.kinfo-row{{display:flex;justify-content:center;gap:10px;font-size:13px;margin:4px 0}}\n.kinfo-key{{opacity:.7;font-weight:600}}\n.kinfo-val{{font-weight:600}}\n.kmedia{{text-align:center}}\n.kmedia-ph{{width:100%;max-width:320px;margin:0 auto 10px;padding:28px;border-radius:12px;background:{a}14;border:1px dashed {a}55;font-size:28px}}\n.kmedia-title{{font-size:15px;font-weight:700;margin:0 0 4px}}\n.kmedia-sub{{font-size:13px;opacity:.85;margin:0}}\n.kmosaic{{display:flex;justify-content:center;margin-bottom:8px}}\n.kmosaic-dot{{width:26px;height:26px;border-radius:50%;background:{a};margin-left:-8px;border:2px solid {a}55}}\n.kpricing{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}}\n.ktier{{background:{a}14;border:1px solid {a}33;border-radius:12px;padding:14px}}\n.kprice-big{{font-size:26px}}\n.kprogress-bar{{width:100%;max-width:420px;height:10px;border-radius:999px;background:{a}22;margin:0 auto 8px;overflow:hidden}}\n.kprogress-fill{{height:100%;background:{a};border-radius:999px}}\n.kprogress-meta{{font-size:12px;opacity:.85;margin:0;text-align:center}}\n.kbanim{{display:block;min-width:0;transform-origin:50% 50%}}\n@keyframes kbPulse{{0%,100%{{transform:scale(1)}}50%{{transform:scale(1.02)}}}}\n@keyframes kbGlow{{0%,100%{{filter:drop-shadow(0 0 0 rgba(0,0,0,0))}}50%{{filter:drop-shadow(0 0 12px {a})}}}}\n@keyframes kbWiggle{{0%,100%{{transform:rotate(0)}}25%{{transform:rotate(-1.2deg)}}75%{{transform:rotate(1.2deg)}}}}\n@keyframes kbBounce{{0%,100%{{transform:translateY(0)}}50%{{transform:translateY(-6px)}}}}\n.kbanim-pulse{{animation:kbPulse 2.4s ease-in-out infinite}}\n.kbanim-glow{{animation:kbGlow 2.8s ease-in-out infinite}}\n.kbanim-wiggle{{animation:kbWiggle 1.8s ease-in-out infinite}}\n.kbanim-bounce{{animation:kbBounce 1.6s ease-in-out infinite}}\n@media (prefers-reduced-motion:reduce){{.kbanim{{animation:none!important}}}}\n"
+.kqr{{display:block;margin:0 auto;width:100%;max-width:200px}}\n.kbc-save{{display:block;width:max-content;margin:14px auto 0;padding:11px 22px;border-radius:999px;background:{a};color:#fff;font-size:14px;font-weight:700;text-decoration:none}}\n.klink{{display:flex;flex-wrap:wrap;align-items:center;gap:12px;width:100%;max-width:100%;min-height:48px;margin:8px 0;padding:14px 18px;border-radius:14px;background:{a}b3;color:#fff;text-align:left}}\n.klink-ico{{font-size:18px;line-height:1;flex:0 0 auto;text-align:center}}\n.klink-ico:empty{{display:none}}\n.klink-label{{font-size:15px;font-weight:700;flex:1 1 auto;word-break:break-word}}\n.klink-desc{{display:block;flex-basis:100%;font-size:12px;font-weight:500;opacity:.9;margin-top:2px}}\n.kavatar{{text-align:center}}\n.kavatar-mono{{width:84px;height:84px;border-radius:50%;margin:0 auto 12px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:800;color:#fff;background:{a};box-shadow:0 0 0 3px {a}55}}\n.ktitle{{text-align:center}}\n.kbadge{{display:inline-block;padding:6px 14px;border-radius:999px;font-size:12px;font-weight:700;background:{a}22;border:1px solid {a}55}}\n.kbtn-ghost{{background:transparent;border:1px solid {a}66;color:inherit}}\n.kdual{{display:flex;flex-direction:column;gap:10px}}\n.kstats{{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}}\n.kstat{{flex:1 1 90px;max-width:180px;text-align:center;padding:12px 8px;background:{a}14;border:1px solid {a}33;border-radius:12px}}\n.kstat-ico{{font-size:18px;display:block;margin-bottom:2px}}\n.kstat-val{{font-size:20px;font-weight:800;display:block}}\n.kstat-label{{font-size:11px;opacity:.8;display:block}}\n.kactiongrid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}}\n.kaction{{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 8px;background:{a}14;border:1px solid {a}33;border-radius:12px}}\n.kaction-ico{{font-size:22px}}\n.kaction-label{{font-size:12px;font-weight:600}}\n.kcardgrid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}}\n.kcard{{background:{a}14;border:1px solid {a}33;border-radius:12px;padding:14px;text-align:left}}\n.kcard-ico{{font-size:22px;display:block;margin-bottom:4px}}\n.kcard-title{{font-size:14px;font-weight:700;margin:0 0 4px}}\n.kcard-desc{{font-size:13px;line-height:1.5;opacity:.85;margin:0}}\n.kcard-price{{display:inline-block;margin-top:8px;font-size:14px;font-weight:800;color:{a}}}\n.kchips{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}}\n.kchip{{font-size:12px;font-weight:600;padding:6px 12px;border-radius:999px;background:{a}1f;border:1px solid {a}40}}\n.ktrust-text{{font-size:12px;text-align:center;opacity:.85;margin:0}}\n.kquote blockquote{{font-size:14px;line-height:1.6;font-style:italic;margin:0;text-align:center}}\n.kreview-head{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;margin-bottom:8px}}\n.kstars{{color:{a};font-weight:800}}\n.kreview-count,.kreview-source{{font-size:12px;opacity:.8}}\n.kreview-quote{{font-size:13px;line-height:1.5;opacity:.85;margin:4px 0;text-align:center}}\n.klist{{display:flex;flex-direction:column;gap:8px}}\n.kitem{{display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.5}}\n.kitem-ico{{flex:0 0 1.2em;text-align:center;color:{a}}}\n.kcountdown{{text-align:center}}\n.kcountdown-label{{font-size:12px;text-transform:uppercase;letter-spacing:.5px;opacity:.8;margin:0 0 4px}}\n.kcountdown-date{{font-size:24px;font-weight:800;margin:0}}\n.kinfo{{text-align:center}}\n.kinfo-title{{font-size:15px;font-weight:700;margin:0 0 10px}}\n.kinfo-row{{display:flex;justify-content:center;gap:10px;font-size:13px;margin:4px 0}}\n.kinfo-key{{opacity:.7;font-weight:600}}\n.kinfo-val{{font-weight:600}}\n.kmedia{{text-align:center}}\n.kmedia-ph{{width:100%;max-width:320px;margin:0 auto 10px;padding:28px;border-radius:12px;background:{a}14;border:1px dashed {a}55;font-size:28px}}\n.kmedia-title{{font-size:15px;font-weight:700;margin:0 0 4px}}\n.kmedia-sub{{font-size:13px;opacity:.85;margin:0}}\n.kmosaic{{display:flex;justify-content:center;margin-bottom:8px}}\n.kmosaic-dot{{width:26px;height:26px;border-radius:50%;background:{a};margin-left:-8px;border:2px solid {a}55}}\n.kpricing{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}}\n.ktier{{background:{a}14;border:1px solid {a}33;border-radius:12px;padding:14px}}\n.kprice-big{{font-size:26px}}\n.kprogress-bar{{width:100%;max-width:420px;height:10px;border-radius:999px;background:{a}22;margin:0 auto 8px;overflow:hidden}}\n.kprogress-fill{{height:100%;background:{a};border-radius:999px}}\n.kprogress-meta{{font-size:12px;opacity:.85;margin:0;text-align:center}}\n.kbanim{{display:block;min-width:0;transform-origin:50% 50%}}\n@keyframes kbPulse{{0%,100%{{transform:scale(1)}}50%{{transform:scale(1.02)}}}}\n@keyframes kbGlow{{0%,100%{{filter:drop-shadow(0 0 0 rgba(0,0,0,0))}}50%{{filter:drop-shadow(0 0 12px {a})}}}}\n@keyframes kbWiggle{{0%,100%{{transform:rotate(0)}}25%{{transform:rotate(-1.2deg)}}75%{{transform:rotate(1.2deg)}}}}\n@keyframes kbBounce{{0%,100%{{transform:translateY(0)}}50%{{transform:translateY(-6px)}}}}\n.kbanim-pulse{{animation:kbPulse 2.4s ease-in-out infinite}}\n.kbanim-glow{{animation:kbGlow 2.8s ease-in-out infinite}}\n.kbanim-wiggle{{animation:kbWiggle 1.8s ease-in-out infinite}}\n.kbanim-bounce{{animation:kbBounce 1.6s ease-in-out infinite}}\n@media (prefers-reduced-motion:reduce){{.kbanim{{animation:none!important}}}}\n"
     )
 }
 
