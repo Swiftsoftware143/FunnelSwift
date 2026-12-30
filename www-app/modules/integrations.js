@@ -779,7 +779,9 @@ var MCP_SPECS=[
   ["set_playbook_enabled","switch one playbook on or off (off stops new enrolments; anyone mid-sequence keeps the rest)"],
   ["list_legal_documents","this workspace's legal library — campaign rules, privacy, terms, affiliate disclosure, GDPR and cookie consent, each with its resolved text and source"],
   ["get_legal_document","one legal document (campaign_rules, privacy_policy, terms_of_service, affiliate_disclosure, gdpr_notice, cookie_consent)"],
-  ["set_legal_document","store one legal document — the account default every surface inherits (campaign pages, email footers, consent wording)"]
+  ["set_legal_document","store one legal document — the account default every surface inherits (campaign pages, email footers, consent wording)"],
+  ["get_home_page","which card kntcrd.com/<username> opens (your home card), your username link and every card's address"],
+  ["set_home_page","pick the card kntcrd.com/<username> opens — a card id, or null to go back to your first card"]
 ];
 var MCP_ENDPOINT='https://app.funnelswift.net/mcp';
 var MCP_CONFIG_TEXT='{\n'

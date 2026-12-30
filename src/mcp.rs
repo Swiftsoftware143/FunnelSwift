@@ -318,6 +318,37 @@ fn spec_page_stats() -> ToolSpec {
     }))
 }
 
+fn spec_get_home_page() -> ToolSpec {
+    ToolSpec::read(
+        "get_home_page",
+        "Read this workspace's HOME PAGE setting: which card kntcrd.com/<username> opens. Returns \
+         { username, home_url, home_card_id, home_card_slug, home_card_url, is_default, cards: \
+         [{id, slug, title, is_home, url}] }. The home card is the owner's pick, default the \
+         workspace's first card. Read-only and workspace-scoped.",
+    )
+    .title("Home page")
+    .schema(json!({ "type": "object", "properties": {}, "additionalProperties": false }))
+}
+
+fn spec_set_home_page() -> ToolSpec {
+    ToolSpec::write(
+        "set_home_page",
+        "Pick the HOME PAGE for this workspace: the card kntcrd.com/<username> sends a visitor to. \
+         Pass card_id (a landing page uuid) to pick one, or null to return to the default (the \
+         workspace's first card). Returns the same shape as get_home_page. Another workspace's \
+         card answers not_found. Audited with the key id.",
+    )
+    .title("Set home page")
+    .idempotent()
+    .schema(json!({
+        "type": "object",
+        "properties": {
+            "card_id": { "type": ["string", "null"], "description": "Landing page uuid to open at kntcrd.com/<username>, or null to restore the default first card" }
+        },
+        "additionalProperties": false
+    }))
+}
+
 fn spec_list_leads() -> ToolSpec {
     ToolSpec::read(
         "list_leads",
@@ -4453,6 +4484,57 @@ pub fn registry(state: AppState) -> Registry {
         })
     };
 
+    // The HOME PAGE setting (David's username model, 2026-12-30): which card kntcrd.com/<username>
+    // opens. The tools run the SAME handlers the REST door mounts, so an MCP caller cannot get a
+    // different answer than an API or console caller.
+    let st = state.clone();
+    let get_home_page = move |ctx: mcp_door::Ctx, args: Value| -> mcp_door::tool::BoxFut {
+        let st = st.clone();
+        Box::pin(async move {
+            refuse_unknown_args("get_home_page", &args, &spec_get_home_page().input_schema)?;
+            let actor = key_actor(&st, &ctx).await?;
+            kinetic_handler::get_home_card(actor.auth, State(st.clone()))
+                .await
+                .map(|Json(v)| v)
+                .map_err(tool_err)
+        })
+    };
+
+    let st = state.clone();
+    let set_home_page = move |ctx: mcp_door::Ctx, args: Value| -> mcp_door::tool::BoxFut {
+        let st = st.clone();
+        Box::pin(async move {
+            let actor = key_actor(&st, &ctx).await?;
+            let KeyActor {
+                auth,
+                key_id,
+                tenant,
+            } = actor;
+            let out = match refuse_unknown_args(
+                "set_home_page",
+                &args,
+                &spec_set_home_page().input_schema,
+            ) {
+                Err(e) => Err(e),
+                Ok(()) => kinetic_handler::set_home_card(auth, State(st.clone()), Json(args))
+                    .await
+                    .map(|Json(v)| v)
+                    .map_err(tool_err),
+            };
+            audit_write(
+                &st,
+                tenant,
+                key_id,
+                "home_page.set",
+                "kinetic_card",
+                out.as_ref().ok().and_then(id_of),
+                &out,
+            )
+            .await;
+            out
+        })
+    };
+
     Registry::new()
         .with_fn(spec_list_funnels(), list_funnels)
         .with_fn(spec_list_pages(), list_pages)
@@ -4528,11 +4610,14 @@ pub fn registry(state: AppState) -> Registry {
         .with_fn(spec_list_legal_documents(), list_legal_documents)
         .with_fn(spec_get_legal_document(), get_legal_document)
         .with_fn(spec_set_legal_document(), set_legal_document)
+        // The home page (kntcrd.com/<username>) setting — David's username model, 2026-12-30.
+        .with_fn(spec_get_home_page(), get_home_page)
+        .with_fn(spec_set_home_page(), set_home_page)
 }
 
 /// The tool names, in registration order. The console's MCP screen must print exactly these, and
 /// `src/mcp_guard.rs` fails the build's tests when the two drift.
-pub const TOOL_NAMES: [&str; 69] = [
+pub const TOOL_NAMES: [&str; 71] = [
     "list_funnels",
     "list_pages",
     "get_page",
@@ -4602,6 +4687,8 @@ pub const TOOL_NAMES: [&str; 69] = [
     "list_legal_documents",
     "get_legal_document",
     "set_legal_document",
+    "get_home_page",
+    "set_home_page",
 ];
 
 /// Build the door ONCE. A bad registry (missing description, duplicate name, non-object schema)
