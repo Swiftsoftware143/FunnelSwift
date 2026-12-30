@@ -9,13 +9,11 @@
   "md5": "85e828d37bfc0b1929587dce934f9512",
   "build": "85e828d3",
   "live_routes": [
-    "https://funnelswift.net/funnelswift.apk",
-    "https://funnelswift.net/funnelswift-85e828d3.apk"
+    "https://funnelswift.net/funnelswift.apk"
   ],
-  "mirrors_byte_identical": true,
-  "naming": "funnelswift-<md5[0:8]>.apk is the immutable versioned mirror; funnelswift.apk is the stable alias (same bytes)",
+  "naming": "funnelswift.apk is the ONE served download file; no versioned mirrors are kept (funnelswift-<md5[0:8]>.apk was retired as clutter, David 2026-12-30)",
   "binary_in_git": false,
-  "binary_location": "/opt/swift/nginx/www/funnelswift/{funnelswift.apk,funnelswift-85e828d3.apk} (served by nginx)",
+  "binary_location": "/opt/swift/nginx/www/funnelswift/funnelswift.apk (served by nginx)",
   "guard_class": "ARTIFACT-MIRROR",
   "why_not_in_git": "110 MB served-only binary: guard class ARTIFACT-MIRROR. This record is the tracked provenance; the bytes stay out of both repos.",
   "recorded_by": "scripts/sync-apk-manifest.py",
