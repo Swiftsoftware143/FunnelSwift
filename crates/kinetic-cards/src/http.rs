@@ -373,6 +373,7 @@ impl<H: KineticHost> Kinetic<H> {
             tap_url: (!card.id.is_empty()).then(|| format!("{path}/tap")),
             web_fonts: true,
             palette: None,
+            og_image_fallbacks: Vec::new(),
         }
     }
 

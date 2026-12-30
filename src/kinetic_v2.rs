@@ -734,6 +734,49 @@ pub async fn render_v2(
     if !canonical.trim().is_empty() {
         opts.page_url = Some(canonical.to_string());
     }
+    // Link-preview image (kanban t_94bee226 + t_d8d5aa4b): the crate builds the card's own part of
+    // the chain (share image → first photo block → cover → avatar → logo) and resolves every
+    // candidate, including a root-relative path, on `opts.page_url`'s origin. The host adds the two
+    // values the crate cannot know: the workspace's site social image, then the AUTO-GENERATED
+    // card-preview picture — drawn from the card's own title, colours and profile picture, so a v2
+    // card with no image anywhere still previews as itself (never FunnelSwift's marketing art).
+    let v2_tenant: Option<Uuid> = r.try_get("tenant_id").ok();
+    let v2_site_og: String = match v2_tenant {
+        Some(tid) => sqlx::query_scalar::<_, Value>(
+            "SELECT value FROM tenant_settings WHERE tenant_id = $1 AND key = 'site_meta'",
+        )
+        .bind(tid)
+        .fetch_optional(&k.host().state.pool)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|v| {
+            v.get("og_image")
+                .and_then(|x| x.as_str())
+                .map(|s| s.trim().to_string())
+        })
+        .unwrap_or_default(),
+        None => String::new(),
+    };
+    let v2_stamp = r
+        .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("updated_at")
+        .ok()
+        .flatten()
+        .map(|d| d.timestamp())
+        .unwrap_or(0);
+    let v2_preview = match v2_tenant {
+        Some(tid) => format!(
+            "/api/v1/public/card-preview/{}.png?t={}&v={}",
+            card.slug, tid, v2_stamp
+        ),
+        None => String::new(),
+    };
+    let v2_has_logo: bool = r.try_get::<bool, _>("has_logo").unwrap_or(false);
+    let v2_account_logo = match v2_tenant {
+        Some(tid) if v2_has_logo => format!("/api/v1/branding/logo/{tid}"),
+        _ => String::new(),
+    };
+    opts.og_image_fallbacks = vec![v2_account_logo, v2_site_og, v2_preview];
     opts.incoming_utm = kinetic_cards::http::utm_from(q);
     opts.age_ok = q.get("age_ok").map(|v| v == "1").unwrap_or(false);
     if !embed {

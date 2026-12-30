@@ -231,33 +231,8 @@ fn meta_summary(raw: &str, max_chars: usize) -> String {
     }
 }
 
-/// The scheme://host of a canonical URL, for resolving a relative share-image path the editor
-/// stores (e.g. `/api/v1/public/block-image/<id>` or `/api/v1/branding/logo/<tenant>`) into the
-/// absolute URL a crawler can fetch on the SAME origin that serves the page.
-fn origin_of(url: &str) -> String {
-    for scheme in ["https://", "http://"] {
-        if let Some(rest) = url.strip_prefix(scheme) {
-            let host = rest.split('/').next().unwrap_or("kntcrd.com");
-            return format!("{scheme}{host}");
-        }
-    }
-    url.to_string()
-}
-
-/// A share-image value (per-page `seo_image` or the account logo path) may be absolute, scheme-less,
-/// or a root-relative app path. Turn a relative path into an absolute URL against the card's own
-/// canonical origin; leave an already-absolute or scheme-less URL untouched.
-fn absolute_share_url(origin: &str, path: &str) -> String {
-    let p = path.trim();
-    if p.starts_with("http://") || p.starts_with("https://") || p.starts_with("//") || p.is_empty()
-    {
-        p.to_string()
-    } else if p.starts_with('/') {
-        format!("{origin}{p}")
-    } else {
-        p.to_string()
-    }
-}
+// The scheme://host of a canonical URL now lives in the crate (`kinetic_cards::render::origin_of`),
+// beside the ONE share-image chain (`pick_share_image`) both renderers call — kanban t_d8d5aa4b.
 
 /// The product domain every workspace's own address lives on (David, 2026-12-09 — kanban
 /// t_25c4a0d0): `<label>.funnelswift.net` is the ONE front door a new account must choose at
@@ -4667,7 +4642,7 @@ async fn render_card_inner(
     //   6. an AUTO-GENERATED preview of the card itself (`/api/v1/public/card-preview/<slug>.png`) —
     //      a 1200x630 picture drawn from the card's own title, colours and profile picture, so a
     //      card with no image anywhere STILL previews as itself. Never FunnelSwift's marketing art.
-    let canonical_origin = origin_of(&canonical_with_username(
+    let canonical_origin = kinetic_cards::render::origin_of(&canonical_with_username(
         &host,
         prefix,
         &slug,
@@ -4695,21 +4670,25 @@ async fn render_card_inner(
         ),
         None => String::new(),
     };
-    let share_image: Option<String> = [
-        raw_seo_image.trim(),
-        page_photo.as_deref().unwrap_or(""),
-        raw_avatar.trim(),
-        account_logo.as_str(),
-        tenant_site_meta
-            .get("og_image")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim(),
-        generated_preview.as_str(),
-    ]
-    .into_iter()
-    .find(|s| !s.is_empty())
-    .map(|s| absolute_share_url(&canonical_origin, s));
+    // The chain itself lives in ONE helper — `kinetic_cards::render::pick_share_image` — so the
+    // legacy renderer (here) and the v2 crate renderer (`render.rs::share_image_for`) cannot
+    // drift; kanban t_d8d5aa4b. Order: share image → page photo → avatar → account logo → site
+    // social image → generated preview, each resolved on the card's canonical origin.
+    let share_image: Option<String> = kinetic_cards::render::pick_share_image(
+        &canonical_origin,
+        &[
+            raw_seo_image.trim(),
+            page_photo.as_deref().unwrap_or(""),
+            raw_avatar.trim(),
+            account_logo.as_str(),
+            tenant_site_meta
+                .get("og_image")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim(),
+            generated_preview.as_str(),
+        ],
+    );
     // NO PRODUCT MARKETING ARTWORK AS A FALLBACK (David, 2026-12-28: "FunnelSwift's marketing page
     // shows up whenever someone's kinetic card or biolink is displayed"). The old fallback bound
     // funnelswift.net/assets/og-funnelswift-card.png on every card that had no image of its own.

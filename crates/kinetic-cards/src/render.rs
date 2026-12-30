@@ -81,6 +81,13 @@ pub struct RenderOptions {
     /// The account's brand palette (2-3 hex colours). Fills every colour the card doesn't set,
     /// unless the card has `ignore_palette`. `None` = no palette.
     pub palette: Option<Vec<String>>,
+    /// Link-preview image candidates the HOST knows and the crate cannot: the workspace's site
+    /// social image (`site_meta.og_image`), then the auto-generated card-preview URL
+    /// (`/api/v1/public/card-preview/<slug>.png?t=…&v=…`). Tried in order AFTER the card's own
+    /// pictures (share image → first photo block → cover → avatar → logo) by `pick_share_image`,
+    /// so a card with no picture of its own still previews as itself. Raw values: a root-relative
+    /// path is resolved against the origin of `page_url`.
+    pub og_image_fallbacks: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -112,6 +119,7 @@ impl Default for RenderOptions {
         RenderOptions {
             assets: Assets::Inline,
             palette: None,
+            og_image_fallbacks: Vec::new(),
             page_url: None,
             vcard_url: "contact.vcf".into(),
             lead_url: "lead".into(),
@@ -321,6 +329,89 @@ fn guess_icon(u: &str) -> Icon {
 
 // -------------------------------------------------------------- page
 
+/// Scheme + host of a public page URL, e.g. `https://kntcrd.com/<user>/<slug>` →
+/// `https://kntcrd.com`. Anything that isn't an absolute http(s) URL comes back unchanged.
+pub fn origin_of(url: &str) -> String {
+    for scheme in ["https://", "http://"] {
+        if let Some(rest) = url.strip_prefix(scheme) {
+            let host = rest.split('/').next().unwrap_or("kntcrd.com");
+            return format!("{scheme}{host}");
+        }
+    }
+    url.to_string()
+}
+
+/// Turn one raw share-image value into a URL a social crawler can fetch, on the card's own
+/// canonical `origin`: an absolute `http(s)` URL is kept as-is, a protocol-relative `//host/…`
+/// gets the origin's scheme, and a root-relative path (`/api/v1/public/block-image/<id>` — what
+/// the editor stores) is joined to `origin`. Empty ⇒ `None`.
+pub fn absolute_share_url(origin: &str, raw: &str) -> Option<String> {
+    let p = raw.trim();
+    if p.is_empty() {
+        return None;
+    }
+    if p.starts_with("https://") || p.starts_with("http://") {
+        Some(p.to_string())
+    } else if let Some(rest) = p.strip_prefix("//") {
+        let scheme = origin.split("://").next().filter(|s| *s == "http" || *s == "https").unwrap_or("https");
+        Some(format!("{scheme}://{rest}"))
+    } else if p.starts_with('/') {
+        Some(format!("{origin}{p}"))
+    } else {
+        Some(p.to_string())
+    }
+}
+
+/// THE link-preview image chain (kanban t_94bee226 + t_d8d5aa4b), shared by the legacy block
+/// renderer and the v2 crate renderer so the two cannot drift: the first non-empty candidate
+/// wins, resolved to an absolute URL on the card's canonical `origin`. Candidates are in
+/// priority order — the owner's share image, the first page photo, the profile picture, the
+/// logo, the workspace's site social image, then the generated card-preview picture.
+pub fn pick_share_image(origin: &str, candidates: &[&str]) -> Option<String> {
+    candidates
+        .iter()
+        .map(|s| s.trim())
+        .find(|s| !s.is_empty())
+        .and_then(|s| absolute_share_url(origin, s))
+}
+
+/// The first photo the card's own BLOCKS carry — the v2 twin of the legacy
+/// `card_blocks::share_image` (a gallery photo, a person's photo, a product image, a logo
+/// image), in the order the blocks appear.
+pub fn block_photo(c: &CardContent) -> Option<&str> {
+    fn non_empty(u: &str) -> Option<&str> {
+        (!u.trim().is_empty()).then_some(u)
+    }
+    for b in &c.blocks {
+        let found = match b {
+            Block::Gallery(x) => x.items.iter().find_map(|i| non_empty(&i.url)),
+            Block::People(x) => x.items.iter().find_map(|p| p.photo.as_deref().and_then(non_empty)),
+            Block::Products(x) => x.items.iter().find_map(|p| p.image.as_deref().and_then(non_empty)),
+            Block::Logos(x) => x.items.iter().find_map(|i| non_empty(&i.url)),
+            _ => None,
+        };
+        if let Some(u) = found {
+            return Some(u);
+        }
+    }
+    None
+}
+
+/// The link-preview image for this card, resolved on the origin of `page_url` (the canonical
+/// address the host passed in). Chain: share image → first photo block → cover → avatar → logo
+/// → host fallbacks (site social image, generated card-preview URL).
+pub fn share_image_for(c: &CardContent, o: &RenderOptions) -> Option<String> {
+    let origin = o.page_url.as_deref().map(origin_of).unwrap_or_default();
+    let mut cands: Vec<&str> = Vec::new();
+    cands.extend(c.share.image_url.as_deref());
+    cands.extend(block_photo(c));
+    cands.extend(c.header.cover_url.as_deref());
+    cands.extend(c.header.avatar_url.as_deref());
+    cands.extend(c.header.logo_url.as_deref());
+    cands.extend(o.og_image_fallbacks.iter().map(String::as_str));
+    pick_share_image(&origin, &cands)
+}
+
 /// Renders the public page for one card. Content should have passed `validate`; rendering is
 /// still safe if it hasn't (everything is escaped and only safe links reach an `href`).
 pub fn render_page(c: &CardContent, o: &RenderOptions) -> String {
@@ -351,11 +442,7 @@ pub fn render_page(c: &CardContent, o: &RenderOptions) -> String {
     };
     let title = c.share.title.clone().unwrap_or(title);
     let desc = c.share.description.clone().or_else(|| c.header.tagline.clone()).or_else(|| c.header.about.clone()).unwrap_or_default();
-    let og_img = [&c.share.image_url, &c.header.cover_url, &c.header.avatar_url, &c.header.logo_url]
-        .into_iter()
-        .flatten()
-        .find(|u| u.starts_with("https://"))
-        .cloned();
+    let og_img = share_image_for(c, o);
 
     let _ = write!(
         h,
@@ -371,8 +458,9 @@ pub fn render_page(c: &CardContent, o: &RenderOptions) -> String {
     if let Some(u) = &o.page_url {
         let _ = writeln!(h, "<link rel=\"canonical\" href=\"{0}\">\n<meta property=\"og:url\" content=\"{0}\">", href(u));
     }
-    if let Some(u) = og_img {
-        let _ = writeln!(h, "<meta property=\"og:image\" content=\"{}\">\n<meta name=\"twitter:card\" content=\"summary_large_image\">", href(&u));
+    let _ = writeln!(h, "<meta name=\"twitter:card\" content=\"summary_large_image\">");
+    if let Some(u) = &og_img {
+        let _ = writeln!(h, "<meta property=\"og:image\" content=\"{0}\">\n<meta name=\"twitter:image\" content=\"{0}\">", href(u));
     }
     let t_tok = theme.tokens();
     let _ = writeln!(h, "<meta name=\"theme-color\" content=\"{}\">", t_tok.bg_top);
