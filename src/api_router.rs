@@ -18,7 +18,7 @@ use crate::handlers::{
     affiliate_onboarding_handler, affiliate_payout_handler, affiliate_portal_handler,
     affiliate_product_handler, affiliate_rate_band_handler, affiliate_referral_handler,
     affiliate_report_handler, affiliate_tracking_handler, api_keys, block_image_handler,
-    branding_handler, bulk_handler, campaigns_handler, checkout_handler,
+    branding_handler, bulk_handler, campaigns_handler, card_preview_handler, checkout_handler,
     coreswift_integration_handler, coreswift_push, cross_app_webhook_handler, dashboard_handler,
     destinations_handler, email_template_handler, funnel_handler, incentiveswift_handler,
     insight_handler, invoice_handler, kinetic_handler, lead_handler, legal_library, linkedin,
@@ -212,6 +212,14 @@ pub fn create_router(
         .route(
             "/api/v1/public/block-image/:id",
             get(block_image_handler::serve),
+        )
+        // A card's auto-generated link-preview picture (kanban t_94bee226): the og:image a card
+        // with no picture of its own gets, drawn from its own title, colours and profile picture.
+        // Public for the same reason the block image is — a social crawler carries no credential,
+        // and the only bytes it returns are drawn from a card that is already published.
+        .route(
+            "/api/v1/public/card-preview/:slug",
+            get(card_preview_handler::serve),
         )
         .route("/funnel/:slug", get(funnel_handler::render_funnel))
         // The public opt-in form ON that page. A served surface like `/k/:slug/lead`, so it sits

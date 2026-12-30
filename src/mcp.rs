@@ -901,13 +901,13 @@ pub(crate) const PAGE_BLOCK_KEYS: [&str; 3] = ["layout_blocks", "blocks", "socia
 fn page_write_properties() -> Value {
     json!({
         "title": { "type": "string", "description": "Required. The page's name; the address is derived from it when `slug` is omitted." },
-        "slug": { "type": "string", "description": "Public address (`/k/<slug>`); made unique inside this workspace when taken." },
+        "slug": { "type": "string", "description": "Public address (`kntcrd.com/<username>/<slug>`); made unique inside this workspace when taken." },
         "bio": { "type": "string" },
         "tagline": { "type": "string" },
         "meta_description": { "type": "string", "description": "The one-line summary a link preview shows." },
         "seo_title": { "type": "string", "description": "Per-page search title (<= ~60 chars). Empty falls back to the page title." },
         "seo_description": { "type": "string", "description": "Per-page search description (<= ~160 chars). Empty falls back to the page's own content." },
-        "seo_image": { "type": "string", "description": "Per-page share image (og:image). Absolute URL or app-relative path; empty falls back to the page image, then the account logo, then the platform default." },
+        "seo_image": { "type": "string", "description": "Per-page share image (og:image) — always wins when set. Absolute URL or app-relative path. Empty falls back to the page's own photo (hero/image block), then the profile picture, the account logo, the site social image, then an auto-generated preview picture of the card." },
         "seo_noindex": { "type": "boolean", "description": "Hide this page from search engines (robots noindex + removed from the sitemap)." },
         "seo_keywords": { "type": "string", "description": "Optional, low-weight keywords. Never auto-stuffed." },
         "avatar_url": { "type": "string" },
@@ -981,7 +981,7 @@ fn page_update_properties() -> Value {
 fn spec_create_page() -> ToolSpec {
     ToolSpec::write(
         "create_page",
-        "Create a landing page (a kinetic card, public at /k/<slug>) in this workspace. `title` is \
+        "Create a landing page (a kinetic card, public at kntcrd.com/<username>/<slug>) in this workspace. `title` is \
          required; the slug is derived from it (or from `slug`) and made unique. Send `layout_blocks` \
          to give the page its content — link lists, buttons, a hero, a lead form, socials — and the \
          answer carries how many blocks were stored. Omitted, the page is created EMPTY, with no \
@@ -1660,7 +1660,7 @@ fn spec_create_card() -> ToolSpec {
     ToolSpec::write(
         "create_card",
         "Create a Kinetic Card in this workspace (same handler as `create_page`; public at \
-         /k/<slug>). `title` is required; the slug is derived from it (or from `slug`) and made \
+         kntcrd.com/<username>/<slug>). `title` is required; the slug is derived from it (or from `slug`) and made \
          unique. Send `layout_blocks` for its content — link lists, buttons, a hero, a lead form, \
          socials. Omitted, the card is created EMPTY: a card waiting to be finished, not a broken \
          one. Colours, `theme_slug`, `template_type` and the six social URLs are optional. The \

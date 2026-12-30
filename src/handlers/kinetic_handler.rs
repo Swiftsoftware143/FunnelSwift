@@ -2471,7 +2471,7 @@ pub async fn set_subdomain(
         "url": format!("https://kntcrd.com/{val}"),
         "home_url": format!("https://kntcrd.com/{val}"),
         "cards_base": format!("https://kntcrd.com/{val}/"),
-        "workspace_url": format!("https://{}.{}", val, PRODUCT_DOMAIN),
+        "workspace_url": format!("https://kntcrd.com/{val}"),
         "card_domain_url": format!("https://{val}.kntcrd.com"),
         "previous": previous.filter(|p| *p != val),
         "retired_for_months": 12,
@@ -2501,7 +2501,7 @@ pub async fn check_subdomain_availability(
             "username": val,
             "url": format!("https://kntcrd.com/{val}"),
             "home_url": format!("https://kntcrd.com/{val}"),
-            "workspace_url": format!("https://{}.{}", val, PRODUCT_DOMAIN)
+            "workspace_url": format!("https://kntcrd.com/{val}")
         }))),
         // "Not available" is an ANSWER, not a server fault: 200 with the sentence, so a live-preview
         // field can render it as it types instead of treating every keystroke as an error.
@@ -2805,13 +2805,13 @@ pub async fn get_address(auth: AuthUser, State(state): State<AppState>) -> AppRe
         "url": if subdomain.is_empty() { Value::Null } else { json!(format!("https://kntcrd.com/{subdomain}")) },
         "home_url": if subdomain.is_empty() { Value::Null } else { json!(format!("https://kntcrd.com/{subdomain}")) },
         "cards_base": if subdomain.is_empty() { Value::Null } else { json!(format!("https://kntcrd.com/{subdomain}/")) },
-        "workspace_url": if subdomain.is_empty() { Value::Null } else { json!(format!("https://{}.{}", subdomain, PRODUCT_DOMAIN)) },
+        "workspace_url": if subdomain.is_empty() { Value::Null } else { json!(format!("https://kntcrd.com/{subdomain}")) },
         "card_domain_url": if subdomain.is_empty() { Value::Null } else { json!(format!("https://{subdomain}.kntcrd.com")) },
         "home_card_slug": home_slug,
         "cards": card_list,
         "is_set": !subdomain.is_empty(),
         "suggested": suggested,
-        "product_domain": PRODUCT_DOMAIN,
+        "product_domain": "kntcrd.com",
         "custom_domain": if custom.is_empty() { Value::Null } else { json!(custom) },
         "custom_domain_status": custom_status,
         "custom_domain_checked_at": get("custom_domain_checked_at"),
@@ -3594,7 +3594,7 @@ async fn render_card_inner(
                     .unwrap_or_default()
             })
             .unwrap_or_default();
-        if let Some(resp) = crate::kinetic_v2::render_v2(&r, &query, &headers).await {
+        if let Some(resp) = crate::kinetic_v2::render_v2(&r, &query, &headers, &canonical).await {
             return resp;
         }
     }
@@ -4200,7 +4200,8 @@ async fn render_card_inner(
         .unwrap_or(None)
         .unwrap_or_default();
     // The share-image fallback chain's page image (the card's avatar) and account logo, for
-    // seo_image -> page image -> account logo -> tenant og_image -> platform default.
+    // seo_image -> page photo -> page image -> account logo -> tenant og_image -> generated preview
+    // (see the chain where og:image is built below).
     let raw_avatar = r
         .try_get::<Option<String>, _>("avatar_url")
         .unwrap_or(None)
@@ -4344,14 +4345,48 @@ async fn render_card_inner(
     // Share-image fallback chain, resolved against the page's own canonical origin so a relative
     // path (the editor stores `/api/v1/public/block-image/<id>`) becomes an absolute URL a crawler
     // can fetch on the SAME origin that serves the page.
+    //
+    // THE CHAIN (kanban t_94bee226, David 2026-12-30: "they should be able to show their own
+    // image"):
+    //   1. the owner's "Share image" (`seo_image`) — ALWAYS wins;
+    //   2. the page's own photo — the first image / hero block the card carries (`card_blocks::share_image`);
+    //   3. the card's profile picture (`avatar_url`);
+    //   4. the account logo;
+    //   5. the workspace's site social image (`site_meta.og_image`);
+    //   6. an AUTO-GENERATED preview of the card itself (`/api/v1/public/card-preview/<slug>.png`) —
+    //      a 1200x630 picture drawn from the card's own title, colours and profile picture, so a
+    //      card with no image anywhere STILL previews as itself. Never FunnelSwift's marketing art.
     let canonical_origin = origin_of(&canonical_with_username(
         &host,
         prefix,
         &slug,
         owner_username.as_deref(),
     ));
+    let page_photo = crate::card_blocks::share_image(&layout_blocks);
+    // `?t=` names the workspace (a card slug is unique inside a workspace only — measured: `david`
+    // exists in five); `?v=` is the card's save stamp, so a saved change is a NEW og:image URL that
+    // the social networks re-scrape instead of keeping the old picture.
+    let card_slug = r
+        .try_get::<String, _>("slug")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| slug.clone());
+    let preview_stamp = r
+        .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("updated_at")
+        .ok()
+        .flatten()
+        .map(|d| d.timestamp())
+        .unwrap_or(0);
+    let generated_preview = match tenant_id {
+        Some(tid) => format!(
+            "/api/v1/public/card-preview/{}.png?t={}&v={}",
+            card_slug, tid, preview_stamp
+        ),
+        None => String::new(),
+    };
     let share_image: Option<String> = [
         raw_seo_image.trim(),
+        page_photo.as_deref().unwrap_or(""),
         raw_avatar.trim(),
         account_logo.as_str(),
         tenant_site_meta
@@ -4359,15 +4394,17 @@ async fn render_card_inner(
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .trim(),
+        generated_preview.as_str(),
     ]
     .into_iter()
     .find(|s| !s.is_empty())
     .map(|s| absolute_share_url(&canonical_origin, s));
     // NO PRODUCT MARKETING ARTWORK AS A FALLBACK (David, 2026-12-28: "FunnelSwift's marketing page
-    // shows up whenever someone's kinetic card or biolink is displayed"). This used to bind
-    // funnelswift.net/assets/og-funnelswift-card.png whenever a card had no image of its own, so
-    // every shared customer card previewed as an advert for FunnelSwift. A page with no image of
-    // its own now ships NO og:image at all.
+    // shows up whenever someone's kinetic card or biolink is displayed"). The old fallback bound
+    // funnelswift.net/assets/og-funnelswift-card.png on every card that had no image of its own.
+    // That advert is gone for good: the last link in the chain is now the card's OWN generated
+    // preview (step 6 above), and a card with no workspace at all ships no og:image rather than
+    // somebody else's artwork.
     let og_image_html = match share_image {
         Some(img) => format!(
             "<meta property=\"og:image\" content=\"{img}\">\n<meta name=\"twitter:image\" content=\"{img}\">\n"
@@ -4520,7 +4557,7 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 {custom_body}
 </main>
 <script>
-(function(){{try{{var c="{card_id_tracker}";if(!c||c.length<10)return;var a="https://funnelswift.net";var u=navigator.userAgent||"";if(/bot|crawler|spider/i.test(u))return;var s=(function(){{try{{var k="fs_sid",v=sessionStorage.getItem(k);if(!v){{v=Date.now().toString(36)+Math.random().toString(36).slice(2,10);sessionStorage.setItem(k,v)}}return v}}catch(e){{return""}}}})();function t(e,x){{var b={{event_type:e||"view",session_id:s.substring(0,64),user_agent:u.substring(0,500),referrer_url:document.referrer||"",device_type:screen.width<768?"mobile":screen.width<1024?"tablet":"desktop",screen_size:(screen.width||0)+"x"+(screen.height||0)}};var p=new URLSearchParams(location.search);["utm_source","utm_medium","utm_campaign","utm_content","utm_term"].forEach(function(k){{var v=p.get(k);if(v)b[k]=v}});if(x)Object.assign(b,x);try{{if(window.fetch){{fetch(a+"/card/"+c+"/track",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(b),keepalive:!0}});return}}}}catch(e){{}}var r=new XMLHttpRequest();r.open("POST",a+"/card/"+c+"/track",!0);r.setRequestHeader("Content-Type","application/json");r.send(JSON.stringify(b))}}setTimeout(function(){{t("view")}},100);var lv=0;document.addEventListener("visibilitychange",function(){{if(document.visibilityState==="hidden"&&!lv){{lv=1;t("leave")}}}});document.querySelectorAll("a[href]").forEach(function(e){{e.addEventListener("click",function(){{t("click",{{click_label:(e.textContent||"").trim().substring(0,100),click_url:e.getAttribute("href")||""}})}})}})}}catch(e){{}}}})();
+(function(){{try{{var c="{card_id_tracker}";if(!c||c.length<10)return;var a="";var u=navigator.userAgent||"";if(/bot|crawler|spider/i.test(u))return;var s=(function(){{try{{var k="fs_sid",v=sessionStorage.getItem(k);if(!v){{v=Date.now().toString(36)+Math.random().toString(36).slice(2,10);sessionStorage.setItem(k,v)}}return v}}catch(e){{return""}}}})();function t(e,x){{var b={{event_type:e||"view",session_id:s.substring(0,64),user_agent:u.substring(0,500),referrer_url:document.referrer||"",device_type:screen.width<768?"mobile":screen.width<1024?"tablet":"desktop",screen_size:(screen.width||0)+"x"+(screen.height||0)}};var p=new URLSearchParams(location.search);["utm_source","utm_medium","utm_campaign","utm_content","utm_term"].forEach(function(k){{var v=p.get(k);if(v)b[k]=v}});if(x)Object.assign(b,x);try{{if(window.fetch){{fetch(a+"/card/"+c+"/track",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(b),keepalive:!0}});return}}}}catch(e){{}}var r=new XMLHttpRequest();r.open("POST",a+"/card/"+c+"/track",!0);r.setRequestHeader("Content-Type","application/json");r.send(JSON.stringify(b))}}setTimeout(function(){{t("view")}},100);var lv=0;document.addEventListener("visibilitychange",function(){{if(document.visibilityState==="hidden"&&!lv){{lv=1;t("leave")}}}});document.querySelectorAll("a[href]").forEach(function(e){{e.addEventListener("click",function(){{t("click",{{click_label:(e.textContent||"").trim().substring(0,100),click_url:e.getAttribute("href")||""}})}})}})}}catch(e){{}}}})();
 </script>{blocks_script}
 <footer style="display:flex;flex-direction:column;align-items:center;width:100%">{ada_badge_html}{legal_footer}{cookie_banner}{branding_html}{ada_toolbar_html}{custom_footer}</footer>
 </body>

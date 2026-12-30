@@ -25,6 +25,8 @@ pub mod branding_handler;
 pub mod bulk_handler;
 pub mod campaigns_handler;
 pub mod card_analytics_handler;
+// The auto-generated link-preview picture a card with no image of its own gets (t_94bee226).
+pub mod card_preview_handler;
 pub mod checkout_handler;
 pub mod coreswift_integration_handler;
 pub mod coreswift_push;

@@ -188,6 +188,7 @@
       <a href="#kinetic-overview" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🃏</span> Overview</a>
       <a href="#kinetic-templates" class="nav-item" onclick="closeMobile()"><span class="nav-icon">📐</span> Templates</a>
       <a href="#kinetic-motion" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🎞️</span> Motion</a>
+      <a href="#share-preview" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🖼️</span> Share preview</a>
       <a href="#kinetic-minifunnel" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🎯</span> Micro Page</a>
       <a href="#kinetic-analytics" class="nav-item" onclick="closeMobile()"><span class="nav-icon">📈</span> Analytics</a>
       <a href="#kinetic-qr" class="nav-item" onclick="closeMobile()"><span class="nav-icon">📱</span> QR Codes</a>
@@ -414,6 +415,17 @@
         <li><strong>Set Your Slug</strong><p>Give your card a unique slug (e.g. "my-link"). It is served at <code>https://kntcrd.com/YOUR-USERNAME/my-link</code> (your username is claimed at signup and can be changed under Your username &amp; link).</p></li>
         <li><strong>Save &amp; Share</strong><p>Save the card. Share the URL, print a QR code, or embed it anywhere. The card is live immediately.</p></li>
       </ol>
+
+      <h3 id="share-preview">Share image &amp; link previews</h3>
+      <p>When someone pastes your card link into Facebook, X, iMessage, WhatsApp, LinkedIn or a text message, the app shows a small preview: a picture, a title and a line of text. The picture comes from the first thing your card has, in this order:</p>
+      <ol>
+        <li><strong>Your Share image.</strong> Open the card, go to the <strong>Search</strong> tab and upload a picture (or paste a link) in <strong>Share image</strong> — the field says it is <em>used when this link is shared</em>. This one always wins.</li>
+        <li><strong>The photo on your page.</strong> The first picture your blocks carry: a hero photo, an Image block, a portrait block, or a business card photo.</li>
+        <li><strong>Your profile picture</strong> (Profile screen), then <strong>your logo</strong> (Email Branding), then the site's Open Graph image (SEO).</li>
+        <li><strong>An automatic picture of the page.</strong> When none of the above is set, a 1200 × 630 preview is drawn from the card itself: its title, one line of text, its own colours, and its profile picture (or the first letter of the title). It is served at <code>/api/v1/public/card-preview/&lt;your-card-slug&gt;.png</code> on your card's own address and used as the page's <code>og:image</code>.</li>
+      </ol>
+      <p>FunnelSwift's own marketing picture is never used as the fallback — a card only ever previews as itself.</p>
+      <p><strong>Social apps remember the last preview they showed.</strong> After you change a Share image (or a title or colour), paste the link into the <a href="https://developers.facebook.com/tools/debug/" target="_blank" rel="noopener">Facebook Sharing Debugger</a> and press <em>Scrape Again</em> to see the new picture. Saving the card gives the automatic preview a new address, so it refreshes on its own.</p>
 
       <h3>Layout Blocks</h3>
       <p>Each Kinetic card is composed of layout blocks that you arrange yourself. Open a card, go to the <strong>Blocks</strong> tab and use <strong>Add element</strong>: it lists every block the page can draw, grouped as <em>Identity, Capture, Content, Offer, Trust, Contact</em> and <em>Extras</em>, each with a one-line description. Adding one appends it with sensible defaults, and its fields appear right on the block. The <strong>Block preview</strong> beside the editor is drawn by the same code that renders your public page — so you see a block change before it is public.</p>
@@ -1225,7 +1237,7 @@ window.FunnelSwiftConfig = {
       </div>
       <div class="faq-item">
         <button class="faq-q" onclick="this.nextElementSibling.classList.toggle('open')">Can I use my own domain for Kinetic Cards?</button>
-        <div class="faq-a">Yes — on paid plans, you can configure a custom domain. Cards are served from your domain instead of funnelswift.net/k/your-slug.</div>
+        <div class="faq-a">Yes — on paid plans, you can configure a custom domain. Cards are served from your domain instead of <code>kntcrd.com/YOUR-USERNAME/YOUR-CARD-SLUG</code>.</div>
       </div>
       <div class="faq-item">
         <button class="faq-q" onclick="this.nextElementSibling.classList.toggle('open')">What's a Micro Page for?</button>

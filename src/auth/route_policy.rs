@@ -311,6 +311,10 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // picture read is: an `<img src>` cannot carry a bearer token, the id is an unguessable uuid,
     // and the route returns only a picture its owner already published on a public page.
     "/api/v1/public/block-image/:id",
+    // A card's auto-generated link-preview picture (kanban t_94bee226). Public for the same reason
+    // the block image is: a social crawler fetches an og:image with no credential, and the only
+    // bytes the route returns are drawn from a card that is already published (archived cards 404).
+    "/api/v1/public/card-preview/:slug",
     // --- inbound webhooks (their own signature / shared key is the credential) --
     // The fleet's sibling apps (WorkflowSwift, ADASwift, missedcallrespondr) post conversions here
     // and carry no JWT; the handler gates itself on `x-internal-key`.
@@ -828,7 +832,13 @@ mod tests {
             // and one SERVED route (`/u/:username/:slug`, the canonical nested card address the
             // kntcrd.com vhost rewrites to). 312 mounts, 312 unique, 283 on the API surface,
             // 33 public, 3 internal, 247 private, 29 served.
-            (312, 312, 283, 33, 3, 247, 29),
+            // 2026-12-30 (kanban t_94bee226, the auto-generated link-preview picture): +1 mounted
+            // route, PUBLIC — `GET /api/v1/public/card-preview/:slug`, the 1200x630 og:image a
+            // card with no picture of its own gets. Public for the same reason block-image is (a
+            // social crawler carries no credential); the workspace is named by `?t=` because a slug
+            // is unique per workspace only. 313 mounts, 313 unique, 284 on the API surface,
+            // 34 public, 3 internal, 247 private, 29 served.
+            (313, 313, 284, 34, 3, 247, 29),
             "the census in the module docs no longer matches the router"
         );
     }

@@ -207,6 +207,51 @@ pub fn safe_url(raw: &str) -> Option<String> {
     bare_host_url(t)
 }
 
+/// THE PAGE'S OWN PHOTO, for a shared-link preview (kanban t_94bee226).
+///
+/// Walks the card's blocks in the order they appear on the page and returns the first PICTURE
+/// they carry — a hero's photo, an Image block, an avatar/portrait block, a mini-page panel's
+/// picture, a business card's photo, or any catalogue block that draws a media slot. This is the
+/// "they should be able to show their own image" half of the preview chain: it sits right after
+/// the owner's explicit "Share image" (`seo_image`) and ahead of the small round profile picture.
+///
+/// Two kinds of value are deliberately NOT treated as a photo: a `qr` block's `image_url` (a
+/// scannable code, not a picture of the page) and a link block's `url` (a destination, not an
+/// image). Every candidate must still pass [`safe_url`], so only http(s) / root-relative URLs can
+/// ever become an og:image.
+pub fn share_image(blocks: &Value) -> Option<String> {
+    for b in blocks.as_array()? {
+        if !b.is_object() {
+            continue;
+        }
+        let ty = s(b, "type").unwrap_or("");
+        let cand = match ty {
+            "hero" | "hero_page" => s(b, "hero_image_url").or_else(|| s(b, "image_url")),
+            "avatar" => s(b, "image_url")
+                .or_else(|| s(b, "avatar_url"))
+                .or_else(|| s(b, "image")),
+            "business_card" => s(b, "avatar_url")
+                .or_else(|| s(b, "image_url"))
+                .or_else(|| s(b, "image")),
+            "image" | "image_block" => s(b, "image_url").or_else(|| s(b, "image")),
+            "mini_funnel" | "hero_split" | "profile_split" | "instructor_card" | "host_card"
+            | "featured_media" | "hero_media" | "teaser_image" | "media_preview"
+            | "book_showcase" | "hero_bg" | "product_gallery" | "impact_gallery"
+            | "avatar_mosaic" | "music_player" => {
+                first(b, &["image_url", "image", "photo_url", "avatar_url", "url"])
+            }
+            "qr" => None,
+            _ => s(b, "image_url")
+                .or_else(|| s(b, "photo_url"))
+                .or_else(|| s(b, "hero_image_url")),
+        };
+        if let Some(u) = cand.and_then(safe_url) {
+            return Some(u);
+        }
+    }
+    None
+}
+
 /// `"zaarhub.com/palm-bay"` → `Some("https://zaarhub.com/palm-bay")`, `None` for anything that is not
 /// provably a hostname + optional path. The host part must be letters/digits/dots/hyphens with a
 /// dotted alphabetic suffix, so `javascript:alert(1)` and `data:text/html,…` can never qualify.
@@ -4067,5 +4112,64 @@ mod t_fc4d9e05_link_blocks_render {
         );
         assert!(r.css.contains(".kactiongrid"), "{}", r.css);
         assert!(r.css.contains(".kchips"), "{}", r.css);
+    }
+}
+
+#[cfg(test)]
+mod share_image_tests {
+    use super::share_image;
+    use serde_json::json;
+
+    #[test]
+    fn the_first_real_picture_wins() {
+        let blocks = json!([
+            {"type": "title_block", "headline": "Hello"},
+            {"type": "link", "url": "https://example.com", "text": "Not a photo"},
+            {"type": "image", "image_url": "/api/v1/public/block-image/abc", "alt_text": "Me"},
+            {"type": "image", "image_url": "/api/v1/public/block-image/def", "alt_text": "Later"}
+        ]);
+        assert_eq!(
+            share_image(&blocks).as_deref(),
+            Some("/api/v1/public/block-image/abc")
+        );
+    }
+
+    #[test]
+    fn a_hero_photo_and_an_avatar_block_count() {
+        let hero = json!([{"type": "hero", "title": "Hi", "hero_image_url": "https://cdn.example.com/hero.jpg"}]);
+        assert_eq!(
+            share_image(&hero).as_deref(),
+            Some("https://cdn.example.com/hero.jpg")
+        );
+        let av = json!([{"type": "avatar", "image_url": "/api/v1/public/block-image/av1"}]);
+        assert_eq!(
+            share_image(&av).as_deref(),
+            Some("/api/v1/public/block-image/av1")
+        );
+    }
+
+    #[test]
+    fn a_qr_block_is_never_the_page_photo() {
+        let blocks = json!([
+            {"type": "qr", "image_url": "/api/v1/public/block-image/qr1"},
+            {"type": "image", "image_url": "/api/v1/public/block-image/real", "alt_text": "Real"}
+        ]);
+        assert_eq!(
+            share_image(&blocks).as_deref(),
+            Some("/api/v1/public/block-image/real")
+        );
+    }
+
+    #[test]
+    fn an_unsafe_url_is_skipped_and_a_card_with_no_picture_is_none() {
+        let blocks = json!([
+            {"type": "image", "image_url": "javascript:alert(1)", "alt_text": "x"}
+        ]);
+        assert_eq!(share_image(&blocks), None);
+        assert_eq!(share_image(&json!([])), None);
+        assert_eq!(
+            share_image(&json!([{"type": "bio_link", "link": "x"}])),
+            None
+        );
     }
 }

@@ -25,6 +25,8 @@ mod body_deadline;
 mod body_rejection;
 mod branding;
 mod card_blocks;
+// The auto-generated link-preview picture for a card with no image of its own (t_94bee226).
+mod card_preview;
 mod card_types;
 mod color_scheme;
 mod commission;

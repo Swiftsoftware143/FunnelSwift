@@ -68,6 +68,15 @@ Kinetic cards are your digital business cards, bio-links, landing pages and micr
 - **What the visitor sees** — a full-width banner fixed to the bottom of the page with **Accept** and **Decline**. It appears on first visit and disappears as soon as they choose. Their choice is remembered for that page only, so it does not come back on every reload.
 - **No bleed between pages** — turning it on, or a visitor's choice, on one card never affects another card or another account.
 
+**Share image & link previews.** When a card link is pasted into Facebook, X, iMessage, WhatsApp or LinkedIn, the preview picture comes from the first thing the card has, in this order:
+
+1. **Share image** — the card's **Search** tab. This one always wins.
+2. **The photo on the page** — the first picture a block carries (hero photo, Image block, portrait block, business card photo).
+3. **Your profile picture**, then your **logo** (Email Branding), then the site's Open Graph image (SEO).
+4. **An automatic picture of the page** — when none of the above is set, a 1200 × 630 preview is drawn from the card's own title, one supporting line, its colours and its profile picture (or its title's first letter). It is served at `/api/v1/public/card-preview/<card-slug>.png` on the card's address and used as the page's `og:image`.
+
+FunnelSwift's own marketing artwork is never used as the fallback. Social apps cache previews: after changing the picture, re-scrape the link (Facebook Sharing Debugger → *Scrape Again*); saving the card changes the automatic preview's address so it refreshes on its own.
+
 ### Campaigns
 
 Your campaigns. A campaign can carry a **lead tag**, stamped on every lead it captures. Set it in

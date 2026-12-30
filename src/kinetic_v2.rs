@@ -48,7 +48,9 @@ fn kinetic() -> Kinetic<Cards> {
 
 fn config() -> Config {
     Config {
-        public_origin: Some("https://funnelswift.net".to_string()),
+        // No product-domain origin: cards never live on funnelswift.net (David, 2026-12-30).
+        // The caller passes the page's own canonical address instead.
+        public_origin: None,
         incentive_signup_url: "https://app.incentiveswift.com/signup.html".to_string(),
         integration_center_url: "/integrations".to_string(),
         ..Default::default()
@@ -714,6 +716,7 @@ pub async fn render_v2(
     r: &PgRow,
     q: &HashMap<String, String>,
     headers: &HeaderMap,
+    canonical: &str,
 ) -> Option<Response> {
     let k = kinetic();
     let card = stored_from_row(r)?;
@@ -728,6 +731,9 @@ pub async fn render_v2(
             embed,
         )
         .await;
+    if !canonical.trim().is_empty() {
+        opts.page_url = Some(canonical.to_string());
+    }
     opts.incoming_utm = kinetic_cards::http::utm_from(q);
     opts.age_ok = q.get("age_ok").map(|v| v == "1").unwrap_or(false);
     if !embed {

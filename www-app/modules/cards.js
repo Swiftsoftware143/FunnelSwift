@@ -1567,7 +1567,7 @@ function MFC(data){
   // content at render, so an untouched page still ships real tags.
   var p5=El("div",{class:"mc-tab-pane",style:"display:none"});
   p5.appendChild(El("p",{style:"font-size:10px;color:#64748b;margin:0 0 10px;line-height:1.4"},
-    "What a search result and a share preview say for THIS page only. Leave a field empty and it falls back to the page's own title, first line of bio, picture, then your logo \u2014 so an untouched page still shows real text, never a blank tag."));
+    "What a search result and a share preview say for THIS page only. Leave a field empty and it falls back to the page's own title, the photo on your page, your profile picture, then your logo \u2014 and when none of those is set, to a preview picture made from this page's own title and colours. A shared link always shows YOUR page, never ours."));
 
   var seoTtl=MF("Search title","mc-seo-title",c.seo_title||"","The page's title in a search result");
   var seoTtlCnt=El("span",{id:"mc-seo-title-cnt",style:"font-size:10px;color:#94a3b8;float:right"});
@@ -1597,6 +1597,10 @@ function MFC(data){
   var seoImgNote=El("span",{id:"mc-seo-image-note",style:"font-size:10px;color:#94a3b8"});
   seoImgRow.appendChild(seoImgBtn); seoImgRow.appendChild(seoImgFile); seoImgRow.appendChild(seoImgNote);
   p5.appendChild(seoImgRow);
+  // What the Share image is FOR, in the owner's words (David, 2026-12-30): the picture that shows
+  // when this link is shared — and it always wins over everything the page would use instead.
+  p5.appendChild(El("p",{id:"mc-seo-image-hint",style:"font-size:10px;color:#64748b;margin:-8px 0 12px;line-height:1.4"},
+    "Used when this link is shared \u2014 in Facebook, X, iMessage, WhatsApp and LinkedIn previews. This picture always wins. Leave it empty and the preview shows the photo on your page, then your profile picture, then your logo, then an automatic picture of this page made from its title and colours."));
 
   // Hide from search (noindex) — one switch; a gated page defaults ON.
   var seoNoi=El("div",{style:"margin:2px 0 10px"});

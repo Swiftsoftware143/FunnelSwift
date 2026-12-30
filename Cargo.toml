@@ -78,7 +78,14 @@ mcp-door = { git = "https://github.com/Swiftsoftware143/mcp-door", rev = "15aef6
 # Templating (Askama for SSR bio-link pages)
 askama = "0.12"
 qrcode = { version = "0.14", default-features = false, features = ["svg", "image"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+# `image` gained jpeg/webp/gif decoding for the auto-generated card preview (t_94bee226): the
+# profile picture a card uses for its preview may be any of the four formats the image store
+# sniffs, not only PNG.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+# The auto-generated link-preview picture (src/card_preview.rs) is drawn with the same pair the
+# fleet's Engine uses — ab_glyph rasterises the embedded DejaVu font, imageproc places the text.
+ab_glyph = "0.2"
+imageproc = { version = "0.25", default-features = false }
 
 # Kinetic Cards v2: the locked-layout editor + SSR renderer for every card. A local crate
 # (crates/kinetic-cards), not a workspace member — FunnelSwift stays a single package. The
