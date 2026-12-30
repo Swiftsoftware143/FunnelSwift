@@ -56,8 +56,10 @@ pub async fn sitemap_xml(State(state): State<AppState>) -> Response {
         // arm covers a fixture minted INSIDE an otherwise ordinary workspace — measured live on
         // the funnels arm below, where `zz-probe-funnel-capture` sat in a tenant with no email
         // and no probe tag, so neither of the other two arms could see it.
-        "SELECT c.slug, c.updated_at FROM kinetic_cards c \
+        "SELECT c.slug, c.updated_at, COALESCE(ts.value #>> '{}', '') AS username \
+         FROM kinetic_cards c \
          LEFT JOIN tenants t ON t.id = c.tenant_id \
+         LEFT JOIN tenant_settings ts ON ts.tenant_id = c.tenant_id AND ts.key = 'subdomain' \
          WHERE COALESCE(c.slug,'') <> '' AND c.is_active \
            AND COALESCE(c.seo_noindex, false) = false \
            AND COALESCE(c.password_hash,'') = '' \
@@ -73,19 +75,25 @@ pub async fn sitemap_xml(State(state): State<AppState>) -> Response {
     {
         for row in &rows {
             let slug: String = row.try_get("slug").unwrap_or_default();
+            // The username model (David, 2026-12-30): a card's canonical address is
+            // kntcrd.com/<username>/<slug>; a workspace with no username yet keeps /<slug>.
+            let username: String = row.try_get("username").unwrap_or_default();
             // updated_at is `timestamp with time zone`; reading it as NaiveDateTime made
             // Row::get PANIC (sqlx row.rs:72 type mismatch). try_get cannot panic, and the
             // Utc type matches the column.
             let updated: Option<chrono::DateTime<chrono::Utc>> =
                 row.try_get("updated_at").unwrap_or(None);
             let lastmod = updated.map(|d| d.format("%Y-%m-%d").to_string());
+            let path = if username.is_empty() {
+                format!("/{slug}")
+            } else {
+                format!("/{username}/{slug}")
+            };
             urls.push(xml_url(
                 "https://kntcrd.com",
-                // The card's canonical address, not the prefixed spelling (kanban t_c4fcafa7):
-                // `kntcrd.com/k/<slug>` answers 301, so listing it in the sitemap advertised a
-                // redirect the page's own canonical then contradicted. `/<slug>` is the URL that
-                // answers 200 and that the card names as its canonical.
-                &format!("/{}", slug),
+                // The card's canonical address, never a redirect: kntcrd.com/<username>/<slug> on
+                // the username model (or /<slug> for a workspace with no username yet).
+                &path,
                 "daily",
                 "0.8",
                 lastmod,

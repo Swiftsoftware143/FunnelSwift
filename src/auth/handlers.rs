@@ -122,6 +122,24 @@ pub async fn register(
         return Err(crate::security::account_identity::taken());
     }
 
+    // ── USERNAME CLAIMED AT SIGNUP (David, 2026-12-30) ──────────────────────────────────────────
+    // kntcrd.com/<username> is the account's home path and every card nests under it. Optional on
+    // the wire so older API clients keep working; the signup forms send it. The SAME validator the
+    // settings save uses, with no tenant to exclude — a taken or reserved name is refused before
+    // any row, hash or mail is made.
+    let username: Option<String> = match req
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(
+            crate::handlers::kinetic_handler::normalize_subdomain(&state.pool, Uuid::nil(), raw)
+                .await?,
+        ),
+        None => None,
+    };
+
     // Hash password
     let salt = SaltString::generate(&mut OsRng);
     let argon2 = Argon2::default();
@@ -225,6 +243,29 @@ pub async fn register(
     .bind(serde_json::json!(["New", "Contacted", "Qualified", "Proposal", "Negotiation", "Closed Won", "Closed Lost"]))
     .execute(&mut *tx)
     .await?;
+
+    // The username claimed at signup becomes the workspace's `subdomain` setting — the ONE value
+    // the settings screen and the public home redirect both read (David, 2026-12-30).
+    if let Some(ref uname) = username {
+        let uname_insert = sqlx::query(
+            "INSERT INTO tenant_settings (id, tenant_id, key, value, created_at, updated_at) \
+             VALUES ($1, $2, 'subdomain', to_jsonb($3::text), NOW(), NOW())",
+        )
+        .bind(Uuid::new_v4())
+        .bind(tenant_id)
+        .bind(uname)
+        .execute(&mut *tx)
+        .await;
+        if let Err(e) = uname_insert {
+            tx.rollback().await.ok();
+            if e.to_string().contains("tenant_settings_subdomain_unique") {
+                return Err(AppError::Conflict(format!(
+                    "'{uname}' was just claimed — pick another username"
+                )));
+            }
+            return Err(AppError::Database(e));
+        }
+    }
 
     // The workspace, its owner and its settings now exist as ONE unit. Commit before the plan
     // assignment, whose own failure path is already published in the response.
@@ -445,6 +486,8 @@ pub async fn register(
             // `true` only when this door MINTED the password (the caller sent none) AND the mail
             // left; `null` when the caller supplied their own password, where no mail is owed.
             "credentials_emailed": credentials_emailed,
+            "username": username,
+            "home_url": username.as_ref().map(|u| format!("https://kntcrd.com/{u}")),
             "user": {
                 "id": user_id,
                 "email": email,

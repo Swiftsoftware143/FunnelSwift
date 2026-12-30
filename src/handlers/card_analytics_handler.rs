@@ -775,19 +775,23 @@ pub async fn get_card_tracking_url(
     let (slug, utm_source, utm_medium, utm_campaign, utm_content, utm_term) =
         row.ok_or_else(|| AppError::NotFound("Card not found".into()))?;
 
-    // Resolve correct domain: user slug on kntcrd.com, custom domain, or funnelswift redirect
-    let tenant_slug: Option<String> = sqlx::query_scalar("SELECT slug FROM tenants WHERE id = $1")
-        .bind(tenant_id)
-        .fetch_optional(&state.pool)
-        .await
-        .unwrap_or(None);
-
-    let base_url = if let Some(ref ts) = tenant_slug {
-        format!("https://{}.kntcrd.com", ts)
-    } else {
-        "https://funnelswift.net".to_string()
+    // The card's public address on the username model (David, 2026-12-30): a workspace with a
+    // username publishes every card at kntcrd.com/<username>/<slug>; one with no username yet
+    // keeps the old spelling so a generated tracking link still resolves.
+    let username: Option<String> = sqlx::query_scalar(
+        "SELECT lower(value #>> '{}') FROM tenant_settings \
+         WHERE tenant_id = $1 AND key = 'subdomain' AND COALESCE(value #>> '{}', '') <> ''",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await
+    .unwrap_or(None);
+    let mut url = match username {
+        Some(u) => format!("https://kntcrd.com/{}/{}", u, slug),
+        None => {
+            format!("https://kntcrd.com/k/{}", slug)
+        }
     };
-    let mut url = format!("{}/k/{}", base_url, slug);
     let mut params = vec![];
     if let Some(ref s) = utm_source {
         params.push(format!("utm_source={}", pct_encode(s)));

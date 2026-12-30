@@ -448,18 +448,21 @@ mod tests {
 
         /// One handler's own source, from its signature to the next handler.
         fn body(handler: &'static str, name: &str) -> &'static str {
-            let needle = format!("pub async fn {name}(");
+            // `async fn` (not only `pub async fn`): the card renderer is split into a thin `pub`
+            // entry (render_card / render_user_card) plus the shared `render_card_inner` that owns
+            // the lookup statement and the render (username model, David 2026-12-30).
+            let needle = format!("async fn {name}(");
             let start = handler
                 .find(&needle)
                 .unwrap_or_else(|| panic!("kinetic_handler.rs no longer defines `{needle}`"));
             let rest = &handler[start..];
-            match rest[1..].find("\npub async fn ") {
+            match rest[1..].find("\nasync fn ") {
                 Some(i) => &rest[..i + 1],
                 None => rest,
             }
         }
 
-        let render = body(CARD_HANDLER, "render_card");
+        let render = body(CARD_HANDLER, "render_card_inner");
         assert!(
             render.contains("k.is_active,"),
             "the public card statement must SELECT is_active, so the refusal is explicit in the \

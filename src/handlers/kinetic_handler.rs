@@ -217,6 +217,94 @@ fn retired_address_target(host: &str, prefix: &str, target: &str) -> String {
     }
 }
 
+/// The username a workspace claimed — its `subdomain` setting, which since David's username model
+/// (2026-12-30) is the label of `kntcrd.com/<username>` and the subfolder every card nests under.
+pub(crate) async fn tenant_username(state: &AppState, tenant_id: uuid::Uuid) -> Option<String> {
+    live_subdomain(state, tenant_id)
+        .await
+        .filter(|s| !s.is_empty())
+}
+
+/// The workspace that owns `username`, resolved through the SAME lookup a `<username>.funnelswift.net`
+/// host uses (`host_claim`), so a username renamed in the last 12 months still finds its owner (the
+/// alias table) and the caller can redirect to the live one. Returns `(tenant_id, live_username)`.
+pub(crate) async fn username_tenant(
+    state: &AppState,
+    username: &str,
+) -> Option<(uuid::Uuid, String)> {
+    let u = username.trim().to_lowercase();
+    if u.is_empty() {
+        return None;
+    }
+    let (tid, claimed) = host_claim(state, &address_host(&u)).await?;
+    let live = live_subdomain(state, tid)
+        .await
+        .unwrap_or_else(|| claimed.to_lowercase());
+    Some((tid, live))
+}
+
+/// The workspace's HOME CARD — the page `kntcrd.com/<username>` sends a visitor to. The owner's
+/// pick (`tenant_settings.home_card_id`) when it still names an active card of the workspace,
+/// otherwise the workspace's FIRST card (oldest active) — David's default.
+pub(crate) async fn home_card_slug(state: &AppState, tenant_id: uuid::Uuid) -> Option<String> {
+    if let Some(slug) = sqlx::query_scalar::<_, String>(
+        "SELECT c.slug FROM tenant_settings ts JOIN kinetic_cards c \
+           ON c.tenant_id = ts.tenant_id AND c.id::text = COALESCE(ts.value #>> '{}', '') \
+         WHERE ts.tenant_id = $1 AND ts.key = 'home_card_id' AND c.is_active LIMIT 1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten()
+    {
+        return Some(slug);
+    }
+    sqlx::query_scalar::<_, String>(
+        "SELECT slug FROM kinetic_cards WHERE tenant_id = $1 AND is_active \
+         ORDER BY created_at ASC, id ASC LIMIT 1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Is this host one of the FunnelSwift product domains (where cards live under kntcrd.com/<username>)
+/// rather than a workspace's verified custom domain (which keeps its own /<slug> address)?
+fn is_product_card_host(host: &str) -> bool {
+    let h = host.split(':').next().unwrap_or(host).trim().to_lowercase();
+    h == "kntcrd.com"
+        || h.ends_with(".kntcrd.com")
+        || h == PRODUCT_DOMAIN
+        || h.ends_with(&format!(".{PRODUCT_DOMAIN}"))
+}
+
+/// A card's canonical address on the username model (David, 2026-12-30): on the product domains
+/// every card names `https://kntcrd.com/<username>/<slug>`; a verified custom domain is unchanged
+/// (`https://<domain>/<slug>`); a workspace with no username yet keeps the old spelling.
+fn canonical_with_username(host: &str, prefix: &str, slug: &str, username: Option<&str>) -> String {
+    match username.filter(|u| !u.is_empty()) {
+        Some(u) if is_product_card_host(host) => format!("https://kntcrd.com/{u}/{slug}"),
+        _ => resolve_canonical_url(host, prefix, slug),
+    }
+}
+
+/// A redirect the edge must not cache for hours (the home card can change at any time).
+fn redirect_no_store(status: StatusCode, location: &str) -> axum::response::Response {
+    let mut resp = axum::response::Response::builder()
+        .status(status)
+        .header(axum::http::header::LOCATION, location)
+        .body(axum::body::Body::empty())
+        .unwrap_or_else(|_| axum::response::Response::new(axum::body::Body::empty()));
+    resp.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    resp
+}
+
 /// The card a tenant's OWN address must show when a visitor asks for its ROOT.
 ///
 /// A `*.kntcrd.com` subdomain and a workspace's custom domain are the tenant's own front door,
@@ -580,10 +668,19 @@ pub async fn list_cards(
         "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, cookie_banner_enabled, cookie_banner_privacy_url, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, header_code, footer_code, body_code, reward_campaign_slug, reward_campaign_name, created_at, updated_at, ada_toolbar, ada_badge, ada_scan FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
     ).bind(tenant_id).fetch_all(&state.pool).await?;
     use sqlx::Row;
-    let cards: Vec<Value> = rows.iter().map(|r| json!({
+    // The username model (David, 2026-12-30): every card's public address is
+    // kntcrd.com/<username>/<slug> once the workspace has claimed a username, and the HOME CARD
+    // (kntcrd.com/<username>) is marked so the console's list can show and pick it.
+    let username = tenant_username(&state, tenant_id).await.unwrap_or_default();
+    let home_slug = home_card_slug(&state, tenant_id).await;
+    let cards: Vec<Value> = rows.iter().map(|r| {
+        let slug = r.try_get::<String, _>("slug").unwrap_or_default();
+        json!({
         "id": r.try_get::<Uuid, _>("id").unwrap_or_default().to_string(),
         "title": r.try_get::<String, _>("title").unwrap_or_default(),
-        "slug": r.try_get::<String, _>("slug").unwrap_or_default(),
+        "slug": slug,
+        "url": if username.is_empty() { format!("https://kntcrd.com/{slug}") } else { format!("https://kntcrd.com/{username}/{slug}") },
+        "is_home": home_slug.as_deref() == Some(slug.as_str()),
         "bio": r.try_get::<Option<String>, _>("bio").unwrap_or_default(),
         "bg_color": r.try_get::<Option<String>, _>("bg_color").unwrap_or_default(),
         "accent_color": r.try_get::<Option<String>, _>("accent_color").unwrap_or_default(),
@@ -668,7 +765,7 @@ pub async fn list_cards(
             .try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at")
             .map(|t| t.to_rfc3339())
             .unwrap_or_default()
-    })).collect();
+    })}).collect();
     Ok(Json(json!({"cards": cards})))
 }
 
@@ -2174,7 +2271,11 @@ pub async fn get_subdomain(
     .bind(tenant_id)
     .fetch_optional(&state.pool)
     .await?;
-    Ok(Json(json!({"subdomain": row.unwrap_or_default()})))
+    Ok(Json(json!({
+        "subdomain": row.clone().unwrap_or_default(),
+        "username": row.clone().unwrap_or_default(),
+        "url": if row.as_deref().unwrap_or("").is_empty() { Value::Null } else { json!(format!("https://kntcrd.com/{}", row.as_deref().unwrap_or(""))) }
+    })))
 }
 /// The ONE validator for a tenant's `kntcrd.com` card subdomain.
 ///
@@ -2266,6 +2367,23 @@ pub(crate) async fn normalize_subdomain(
     if taken {
         return Err(AppError::Conflict("Subdomain already in use".into()));
     }
+    // A USERNAME MUST NOT SHADOW ANOTHER WORKSPACE'S OLD CARD LINK (David's username model,
+    // 2026-12-30): `kntcrd.com/<segment>` resolves a claimed username FIRST (it is the home path),
+    // so a name that already equals some other workspace's card slug would silently send that
+    // card's printed links to the new account's home card instead. Refuse it, with the reason.
+    let shadows_card: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM kinetic_cards WHERE lower(slug) = $1 AND tenant_id <> $2) \
+            OR EXISTS(SELECT 1 FROM kinetic_card_slug_aliases WHERE lower(old_slug) = $1)",
+    )
+    .bind(&val)
+    .bind(tenant_id)
+    .fetch_one(pool)
+    .await?;
+    if shadows_card {
+        return Err(AppError::Conflict(format!(
+            "'{val}' is already used by a card link — pick another username"
+        )));
+    }
     // A RETIRED ADDRESS IS STILL SOMEBODY'S (kanban t_25c4a0d0): a rename keeps the old address
     // answering for 12 months, so another workspace cannot take it during that window — the old
     // links would silently start rendering a different account's page. Re-claiming YOUR OWN retired
@@ -2346,9 +2464,14 @@ pub async fn set_subdomain(
     Ok(Json(json!({
         "message": "Saved",
         "subdomain": val,
-        // The account's ONE public address (David, 2026-12-09). The old kntcrd.com card host keeps
-        // serving the same cards, so both are stated — but the address to print is this one.
-        "url": format!("https://{}.{}", val, PRODUCT_DOMAIN),
+        "username": val,
+        // The account's ONE public link (David's username model, 2026-12-30): kntcrd.com/<username>
+        // is the account's home path (it sends a visitor to the home card), and every card nests
+        // under it at kntcrd.com/<username>/<card-slug>. The old label hosts keep redirecting here.
+        "url": format!("https://kntcrd.com/{val}"),
+        "home_url": format!("https://kntcrd.com/{val}"),
+        "cards_base": format!("https://kntcrd.com/{val}/"),
+        "workspace_url": format!("https://{}.{}", val, PRODUCT_DOMAIN),
         "card_domain_url": format!("https://{val}.kntcrd.com"),
         "previous": previous.filter(|p| *p != val),
         "retired_for_months": 12,
@@ -2375,7 +2498,10 @@ pub async fn check_subdomain_availability(
         Ok(val) => Ok(Json(json!({
             "available": true,
             "subdomain": val,
-            "url": format!("https://{}.{}", val, PRODUCT_DOMAIN)
+            "username": val,
+            "url": format!("https://kntcrd.com/{val}"),
+            "home_url": format!("https://kntcrd.com/{val}"),
+            "workspace_url": format!("https://{}.{}", val, PRODUCT_DOMAIN)
         }))),
         // "Not available" is an ANSWER, not a server fault: 200 with the sentence, so a live-preview
         // field can render it as it types instead of treating every keystroke as an error.
@@ -2389,6 +2515,153 @@ pub async fn check_subdomain_availability(
         }))),
         Err(other) => Err(other),
     }
+}
+
+/// `GET /api/v1/public/username-availability?value=<name>` — the SIGNUP form's live check, with
+/// no account yet (David's username model, 2026-12-30: the username is claimed at signup, free).
+/// Same validator as the save (`normalize_subdomain`, with no tenant to exclude), same answer
+/// shape as the signed-in check: 200 `{available, username, url}` or `{available:false, reason}`.
+pub async fn public_username_availability(
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> AppResult<Json<Value>> {
+    let raw = q
+        .get("value")
+        .or_else(|| q.get("username"))
+        .map(String::as_str)
+        .unwrap_or("");
+    match normalize_subdomain(&state.pool, Uuid::nil(), raw).await {
+        Ok(val) => Ok(Json(json!({
+            "available": true,
+            "username": val,
+            "url": format!("https://kntcrd.com/{val}")
+        }))),
+        Err(AppError::Conflict(reason)) | Err(AppError::BadRequest(reason)) => {
+            Ok(Json(json!({"available": false, "reason": reason})))
+        }
+        Err(other) => Err(other),
+    }
+}
+
+/// `GET /api/v1/kinetic/home-card` / `PUT /api/v1/kinetic/home-card` — the workspace's HOME CARD
+/// (David, 2026-12-30): the card `kntcrd.com/<username>` sends a visitor to. Default = the
+/// workspace's first card; the owner can pick another, and the pick is remembered by card id
+/// (`tenant_settings.home_card_id`) so renaming the card never breaks it.
+pub async fn get_home_card(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Value>> {
+    let tenant_id: Uuid = auth
+        .tenant_id
+        .parse()
+        .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
+    Ok(Json(home_card_json(&state, tenant_id).await?))
+}
+
+async fn home_card_json(state: &AppState, tenant_id: Uuid) -> AppResult<Value> {
+    let username = tenant_username(state, tenant_id).await.unwrap_or_default();
+    let stored_id: Option<String> = sqlx::query_scalar(
+        "SELECT COALESCE(value #>> '{}', '') FROM tenant_settings \
+         WHERE tenant_id = $1 AND key = 'home_card_id'",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .filter(|s: &String| !s.is_empty());
+    let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT id, slug, COALESCE(title, '') FROM kinetic_cards \
+         WHERE tenant_id = $1 AND is_active ORDER BY created_at ASC, id ASC",
+    )
+    .bind(tenant_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let picked = stored_id
+        .as_deref()
+        .and_then(|id| rows.iter().find(|r| r.0.to_string() == id))
+        .or_else(|| rows.first());
+    let home_id = picked.map(|r| r.0.to_string());
+    let home_slug = picked.map(|r| r.1.clone());
+    let card_url = |slug: &str| -> String {
+        if username.is_empty() {
+            format!("https://kntcrd.com/{slug}")
+        } else {
+            format!("https://kntcrd.com/{username}/{slug}")
+        }
+    };
+    let cards: Vec<Value> = rows
+        .iter()
+        .map(|(id, slug, title)| {
+            json!({
+                "id": id.to_string(),
+                "slug": slug,
+                "title": title,
+                "is_home": home_id.as_deref() == Some(id.to_string().as_str()),
+                "url": card_url(slug)
+            })
+        })
+        .collect();
+    let home_url = if username.is_empty() {
+        Value::Null
+    } else {
+        json!(format!("https://kntcrd.com/{username}"))
+    };
+    Ok(json!({
+        "username": if username.is_empty() { Value::Null } else { json!(username) },
+        "home_url": home_url,
+        "home_card_id": home_id,
+        "home_card_slug": home_slug,
+        "home_card_url": home_slug.as_deref().map(card_url),
+        "is_default": stored_id.is_none(),
+        "cards": cards
+    }))
+}
+
+pub async fn set_home_card(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> AppResult<Json<Value>> {
+    let tenant_id: Uuid = auth
+        .tenant_id
+        .parse()
+        .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
+    let raw = body
+        .get("card_id")
+        .or_else(|| body.get("home_card_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if raw.is_empty() || body.get("card_id") == Some(&Value::Null) {
+        // Clearing the pick returns the workspace to its default (its first card).
+        sqlx::query("DELETE FROM tenant_settings WHERE tenant_id = $1 AND key = 'home_card_id'")
+            .bind(tenant_id)
+            .execute(&state.pool)
+            .await?;
+        return Ok(Json(home_card_json(&state, tenant_id).await?));
+    }
+    let card_id = Uuid::parse_str(raw)
+        .map_err(|_| AppError::BadRequest("card_id must be a card id".into()))?;
+    let owns: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM kinetic_cards WHERE id = $1 AND tenant_id = $2 AND is_active)",
+    )
+    .bind(card_id)
+    .bind(tenant_id)
+    .fetch_one(&state.pool)
+    .await?;
+    if !owns {
+        return Err(AppError::NotFound("Card not found".into()));
+    }
+    sqlx::query(
+        "INSERT INTO tenant_settings (id, tenant_id, key, value, created_at, updated_at) \
+         VALUES ($1, $2, 'home_card_id', to_jsonb($3::text), NOW(), NOW()) \
+         ON CONFLICT (tenant_id, key) DO UPDATE SET value = to_jsonb($3::text), updated_at = NOW()",
+    )
+    .bind(Uuid::new_v4())
+    .bind(tenant_id)
+    .bind(card_id.to_string())
+    .execute(&state.pool)
+    .await?;
+    Ok(Json(home_card_json(&state, tenant_id).await?))
 }
 
 /// `GET /api/v1/kinetic/cards/availability?slug=<slug>&id=<card-id>` — the page editor's live
@@ -2429,10 +2702,15 @@ pub async fn check_card_slug_availability(
             "reason": "That address is already taken on your account. Try another spelling."
         })))
     } else {
+        let username = tenant_username(&state, tenant_id).await.unwrap_or_default();
         Ok(Json(json!({
             "available": true,
             "slug": slug,
-            "url": format!("https://kntcrd.com/{slug}")
+            "url": if username.is_empty() {
+                format!("https://kntcrd.com/{slug}")
+            } else {
+                format!("https://kntcrd.com/{username}/{slug}")
+            }
         })))
     }
 }
@@ -2494,10 +2772,43 @@ pub async fn get_address(auth: AuthUser, State(state): State<AppState>) -> AppRe
         "" if custom.is_empty() => "none",
         _ => "pending",
     };
+    // The home card (David, 2026-12-30): kntcrd.com/<username> sends a visitor to the picked card,
+    // default the workspace's first card. Read via the ONE resolver the public redirect uses, so
+    // the address screen can never show a card the redirect does not serve.
+    let home_slug = home_card_slug(&state, tenant_id).await;
+    let cards: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT id, slug, COALESCE(title, '') FROM kinetic_cards \
+         WHERE tenant_id = $1 AND is_active ORDER BY created_at ASC, id ASC",
+    )
+    .bind(tenant_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let card_list: Vec<Value> = cards
+        .iter()
+        .map(|(id, slug, title)| {
+            json!({
+                "id": id.to_string(),
+                "slug": slug,
+                "title": title,
+                "is_home": home_slug.as_deref() == Some(slug.as_str()),
+                "url": if subdomain.is_empty() {
+                    format!("https://kntcrd.com/{slug}")
+                } else {
+                    format!("https://kntcrd.com/{subdomain}/{slug}")
+                }
+            })
+        })
+        .collect();
     Ok(Json(json!({
         "subdomain": subdomain,
-        "url": if subdomain.is_empty() { Value::Null } else { json!(format!("https://{}.{}", subdomain, PRODUCT_DOMAIN)) },
+        "username": subdomain,
+        "url": if subdomain.is_empty() { Value::Null } else { json!(format!("https://kntcrd.com/{subdomain}")) },
+        "home_url": if subdomain.is_empty() { Value::Null } else { json!(format!("https://kntcrd.com/{subdomain}")) },
+        "cards_base": if subdomain.is_empty() { Value::Null } else { json!(format!("https://kntcrd.com/{subdomain}/")) },
+        "workspace_url": if subdomain.is_empty() { Value::Null } else { json!(format!("https://{}.{}", subdomain, PRODUCT_DOMAIN)) },
         "card_domain_url": if subdomain.is_empty() { Value::Null } else { json!(format!("https://{subdomain}.kntcrd.com")) },
+        "home_card_slug": home_slug,
+        "cards": card_list,
         "is_set": !subdomain.is_empty(),
         "suggested": suggested,
         "product_domain": PRODUCT_DOMAIN,
@@ -2926,7 +3237,6 @@ pub async fn render_card(
     headers: axum::http::HeaderMap,
     State(state): State<AppState>,
 ) -> axum::response::Response {
-    use sqlx::Row;
     // THE ADDRESS ANSWERS ON THE HOST IT WAS CHOSEN FOR (kanban t_25c4a0d0). Two redirects, both
     // about the workspace's address rather than the card: a retired address sends the visitor to the
     // address that is live now, and a verified CUSTOM DOMAIN takes precedence over the product-domain
@@ -2953,13 +3263,79 @@ pub async fn render_card(
     } else {
         prefix
     };
+    // kntcrd.com/<username> — THE ACCOUNT'S HOME PATH (David, 2026-12-30). A single path segment on
+    // the cards host is a username when a workspace has claimed it; the visitor is sent to that
+    // workspace's HOME CARD (the owner's pick, default its first card). A segment that names no
+    // username keeps the old single-slug behaviour below so every printed link still resolves.
+    let host_clean = clean_host(&host);
+    if (host_clean == "kntcrd.com" || host_clean == "www.kntcrd.com") && prefix == "k" {
+        if let Some((tid, live)) = username_tenant(&state, &slug).await {
+            match home_card_slug(&state, tid).await {
+                Some(home) => {
+                    let mut loc = format!("https://kntcrd.com/{}/{}", live, home);
+                    if let Some(q) = uri.query() {
+                        loc.push('?');
+                        loc.push_str(q);
+                    }
+                    return redirect_no_store(StatusCode::FOUND, &loc);
+                }
+                None => return card_not_found_page(StatusCode::NOT_FOUND),
+            }
+        }
+    }
+    render_card_inner(state, host, uri, headers, slug, prefix, None).await
+}
+
+/// `GET /u/:username/:slug` — the canonical nested card address `kntcrd.com/<username>/<slug>`
+/// (the kntcrd.com vhost rewrites the two-segment path here). The username scopes the lookup to its
+/// workspace, so the same card slug in two workspaces is unambiguous at last.
+pub async fn render_user_card(
+    axum::extract::Path((username, slug)): axum::extract::Path<(String, String)>,
+    axum::extract::Host(host): axum::extract::Host,
+    OriginalUri(uri): OriginalUri,
+    headers: axum::http::HeaderMap,
+    State(state): State<AppState>,
+) -> axum::response::Response {
+    let username = username.trim().to_lowercase();
+    let Some((tid, live)) = username_tenant(&state, &username).await else {
+        return card_not_found_page(StatusCode::NOT_FOUND);
+    };
+    if live != username {
+        // A retired username → the live one, so an old nested link keeps reaching its card.
+        let mut loc = format!("https://kntcrd.com/{}/{}", live, slug);
+        if let Some(q) = uri.query() {
+            loc.push('?');
+            loc.push_str(q);
+        }
+        return redirect_no_store(StatusCode::FOUND, &loc);
+    }
+    render_card_inner(state, host, uri, headers, slug, "k", Some(tid)).await
+}
+
+/// The one renderer both card entry points share. `nested_scope` is `Some(tenant)` when the request
+/// came through the canonical nested address `kntcrd.com/<username>/<slug>` (the lookup is pinned to
+/// that workspace and no old-address redirect fires); `None` is the old single-address route.
+async fn render_card_inner(
+    state: AppState,
+    host: String,
+    uri: axum::http::Uri,
+    headers: axum::http::HeaderMap,
+    slug: String,
+    prefix: &str,
+    nested_scope: Option<Uuid>,
+) -> axum::response::Response {
+    use sqlx::Row;
+    let nested = nested_scope.is_some();
     // THE ADDRESS IS SCOPED TO THE WORKSPACE THE HOST BELONGS TO (kanban t_89f6de9c).
     // Measured 2026-11-28: `c.zaarhub.com/david` answered a card owned by the Swift Admin's
     // Workspace, because this lookup matched the slug on the whole install (`WHERE k.slug = $1`)
     // while a card belongs to a WORKSPACE. The workspace that CLAIMED the host now decides first;
     // only when it holds no such slug does the account-wide card answer (a link printed before
     // this change keeps working) and that fallback is logged below, never silent.
-    let scope = request_scope(&state, &host, &headers).await;
+    let scope = match nested_scope {
+        Some(t) => Some(t),
+        None => request_scope(&state, &host, &headers).await,
+    };
     let row = sqlx::query(
         // tenant_plan_subscriptions is the real table — this query used to join a
         // `tenant_plans` table that does not exist, and the error was swallowed by
@@ -3093,17 +3469,19 @@ pub async fn render_card(
     }
     // Twitter card type always set
     seo_meta.push_str("<meta property=\"twitter:card\" content=\"summary_large_image\">\n");
-    // Canonical URL — resolves from Host header (tenant.kntcrd.com → canonical, custom domain, or fallback)
-    let canonical = html_escape(&resolve_canonical_url(&host, prefix, &slug));
-    seo_meta.push_str(&format!(
-        "<link rel=\"canonical\" href=\"{}\">\n",
-        canonical
-    ));
+    // The canonical URL is emitted once the row is known: on the username model it names the
+    // card's workspace (`https://kntcrd.com/<username>/<slug>`), which only the row's tenant can
+    // say. It is written right after the row resolves below.
 
     // Font preconnect for speed
     seo_meta.push_str("<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n<link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n");
 
     if row.is_none() {
+        // A nested kntcrd.com/<username>/<slug> names its workspace, so there is no retired-alias
+        // arm for it: a missing card there is simply 404.
+        if nested {
+            return card_not_found_page(StatusCode::NOT_FOUND);
+        }
         // A RETIRED ADDRESS STILL FINDS ITS CARD (migration 136). A customer who renames their card
         // keeps every link already in the world: look the old address up in the alias table and send
         // the reader to the card's CURRENT address. The live lookup above ran FIRST, so an address a
@@ -3140,7 +3518,13 @@ pub async fn render_card(
                 // along so `?preview=1` and campaign parameters survive the rename. The target is
                 // the card's 200 address for THIS host (kanban t_c4fcafa7): the short form on every
                 // card vhost, the prefixed form on the funnelswift.net shells that do not route it.
-                let mut loc = retired_address_target(&host, prefix, &target);
+                let alias_username = tenant_username(&state, alias_tenant).await;
+                let mut loc = match alias_username.as_deref().filter(|u| !u.is_empty()) {
+                    Some(u) if is_product_card_host(&host) => {
+                        format!("https://kntcrd.com/{}/{}", u, target)
+                    }
+                    _ => retired_address_target(&host, prefix, &target),
+                };
                 if let Some(q) = uri.query() {
                     loc.push('?');
                     loc.push_str(q);
@@ -3155,6 +3539,42 @@ pub async fn render_card(
     }
 
     let r = row.unwrap();
+    let served_tenant: Uuid = r.try_get::<Uuid, _>("tenant_id").unwrap_or_default();
+    let owner_username = tenant_username(&state, served_tenant).await;
+    // OLD CARD ADDRESSES KEEP WORKING AS REDIRECTS (David, 2026-12-30). A card's canonical address
+    // is now kntcrd.com/<username>/<slug>; every older spelling on a product domain — kntcrd.com/
+    // <slug>, the /k /b /c /m /f /h /thank paths, <label>.kntcrd.com/<slug>,
+    // <label>.funnelswift.net/<slug> and funnelswift.net/<prefix>/<slug> — 301s there. A verified
+    // custom domain is unchanged and keeps serving its own /<slug>.
+    if !nested && is_product_card_host(&host) {
+        if let Some(uname) = owner_username.as_deref().filter(|u| !u.is_empty()) {
+            let mut loc = format!("https://kntcrd.com/{}/{}", uname, slug);
+            if let Some(q) = uri.query() {
+                loc.push('?');
+                loc.push_str(q);
+            }
+            let mut resp = axum::response::Response::builder()
+                .status(StatusCode::MOVED_PERMANENTLY)
+                .header(axum::http::header::LOCATION, loc)
+                .body(axum::body::Body::empty())
+                .unwrap_or_else(|_| axum::response::Response::new(axum::body::Body::empty()));
+            resp.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("public, max-age=300"),
+            );
+            return resp;
+        }
+    }
+    let canonical = html_escape(&canonical_with_username(
+        &host,
+        prefix,
+        &slug,
+        owner_username.as_deref(),
+    ));
+    seo_meta.push_str(&format!(
+        "<link rel=\"canonical\" href=\"{}\">\n",
+        canonical
+    ));
     // KINETIC CARDS V2 DISPATCH (crates/kinetic-cards): a card that has migrated content
     // (layout_version >= 2 with a `content_v2` document) renders on the locked v2 layout instead
     // of the legacy block renderer. Legacy cards (layout_version 1) keep the renderer below, so a
@@ -3924,7 +4344,12 @@ pub async fn render_card(
     // Share-image fallback chain, resolved against the page's own canonical origin so a relative
     // path (the editor stores `/api/v1/public/block-image/<id>`) becomes an absolute URL a crawler
     // can fetch on the SAME origin that serves the page.
-    let canonical_origin = origin_of(&resolve_canonical_url(&host, prefix, &slug));
+    let canonical_origin = origin_of(&canonical_with_username(
+        &host,
+        prefix,
+        &slug,
+        owner_username.as_deref(),
+    ));
     let share_image: Option<String> = [
         raw_seo_image.trim(),
         raw_avatar.trim(),
@@ -4174,8 +4599,8 @@ pub async fn download_vcard(
     // A saved contact must describe the card the visitor is looking at, i.e. the one scoped to
     // this host's workspace (t_89f6de9c) — not any install-wide holder of the same address.
     let scope = request_scope(&state, &public_host, &headers).await;
-    let row: Option<(String, serde_json::Value, Option<String>)> = sqlx::query_as(
-        "SELECT COALESCE(title, ''), COALESCE(layout_blocks, '[]'::jsonb), avatar_url \
+    let row: Option<(String, serde_json::Value, Option<String>, Uuid)> = sqlx::query_as(
+        "SELECT COALESCE(title, ''), COALESCE(layout_blocks, '[]'::jsonb), avatar_url, tenant_id \
            FROM kinetic_cards WHERE slug = $1 AND is_active \
          ORDER BY (tenant_id = $2) DESC NULLS LAST, created_at ASC, id LIMIT 1",
     )
@@ -4183,13 +4608,14 @@ pub async fn download_vcard(
     .bind(scope)
     .fetch_optional(&state.pool)
     .await?;
-    let Some((title, blocks, avatar_url)) = row else {
+    let Some((title, blocks, avatar_url, card_tenant)) = row else {
         return Err(AppError::NotFound("Card not found".into()));
     };
 
     // The card's own public address, in the spelling that answers 200 on this host (the same one
     // the page emits as its canonical): a saved contact must not carry a redirect.
-    let card_url = resolve_canonical_url(&public_host, "k", &slug);
+    let card_username = tenant_username(&state, card_tenant).await;
+    let card_url = canonical_with_username(&public_host, "k", &slug, card_username.as_deref());
 
     let Some(vcard) = crate::card_blocks::vcard_for(
         &blocks,

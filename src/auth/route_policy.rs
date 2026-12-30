@@ -373,6 +373,11 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // `/api/v1/kinetic/qr`) stay private — minting a code is an authenticated action.
     "/api/v1/kinetic/qr/:id/png",
     "/api/v1/kinetic/qr/:id/svg",
+    // --- signup username check (David's username model, 2026-12-30) ---------------------------
+    // The signup form's live availability field: no account exists yet, and the route answers ONE
+    // thing — whether a username (3-63 chars, same validator the save uses) can be claimed, plus
+    // the kntcrd.com/<username> it would become. No tenant data and no write.
+    "/api/v1/public/username-availability",
 ];
 
 /// Internal (service-to-service) routes: reachable with the app's own shared key and nothing else.
@@ -816,7 +821,14 @@ mod tests {
             // routes (`/api/view-switch/assets/view-switch.js` + `.css`, the sidebar widget).
             // 309 mounts, 309 unique, 281 on the API surface, 32 public, 3 internal, 246 private,
             // 28 served.
-            (309, 309, 281, 32, 3, 246, 28),
+            // 2026-12-30 (username model, David): +3 mounted routes — one PUBLIC API route
+            // (`GET /api/v1/public/username-availability`, the signup form's live username check;
+            // no tenant data, same validator as the save), one PRIVATE API route
+            // (`GET|PUT /api/v1/kinetic/home-card`, the home-card setting — session/API-key scoped)
+            // and one SERVED route (`/u/:username/:slug`, the canonical nested card address the
+            // kntcrd.com vhost rewrites to). 312 mounts, 312 unique, 283 on the API surface,
+            // 33 public, 3 internal, 247 private, 29 served.
+            (312, 312, 283, 33, 3, 247, 29),
             "the census in the module docs no longer matches the router"
         );
     }

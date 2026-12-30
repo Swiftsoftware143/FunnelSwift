@@ -363,8 +363,8 @@ function saveSubdomain(){
     .then(function(r){
       var got=(r&&r.subdomain)||v;
       var lab=document.getElementById('lmsd-label');
-      if(lab) lab.textContent=got+'.funnelswift.net';
-      showMsg('Saved — your address is '+got+'.funnelswift.net','mk');
+      if(lab) lab.textContent='kntcrd.com/'+got;
+      showMsg('Saved — your link is https://kntcrd.com/'+got+' and every card nests under it','mk');
       setTimeout(function(){ var m=document.getElementById('mm'); if(m) m.className='msg'; },2000);
     })
     .catch(function(e){ showMsg((e&&e.message)||'That subdomain cannot be used','e'); });
@@ -387,7 +387,7 @@ function LM(){
        is a tenant screen and its heading has to say so. The old copy ("Global Settings" /
        "System-wide configuration") described the platform console, which is GET/PUT
        /api/v1/admin/site in www-admin — not this. */
-    $("ct").innerHTML='<div class="cc"><h3>Settings</h3><p style="color:#64748b;font-size:12px;margin-bottom:12px">Your card subdomain, your custom domain, your lead pipeline and your email branding.</p><div id="lm-list"></div></div>';
+    $("ct").innerHTML='<div class="cc"><h3>Settings</h3><p style="color:#64748b;font-size:12px;margin-bottom:12px">Your username and link, your custom domain, your lead pipeline and your email branding.</p><div id="lm-list"></div></div>';
     
     var list=$("lm-list");
     var sd=d.find(function(s){return s.key==="subdomain"})||{value:""};
@@ -397,8 +397,8 @@ function LM(){
     // Subdomain
     var sdDiv=El("div",{style:"border:1px solid #e2e8f0;border-radius:8px;padding:14px;margin-bottom:10px"});
     var sdHas=!!String(sd.value||'').trim();
-    var sdLabel=sdHas?(X(sd.value)+'.funnelswift.net'):'Not set yet — choose your address before publishing your first card';
-    sdDiv.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div><strong style="font-size:13px">Your address</strong><br><span id="lmsd-label" style="font-size:12px;color:#4f46e5">'+sdLabel+'</span></div><div style="display:flex;gap:6px;align-items:center"><input id="lmsd" value="'+X(sd.value||'')+'" placeholder="yourname" style="width:120px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px" aria-label="Your address"><button class="btn btn-sm" onclick="saveSubdomain()">Save</button><button class="btn btn-sm btn-o" onclick="if(typeof ADDR_open===\'function\')ADDR_open()">Address and domain</button></div></div>';
+    var sdLabel=sdHas?('kntcrd.com/'+X(sd.value)):'Not set yet — choose your username before publishing your first card';
+    sdDiv.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div><strong style="font-size:13px">Your username &amp; link</strong><br><span id="lmsd-label" style="font-size:12px;color:#4f46e5">'+sdLabel+'</span></div><div style="display:flex;gap:6px;align-items:center"><span style="font-size:12px;color:#94a3b8">kntcrd.com/</span><input id="lmsd" value="'+X(sd.value||'')+'" placeholder="yourname" style="width:120px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px" aria-label="Your address"><button class="btn btn-sm" onclick="saveSubdomain()">Save</button><button class="btn btn-sm btn-o" onclick="if(typeof ADDR_open===\'function\')ADDR_open()">Address and domain</button></div></div>';
     list.appendChild(sdDiv);
     
     // Custom domain

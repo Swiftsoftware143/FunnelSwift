@@ -89,6 +89,11 @@ pub struct RegisterRequest {
     /// Capture free tier while the page had just told them they picked Kinetic.
     #[serde(default, alias = "plan")]
     pub plan_slug: Option<String>,
+    /// The username claimed at signup (David, 2026-12-30): kntcrd.com/<username> becomes this
+    /// workspace's home path and every card nests under it. Optional at the wire level; saved as
+    /// the tenant's `subdomain` setting through `normalize_subdomain`.
+    #[serde(default, alias = "subdomain")]
+    pub username: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

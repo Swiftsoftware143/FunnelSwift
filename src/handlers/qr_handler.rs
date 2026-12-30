@@ -27,7 +27,13 @@ const FUNNEL_ORIGIN: &str = "https://funnelswift.net";
 /// QR printed on the `/k/` spelling sent every scanner through a redirect to reach the very page
 /// the code was for. The default card type's address IS the short form; the other five types are
 /// not redirected by any vhost and keep their prefix.
-fn card_public_url(template_type: Option<&str>, slug: &str) -> String {
+fn card_public_url(template_type: Option<&str>, slug: &str, username: Option<&str>) -> String {
+    // The username model (David, 2026-12-30): a workspace that claimed a username publishes every
+    // card at kntcrd.com/<username>/<slug> — the address that answers 200 with no prefix and no
+    // redirect. A workspace with no username yet keeps the old spelling so its QRs still open.
+    if let Some(u) = username.filter(|u| !u.is_empty()) {
+        return format!("{CARD_ORIGIN}/{u}/{slug}");
+    }
     let prefix = card_types::url_prefix(template_type.unwrap_or_default());
     if prefix == "k" {
         format!("{CARD_ORIGIN}/{slug}")
@@ -41,22 +47,29 @@ fn card_public_url(template_type: Option<&str>, slug: &str) -> String {
 async fn qr_target_url(state: &AppState, id: Uuid) -> AppResult<Option<(String, bool)>> {
     // Either end of the link, never both (migration 143's CHECK): a card code opens the card's
     // canonical host, a funnel code opens the funnel's public page.
-    let row: Option<(Option<String>, Option<String>, Option<String>, bool)> = sqlx::query_as(
-        "SELECT c.slug, c.template_type, f.slug, q.is_active \
+    let row: Option<(
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        bool,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT c.slug, c.template_type, f.slug, q.is_active, ts.value #>> '{}' \
          FROM kinetic_qr_codes q \
          LEFT JOIN kinetic_cards c ON c.id = q.card_id \
+         LEFT JOIN tenant_settings ts ON ts.tenant_id = c.tenant_id AND ts.key = 'subdomain' \
          LEFT JOIN funnels f ON f.id = q.funnel_id \
          WHERE q.id = $1",
     )
     .bind(id)
     .fetch_optional(&state.pool)
     .await?;
-    let Some((card_slug, template_type, funnel_slug, is_active)) = row else {
+    let Some((card_slug, template_type, funnel_slug, is_active, username)) = row else {
         return Ok(None);
     };
     if let Some(slug) = card_slug {
         return Ok(Some((
-            card_public_url(template_type.as_deref(), &slug),
+            card_public_url(template_type.as_deref(), &slug, username.as_deref()),
             is_active,
         )));
     }
@@ -451,12 +464,27 @@ mod card_public_url_tests {
     #[test]
     fn a_k_slot_card_prints_the_short_address() {
         assert_eq!(
-            card_public_url(Some("default"), "david"),
+            card_public_url(Some("default"), "david", None),
             "https://kntcrd.com/david"
         );
         assert_eq!(
-            card_public_url(Some("thank_you"), "david"),
+            card_public_url(Some("thank_you"), "david", None),
             "https://kntcrd.com/david"
+        );
+    }
+
+    /// The username model (David, 2026-12-30): every card of a workspace with a username prints
+    /// kntcrd.com/<username>/<slug> — whatever its card type, because the nested address carries no
+    /// prefix and answers 200 directly.
+    #[test]
+    fn a_username_card_prints_the_nested_address() {
+        assert_eq!(
+            card_public_url(Some("default"), "david", Some("swiftimpact")),
+            "https://kntcrd.com/swiftimpact/david"
+        );
+        assert_eq!(
+            card_public_url(Some("business_card"), "david", Some("swiftimpact")),
+            "https://kntcrd.com/swiftimpact/david"
         );
     }
 
@@ -464,18 +492,21 @@ mod card_public_url_tests {
     /// redirected by any vhost, so that address is already the 200 one.
     #[test]
     fn an_untyped_card_keeps_the_default_types_prefix() {
-        assert_eq!(card_public_url(None, "david"), "https://kntcrd.com/b/david");
+        assert_eq!(
+            card_public_url(None, "david", None),
+            "https://kntcrd.com/b/david"
+        );
     }
 
     /// The other five types are redirected by no vhost, so their prefixed address IS the 200 one.
     #[test]
     fn the_other_card_types_keep_their_prefix() {
         assert_eq!(
-            card_public_url(Some("bio_link"), "david"),
+            card_public_url(Some("bio_link"), "david", None),
             "https://kntcrd.com/b/david"
         );
         assert_eq!(
-            card_public_url(Some("business_card"), "david"),
+            card_public_url(Some("business_card"), "david", None),
             "https://kntcrd.com/c/david"
         );
     }

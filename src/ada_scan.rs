@@ -137,8 +137,10 @@ async fn poll_pending(pool: &PgPool) -> Result<usize, sqlx::Error> {
     let client = reqwest::Client::new();
     let mut updated = 0usize;
     for r in rows {
-        let card_id: Uuid = r.get("id");
-        let tenant_id: Uuid = r.get("tenant_id");
+        let card_id: Uuid = r.try_get("id").unwrap_or_default();
+        // kinetic_cards.tenant_id is NOT NULL, but `Row::get` on a NULL panics and drops the
+        // worker with no status line — `try_get` cannot (tenant_decode_guard).
+        let tenant_id: Uuid = r.try_get("tenant_id").unwrap_or_default();
         let scan: Value = r.get("ada_scan");
         let scan_id = scan
             .get("scan_id")

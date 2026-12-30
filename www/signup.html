@@ -93,6 +93,14 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
 <label>Work email</label>
 <input type="email" id="signup-email" placeholder="your@email.com" required autocomplete="email" aria-label="Work email">
 </div>
+<div class="form-group">
+<label>Your username (free) — your link on kntcrd.com</label>
+<div style="display:flex;align-items:center;gap:6px">
+<span style="color:#64748b;font-size:13px;white-space:nowrap">kntcrd.com/</span>
+<input type="text" id="signup-username" placeholder="yourbusiness" required autocomplete="username" maxlength="63" aria-label="Your username" oninput="this.value=this.value.toLowerCase().replace(/[^a-z0-9-]/g,'')">
+</div>
+<div id="signup-username-line" style="font-size:12px;color:#64748b;margin-top:4px;min-height:16px">3–63 lowercase letters, numbers or hyphens. Your link kntcrd.com/&lt;username&gt; opens your home card, and every card nests under it (kntcrd.com/&lt;username&gt;/&lt;card&gt;).</div>
+</div>
 <!-- No password field: the server generates the login credentials and emails them, so the user
      confirms their address by signing in with the password we sent (a real two-step check). -->
 <button type="submit" class="btn" id="signup-btn">Create free account</button>
@@ -138,6 +146,57 @@ if (chosen) {
   pb.classList.add('show');
 }
 
+// ── USERNAME — THE ACCOUNT'S LINK ON kntcrd.com (David, 2026-12-30) ────────────────────────
+// Claimed at signup, free. kntcrd.com/<username> is the account's home path (it opens the home
+// card) and every card nests under it. The live check is the PUBLIC route that runs the SAME
+// validator the save uses, so "available" here can never be refused later.
+var usernameOk = null; // null = not checked yet, true/false after the live check
+var _unameTimer = null;
+function checkUsername() {
+  var f = document.getElementById('signup-username');
+  var line = document.getElementById('signup-username-line');
+  if (!f || !line) return;
+  var v = (f.value || '').trim().toLowerCase();
+  usernameOk = null;
+  clearTimeout(_unameTimer);
+  if (!v) {
+    line.style.color = '#64748b';
+    line.textContent = '3–63 lowercase letters, numbers or hyphens. Your link kntcrd.com/<username> opens your home card.';
+    return;
+  }
+  if (v.length < 3) {
+    line.style.color = '#dc2626';
+    line.textContent = 'A username needs at least 3 characters.';
+    usernameOk = false;
+    return;
+  }
+  line.style.color = '#64748b';
+  line.textContent = 'Checking kntcrd.com/' + v + '…';
+  _unameTimer = setTimeout(function () {
+    fetch('/api/v1/public/username-availability?value=' + encodeURIComponent(v))
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (((f.value || '').trim().toLowerCase()) !== v) return;
+        if (d && d.available) {
+          usernameOk = true;
+          line.style.color = '#16a34a';
+          line.textContent = 'Available — your link will be https://kntcrd.com/' + (d.username || v);
+        } else {
+          usernameOk = false;
+          line.style.color = '#dc2626';
+          line.textContent = (d && d.reason) || 'That username cannot be used — try another.';
+        }
+      })
+      .catch(function () {
+        usernameOk = null;
+        line.style.color = '#64748b';
+        line.textContent = 'We could not check that username just now — we will check it when you create the account.';
+      });
+  }, 300);
+}
+var _unameField = document.getElementById('signup-username');
+if (_unameField) _unameField.addEventListener('input', checkUsername);
+
 document.getElementById('signup-form').addEventListener('submit', async function(e){
 e.preventDefault();
 var btn = document.getElementById('signup-btn');
@@ -149,7 +208,10 @@ loading.style.display = 'block';
 
 var nameVal = document.getElementById('signup-name').value.trim();
 var wsVal = document.getElementById('signup-workspace').value.trim();
+var unameVal = (document.getElementById('signup-username').value || '').trim().toLowerCase();
 if (!nameVal) { err.textContent = 'Please enter your name.'; err.classList.add('show'); btn.disabled = false; loading.style.display = 'none'; return; }
+if (!unameVal) { err.textContent = 'Please pick your username — it is your kntcrd.com link.'; err.classList.add('show'); btn.disabled = false; loading.style.display = 'none'; return; }
+if (usernameOk === false) { err.textContent = 'That username is not available — pick another.'; err.classList.add('show'); btn.disabled = false; loading.style.display = 'none'; return; }
 // The workspace name is OPTIONAL (2026-11-23): NAME + EMAIL is the signup model, and the public
 // signup handler already derives "<name>'s Account" when `tenant_name` is empty, so a client-side
 // refusal here was the only thing standing between a visitor and an account. An empty value is sent
@@ -159,6 +221,7 @@ var body = {
   email: document.getElementById('signup-email').value.trim(),
   // No password: the server generates the login credentials and emails them to this address.
   tenant_name: wsVal,
+  username: unameVal,
   source: refCode ? 'affiliate_referral' : 'homepage',
   // The slug the visitor chose. The server honours only its PRODUCT SIDE and always seats
   // that side's free plan.

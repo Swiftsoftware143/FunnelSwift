@@ -187,6 +187,9 @@ pub fn create_router(
         )
         // Public kinetic routes (no auth — SSR bio-link pages + tracking)
         .route("/k/:slug", get(kinetic_handler::render_card))
+        // Nested username card address: kntcrd.com/<username>/<slug> is rewritten here by the
+        // kntcrd.com vhost (David, 2026-12-30).
+        .route("/u/:username/:slug", get(kinetic_handler::render_user_card))
         .route("/b/:slug", get(kinetic_handler::render_card))
         .route("/c/:slug", get(kinetic_handler::render_card))
         .route("/m/:slug", get(kinetic_handler::render_card))
@@ -197,6 +200,11 @@ pub fn create_router(
         .route(
             "/api/v1/public/address-token",
             get(kinetic_handler::address_token),
+        )
+        // The signup form's username check (David, 2026-12-30): no account yet, same validator.
+        .route(
+            "/api/v1/public/username-availability",
+            get(kinetic_handler::public_username_availability),
         )
         // A card's image-block picture (David, 2026-12-12). Public for the same reason the avatar
         // read is: an HTML `<img src>` cannot carry a bearer token, the id is an unguessable uuid,
@@ -1658,6 +1666,12 @@ pub fn create_router(
         // screen and Settings, a live availability check for the field as it is typed, and the
         // custom-domain proof that a name really points at this workspace.
         .route("/api/v1/kinetic/address", get(kinetic_handler::get_address))
+        // The HOME CARD setting (David, 2026-12-30): kntcrd.com/<username> redirects to the card
+        // picked here (default: the workspace's first card). Read + set, API-key reachable.
+        .route(
+            "/api/v1/kinetic/home-card",
+            get(kinetic_handler::get_home_card).put(kinetic_handler::set_home_card),
+        )
         .route(
             "/api/v1/kinetic/subdomain/availability",
             get(kinetic_handler::check_subdomain_availability),

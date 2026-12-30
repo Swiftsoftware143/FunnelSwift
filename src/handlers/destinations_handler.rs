@@ -24,8 +24,6 @@ use uuid::Uuid;
 /// a host change must update both.
 const PRODUCT_DOMAIN: &str = "funnelswift.net";
 
-/// Where a card lives on an address host: `/` resolves the tenant's card and `/<slug>` names one.
-const CARD_PATH: &str = "/";
 /// Micro pages are served from `/funnel/<slug>` on the SAME address host.
 const FUNNEL_PREFIX: &str = "/funnel/";
 
@@ -69,12 +67,22 @@ pub async fn list_destinations(
     let custom = get("custom_domain").trim().to_ascii_lowercase();
     let custom_verified = get("custom_domain_status") == "verified";
 
+    // The username model (David, 2026-12-30): cards are addressed kntcrd.com/<username>/<slug>; a
+    // verified custom domain keeps its own /<slug>. Micro pages still live at /funnel/<slug> on the
+    // workspace's label host, so they get their own base below.
     let (base, address_kind) = if custom_verified && !custom.is_empty() {
         (format!("https://{custom}"), "custom_domain")
     } else if !subdomain.is_empty() {
-        (format!("https://{subdomain}.{PRODUCT_DOMAIN}"), "subdomain")
+        (format!("https://kntcrd.com/{subdomain}"), "subdomain")
     } else {
         (String::new(), "none")
+    };
+    let funnel_base = if custom_verified && !custom.is_empty() {
+        format!("https://{custom}")
+    } else if !subdomain.is_empty() {
+        format!("https://{subdomain}.{PRODUCT_DOMAIN}")
+    } else {
+        String::new()
     };
 
     if base.is_empty() {
@@ -107,7 +115,11 @@ pub async fn list_destinations(
         let title: String = r.try_get("title").unwrap_or_default();
         let tt: String = r.try_get("template_type").unwrap_or_default();
         let stamp: String = r.try_get("updated_at").unwrap_or_default();
-        let path = format!("{CARD_PATH}{slug}");
+        let path = if custom_verified && !custom.is_empty() {
+            format!("/{slug}")
+        } else {
+            format!("/{subdomain}/{slug}")
+        };
         rows.push((
             stamp,
             json!({
@@ -117,7 +129,7 @@ pub async fn list_destinations(
                 "template_type": tt,
                 "label": if title.trim().is_empty() { slug.clone() } else { title },
                 "path": path,
-                "url": format!("{base}{CARD_PATH}{slug}"),
+                "url": format!("{base}{path}"),
                 "updated_at": r.try_get::<String, _>("updated_at").unwrap_or_default(),
             }),
         ));
@@ -146,7 +158,7 @@ pub async fn list_destinations(
                 "template_type": "mini_page",
                 "label": if name.trim().is_empty() { slug.clone() } else { name },
                 "path": format!("{FUNNEL_PREFIX}{slug}"),
-                "url": format!("{base}{FUNNEL_PREFIX}{slug}"),
+                "url": format!("{funnel_base}{FUNNEL_PREFIX}{slug}"),
                 "updated_at": r.try_get::<String, _>("created_at").unwrap_or_default(),
             }),
         ));

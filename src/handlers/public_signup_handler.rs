@@ -481,6 +481,25 @@ pub async fn public_signup(
         return Err(crate::security::account_identity::taken());
     }
 
+    // ── USERNAME CLAIMED AT SIGNUP (David, 2026-12-30) ─────────────────────────────────────────
+    // The username IS the workspace's address: kntcrd.com/<username> is the account's home path and
+    // every card nests under it (kntcrd.com/<username>/<slug>). Optional at the wire level so API
+    // clients written before this keep working; the signup forms send it. Stored as the tenant's
+    // `subdomain` setting through the SAME validator the settings screen uses, so the live check can
+    // never promise a name the save would refuse. Taken/reserved is a 409 decided BEFORE any row,
+    // hash or mail is made.
+    let username: Option<String> = match optional_str(&payload, "username")?
+        .or(optional_str(&payload, "subdomain")?)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(
+            crate::handlers::kinetic_handler::normalize_subdomain(&state.pool, Uuid::nil(), raw)
+                .await?,
+        ),
+        None => None,
+    };
+
     // Hash password
     let salt = SaltString::generate(&mut OsRng);
     let argon2 = Argon2::default();
@@ -567,6 +586,29 @@ pub async fn public_signup(
     .bind(json!(["New", "Contacted", "Qualified", "Proposal", "Negotiation", "Closed Won", "Closed Lost"]))
     .execute(&mut *tx)
     .await?;
+
+    // The username claimed at signup becomes the workspace's `subdomain` setting — the ONE value
+    // the settings screen and the public home redirect both read (David, 2026-12-30).
+    if let Some(ref uname) = username {
+        let uname_insert = sqlx::query(
+            "INSERT INTO tenant_settings (id, tenant_id, key, value, created_at, updated_at) \
+             VALUES ($1, $2, 'subdomain', to_jsonb($3::text), NOW(), NOW())",
+        )
+        .bind(Uuid::new_v4())
+        .bind(tenant_id)
+        .bind(uname)
+        .execute(&mut *tx)
+        .await;
+        if let Err(e) = uname_insert {
+            tx.rollback().await.ok();
+            if e.to_string().contains("tenant_settings_subdomain_unique") {
+                return Err(AppError::Conflict(format!(
+                    "'{uname}' was just claimed — pick another username"
+                )));
+            }
+            return Err(AppError::Database(e));
+        }
+    }
 
     // The workspace, its owner and its settings now exist as ONE unit. Commit BEFORE the plan
     // assignment and the credentials mail — both are published outcomes, not account rows.
@@ -913,6 +955,8 @@ pub async fn public_signup(
             // page can say "that address cannot receive mail" instead of claiming a mail outage.
             "withheld": withheld,
             "token": token,
+            "username": username,
+            "home_url": username.as_ref().map(|u| format!("https://kntcrd.com/{u}")),
             // The flat slug this response always carried (null only when the install has no free
             // plan at all) plus the structured assignment that can never be silent.
             "plan": plan.slug(),

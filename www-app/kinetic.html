@@ -716,6 +716,14 @@ section,[id]{scroll-margin-top:96px}
  <input type="text" id="signupWorkspace" placeholder="Your company or team — we'll name it for you" maxlength="255" aria-label="Workspace name" autocomplete="organization">
  </div>
  <div style="margin-bottom:14px">
+ <label style="display:block;font-size:11px;font-weight:600;color:#94a3b8;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:6px">Your username (free) — your link on kntcrd.com</label>
+ <div style="display:flex;align-items:center;gap:6px">
+ <span style="color:#94a3b8;font-size:12px;white-space:nowrap">kntcrd.com/</span>
+ <input type="text" id="signupUsername" placeholder="yourbusiness" required maxlength="63" aria-label="Your username" autocomplete="username" oninput="this.value=this.value.toLowerCase().replace(/[^a-z0-9-]/g,'')" style="flex:1;min-width:0;padding:10px 12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);border-radius:8px;color:#f1f5f9;font-size:13px">
+ </div>
+ <div id="signupUsernameLine" style="font-size:11px;color:#94a3b8;margin-top:4px;min-height:14px">Your link kntcrd.com/&lt;username&gt; opens your home card; every card nests under it.</div>
+ </div>
+ <div style="margin-bottom:14px">
  <label style="display:block;font-size:11px;font-weight:600;color:#94a3b8;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:6px">Work email</label>
  <input type="email" id="signupEmail" placeholder="you@company.com" required aria-label="Work email" autocomplete="email">
  </div>
@@ -783,13 +791,42 @@ section,[id]{scroll-margin-top:96px}
  el.style.display = 'block';
  }
 
+ // USERNAME (David, 2026-12-30): claimed at signup, free — kntcrd.com/<username> is the account's
+ // link (opens the home card) and every card nests under it. The live check is the PUBLIC route
+ // that runs the SAME validator the save uses.
+ var _kUnameOk = null, _kUnameTimer = null;
+ function checkSignupUsername(){
+  var f = document.getElementById('signupUsername'), line = document.getElementById('signupUsernameLine');
+  if(!f || !line) return;
+  var v = (f.value || '').trim().toLowerCase();
+  _kUnameOk = null; clearTimeout(_kUnameTimer);
+  if(!v){ line.style.color = '#94a3b8'; line.textContent = 'Your link kntcrd.com/<username> opens your home card; every card nests under it.'; return; }
+  if(v.length < 3){ line.style.color = '#f87171'; line.textContent = 'A username needs at least 3 characters.'; _kUnameOk = false; return; }
+  line.style.color = '#94a3b8'; line.textContent = 'Checking kntcrd.com/' + v + '…';
+  _kUnameTimer = setTimeout(function(){
+   fetch('/api/v1/public/username-availability?value=' + encodeURIComponent(v))
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+     if(((f.value || '').trim().toLowerCase()) !== v) return;
+     if(d && d.available){ _kUnameOk = true; line.style.color = '#4ade80'; line.textContent = 'Available — your link will be https://kntcrd.com/' + (d.username || v); }
+     else { _kUnameOk = false; line.style.color = '#f87171'; line.textContent = (d && d.reason) || 'That username cannot be used — try another.'; }
+    })
+    .catch(function(){ _kUnameOk = null; line.style.color = '#94a3b8'; line.textContent = 'We could not check that username just now — we will check it when you create the account.'; });
+  }, 300);
+ }
+ var _kUnameField = document.getElementById('signupUsername');
+ if(_kUnameField) _kUnameField.addEventListener('input', checkSignupUsername);
+
  async function handleSignup(e){
  e.preventDefault();
  const name = document.getElementById('signupName').value.trim();
  const ws = document.getElementById('signupWorkspace').value.trim();
  const email = document.getElementById('signupEmail').value.trim();
+ const uname = ((document.getElementById('signupUsername') || {}).value || '').trim().toLowerCase();
 
  if(!name || !email) return showError('Please enter your name and work email.');
+ if(!uname) return showError('Please pick your username — it is your kntcrd.com link.');
+ if(_kUnameOk === false) return showError('That username is not available — pick another.');
  // The workspace name is OPTIONAL (2026-11-23): the signup model is NAME + EMAIL, and the server
  // derives "<name>'s Account" when tenant_name is empty. An empty value is sent as "" on purpose.
 
@@ -806,6 +843,7 @@ section,[id]{scroll-margin-top:96px}
  name: name,
  email: email,
  tenant_name: ws,
+ username: uname,
 
  source: 'kinetic-landing',
  plan: 'kinetic-free',
