@@ -3968,13 +3968,14 @@ async fn render_card_inner(
     let pal_second = palette
         .get(1)
         .and_then(|h| kinetic_cards::theme::Rgb::parse(h));
-    let at_default =
-        |v: &str, default: &str| v.trim().is_empty() || v.eq_ignore_ascii_case(default);
+    // The workspace brand palette, when saved and this card has not opted out (ignore_palette),
+    // drives the card's accent and the colours the card has not set itself (glow colours, button
+    // fade, outline) — "Use on all my cards" then shows on every card that has not ticked "This
+    // card uses its own colours". A colour the card picked in the Colours panel (glow_a / glow_b
+    // / button_2_color / border_color stored non-NULL) still wins.
     let mut accent = accent;
     if let Some(main) = pal_main {
-        if at_default(&accent, "#3B82F6") {
-            accent = main.hex();
-        }
+        accent = main.hex();
     }
     let button_2: Option<String> =
         stored_colour("button_2_color").or_else(|| pal_second.map(|s| s.hex()));

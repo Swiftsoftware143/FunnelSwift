@@ -1088,7 +1088,13 @@ function MFC(data){
   [["campaign_rules","Campaign rules"],["affiliate_disclosure","Affiliate disclosure"]].forEach(function(k){
     var cb = El("input",{id:"mc-lg-"+k[0],type:"checkbox",style:"margin-right:6px"});
     cb.checked = lgo[k[0]] !== false;
-    lgb.appendChild(El("label",{for:"mc-lg-"+k[0],style:"display:block;font-size:12px;margin:3px 0"},[cb, k[1]]));
+    // El()'s array form only accepts NODES (core.js appendChild), so the label text is a text
+    // node: a bare string in the array threw "parameter 1 is not of type 'Node'" and blanked
+    // the whole edit modal on the Info tab (kanban t_daeba2df).
+    var lgLab = El("label",{for:"mc-lg-"+k[0],style:"display:block;font-size:12px;margin:3px 0"});
+    lgLab.appendChild(cb);
+    lgLab.appendChild(document.createTextNode(" " + k[1]));
+    lgb.appendChild(lgLab);
   });
   lgb.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin:4px 0 0;line-height:1.4"},"Privacy Policy and Terms of Service always come from the Legal Library. Untick a document to keep it off this page only."));
   p0.appendChild(lgb);
