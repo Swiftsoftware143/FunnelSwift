@@ -16,7 +16,7 @@
  <meta property="og:type" content="website">
  <meta property="og:url" content="https://funnelswift.net/kinetic">
  <meta property="og:title" content="FunnelSwift Kinetic - Bio links, Digital Business Cards & Micro Pages">
- <meta property="og:description" content="Replace your paper business card with a smart digital card. Bio-links, digital business cards, and mini-pages — all in one free platform.">
+ <meta property="og:description" content="Replace your paper business card with a smart digital card. Bio links, digital business cards, and mini-pages — all in one free platform.">
  <meta property="og:image" content="https://funnelswift.net/assets/og-funnelswift.png">
  <meta property="product:price:amount" content="0.00">
  <meta property="product:price:currency" content="USD">
@@ -25,7 +25,7 @@
  <meta property="twitter:card" content="summary_large_image">
  <meta property="twitter:url" content="https://funnelswift.net/kinetic">
  <meta property="twitter:title" content="FunnelSwift Kinetic | Digital Business Cards & Bio links">
- <meta property="twitter:description" content="Replace your paper business card with a smart digital card. Bio-links, digital business cards, and mini-pages — all in one. Free to start.">
+ <meta property="twitter:description" content="Replace your paper business card with a smart digital card. Bio links, digital business cards, and mini-pages — all in one. Free to start.">
  <meta property="twitter:image" content="https://funnelswift.net/assets/og-funnelswift.png">
 
  <!-- Google Fonts & Tailwind -->
@@ -102,6 +102,8 @@ div.bg-slate-900 .text-slate-400 { color:#cbd5e1; }
 .bg-slate-700.rounded { color:#cbd5e1 !important; }
 .bg-slate-100.rounded-lg, .bg-slate-100.rounded { color:#475569 !important; }
 </style>
+<script src="https://chat.swiftsoftware.net/w/embed.js" data-key="RrylOW4YOByW1lEtQJ2QUrwp" async></script>
+<script src="/nova-chat.js" defer></script>
 </head>
 <body class="bg-slate-50 text-slate-900 font-sans flex flex-col min-h-screen">
 
@@ -127,6 +129,9 @@ div.bg-slate-900 .text-slate-400 { color:#cbd5e1; }
  </header>
 <nav class="navx-crumb" aria-label="Breadcrumb"><a href="/">Home</a><span class="navx-sep" aria-hidden="true">&rsaquo;</span><span aria-current="page">Kinetic bio links</span></nav><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://funnelswift.net/"},{"@type":"ListItem","position":2,"name":"Kinetic bio links","item":"https://funnelswift.net/kinetic.html"}]}</script><style id="navx-style">.navx-crumb{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center;font-size:.82rem;max-width:1100px;margin:0 auto;padding:14px 18px 0;line-height:1.4}.navx-crumb a{text-decoration:underline;text-underline-offset:2px}.navx-crumb .navx-sep{opacity:.55}.navx-crumb [aria-current]{opacity:.75}.navx-rel{max-width:1100px;margin:34px auto 18px;padding:16px 18px;border:1px solid rgba(128,128,128,.45);border-radius:10px;background:rgba(128,128,128,.08);color:inherit}.navx-rel h2{font-size:1rem;margin:0 0 .6rem;letter-spacing:.01em}.navx-rel ul{list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:.45rem 1.4rem}.navx-rel a{text-decoration:underline;text-underline-offset:2px;font-size:.93rem}</style>
 
+
+
+
  <!-- Hero Section -->
  <section class="bg-brandDark text-white py-28 px-6 relative overflow-hidden">
  <!-- Animated gradient overlay -->
@@ -146,7 +151,7 @@ div.bg-slate-900 .text-slate-400 { color:#cbd5e1; }
     <span class="text-brandBlue">& Micro Pages &mdash; One Link</span>
    </h1>
    <p class="text-lg md:text-xl text-slate-400 mb-8 max-w-xl font-light leading-relaxed">
-    Replace paper business cards with smart digital cards that capture leads on tap. Switch between five layouts instantly. Start free; mini pages, custom domains and branding removal are paid plans.
+    Replace paper business cards with smart digital cards that capture leads on tap. Switch between five layouts instantly. Start free; mini pages, custom domains and branding removal unlock as you grow.
    </p>
    <div class="flex flex-col sm:flex-row items-center md:items-start gap-4">
     <button onclick="openSignupModal()" class="w-full sm:w-auto bg-brandBlue hover:bg-blue-700 text-white font-semibold px-8 py-3.5 rounded-lg transition text-center shadow-lg shadow-blue-500/20 cursor-pointer text-sm">
@@ -156,11 +161,11 @@ div.bg-slate-900 .text-slate-400 { color:#cbd5e1; }
      See All Layouts
     </a>
    </div>
-   <p class="text-xs text-slate-500 mt-4">No credit card required &middot; Custom domain on paid plans</p>
+   <p class="text-xs text-slate-500 mt-4">No credit card required &middot; Custom domains as you grow</p>
   </div>
   <!-- Right: Card Preview Stack -->
   <div class="relative h-[420px] hidden md:block">
-   <!-- Card 1: Bio link (front, left) -->
+   <!-- Card 1: Bio Link (front, left) -->
    <div class="absolute top-0 left-0 w-[220px] bg-white rounded-2xl shadow-2xl p-4 z-30" style="animation: heroFloat 4s ease-in-out infinite;">
     <div class="flex justify-center mb-2">
      <div class="w-10 h-10 bg-gradient-to-br from-brandBlue to-purple-500 rounded-full flex items-center justify-center text-white text-base font-bold shadow-md">J</div>
@@ -204,7 +209,17 @@ div.bg-slate-900 .text-slate-400 { color:#cbd5e1; }
  <style>
   @keyframes heroFloat { 0%,100% { transform: translateY(0px); } 50% { transform: translateY(-8px); } }
   @keyframes heroPulse { 0%,100% { opacity: 0.3; } 50% { opacity: 0.8; } }
- </style>
+ 
+/* ===== 2026-12-05 polish: anchor offset under the sticky nav, tidy breadcrumb ===== */
+html{scroll-padding-top:96px}
+section,[id]{scroll-margin-top:96px}
+.navx-crumb{display:flex!important;align-items:center;justify-content:flex-start!important;gap:8px;
+  max-width:1120px;margin:0 auto;padding:10px 24px;font-size:12.5px;color:#94a3b8;
+  background:#fff;border-bottom:1px solid #e2e8f0;text-align:left}
+.navx-crumb a{color:#475569;text-decoration:none}
+.navx-crumb a:hover{color:#2563eb}
+.navx-sep{color:#cbd5e1}
+</style>
 </section></section>
 
  <!-- TWO LAYOUTS SECTION -->
@@ -220,11 +235,11 @@ div.bg-slate-900 .text-slate-400 { color:#cbd5e1; }
  </div>
 
  <div class="grid md:grid-cols-3 gap-8">
- <!-- Bio link Card -->
+ <!-- Bio Link Card -->
  <div class="bg-slate-50 p-8 rounded-2xl border border-slate-100 flex flex-col justify-between">
  <div>
  <span class="inline-block bg-brandBlue/10 text-brandBlue text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full mb-4">Option A</span>
- <h3 class="text-2xl font-bold mb-4 text-brandDark">The Bio link</h3>
+ <h3 class="text-2xl font-bold mb-4 text-brandDark">The Bio Link</h3>
  <p class="text-slate-600 mb-6 text-sm leading-relaxed">
  The classic, universally trusted link-in-bio layout. Features a circular avatar (image or autoplay video), clean centered bio text, stacked quick-action buttons, and centralized social media icons. Works perfectly across every social browser footprint.
  </p>
@@ -449,7 +464,7 @@ div.bg-slate-900 .text-slate-400 { color:#cbd5e1; }
     <h3 class="text-lg font-bold text-brandDark mb-2">Content Creators &amp; Influencers</h3>
     <p class="text-sm text-slate-600 mb-4 leading-relaxed">Replace your Linktree with a bio link that includes a lead capture form. Collect emails, offer digital products, and track which platform drives the most signups.</p>
     <div class="flex flex-wrap gap-2">
-     <span class="text-[10px] bg-purple-100 text-purple-700 font-semibold px-2.5 py-1 rounded-full">Bio link</span>
+     <span class="text-[10px] bg-purple-100 text-purple-700 font-semibold px-2.5 py-1 rounded-full">Bio Link</span>
      <span class="text-[10px] bg-purple-100 text-purple-700 font-semibold px-2.5 py-1 rounded-full">Micro Page</span>
     </div>
    </div>
@@ -497,7 +512,7 @@ div.bg-slate-900 .text-slate-400 { color:#cbd5e1; }
 <div class="w-full max-w-5xl mx-auto my-16 px-4">
  <div class="text-center mb-10">
  <h3 class="text-3xl font-bold tracking-tight text-brandDark">How Kinetic Cards Stack Up</h3>
- <p class="mt-2 text-lg text-slate-500">Bio-links and digital business cards — all in one free platform.</p>
+ <p class="mt-2 text-lg text-slate-500">Bio links and digital business cards — all in one free platform.</p>
  </div>
 
  <div class="overflow-x-auto border border-slate-200 rounded-xl shadow-sm">
@@ -526,7 +541,7 @@ div.bg-slate-900 .text-slate-400 { color:#cbd5e1; }
  <td class="py-4 px-6 text-center text-slate-400 bg-blue-50/30">&#10007;</td>
  <td class="py-4 px-6 text-center text-slate-400">&#10007; No</td>
  <td class="py-4 px-6 text-center text-slate-400">&#10007; No</td>
- <td class="py-4 px-6 text-center text-slate-500">Basic Only</td>
+ <td class="py-4 px-6 text-center text-slate-400">&#10007; No</td>
  </tr>
  <!-- Row 3 -->
  <tr>
@@ -541,28 +556,37 @@ div.bg-slate-900 .text-slate-400 { color:#cbd5e1; }
  <td class="py-4 px-6 font-medium text-brandDark">Custom Domain</td>
  <td class="py-4 px-6 text-center text-slate-400 bg-blue-50/30">&#10007;</td>
  <td class="py-4 px-6 text-center text-slate-400">&#10007;</td>
- <td class="py-4 px-6 text-center text-slate-400">&#10007;</td>
- <td class="py-4 px-6 text-center text-slate-400">&#10007;</td>
+ <td class="py-4 px-6 text-center text-slate-400">&#10007; Creator plan</td>
+ <td class="py-4 px-6 text-center text-slate-400">&#10007; Standard plan</td>
  </tr>
  <!-- Row 5 -->
  <tr>
  <td class="py-4 px-6 font-medium text-brandDark">Watermark Removal</td>
  <td class="py-4 px-6 text-center text-slate-400 bg-blue-50/30">&#10007;</td>
- <td class="py-4 px-6 text-center text-slate-400">&#10007;</td>
- <td class="py-4 px-6 text-center text-slate-400">&#10007;</td>
- <td class="py-4 px-6 text-center text-slate-400">&#10007;</td>
+ <td class="py-4 px-6 text-center text-slate-400">&#10007; Pro plan</td>
+ <td class="py-4 px-6 text-center text-slate-400">&#10007; Plus plan</td>
+ <td class="py-4 px-6 text-center text-slate-400">&#10007; Lite plan</td>
  </tr>
  <!-- Row 6 -->
  <tr>
  <td class="py-4 px-6 font-medium text-brandDark">Automation &amp; Webhooks</td>
  <td class="py-4 px-6 text-center text-slate-400 bg-blue-50/30">&#10007;</td>
- <td class="py-4 px-6 text-center text-slate-400">&#10007; No</td>
- <td class="py-4 px-6 text-center text-slate-400">&#10007; Basic Only</td>
- <td class="py-4 px-6 text-center text-slate-400">&#10007; No</td>
+ <td class="py-4 px-6 text-center text-slate-400">&#10007; No webhooks</td>
+ <td class="py-4 px-6 text-center text-slate-400">&#10007; Basic</td>
+ <td class="py-4 px-6 text-center text-slate-400">&#10007; Plus plan</td>
+ </tr>
+ <!-- Row 7 -->
+ <tr>
+ <td class="py-4 px-6 font-medium text-brandDark">Accessibility toolbar &amp; badge</td>
+ <td class="py-4 px-6 text-center text-brandBlue font-bold bg-blue-50/30">&#10003; Built-in</td>
+ <td class="py-4 px-6 text-center text-slate-400">&#10007; None documented</td>
+ <td class="py-4 px-6 text-center text-slate-400">&#10007; None documented</td>
+ <td class="py-4 px-6 text-center text-slate-400">&#10007; None documented</td>
  </tr>
  </tbody>
  </table>
  </div>
+ <p class="mt-3 text-xs text-slate-500 text-center">&#10003; / &#10007; compare free plans only: Kinetic Cards' free plan and each competitor's lowest free tier.</p>
 </div>
 
 <section id="signup" class="py-24 px-6 bg-slate-950 text-white relative">
@@ -628,7 +652,7 @@ div.bg-slate-900 .text-slate-400 { color:#cbd5e1; }
  </span>
  </summary>
  <p class="mt-4 leading-relaxed text-slate-600">
- Linktree charges for basic features like custom domains and watermark removal. Kinetic Cards include the card page, lead capture and backend CRM integration at no cost, and offer custom domains, branding removal and native mini pages on paid plans, while Linktree functions primarily as an external routing index.
+ Linktree charges for basic features like custom domains and watermark removal. Kinetic Cards include the card page, lead capture and backend CRM integration at no cost, and offer custom domains, branding removal and native mini pages as you grow, while Linktree functions primarily as an external routing index.
  </p>
  </details>
 
@@ -643,7 +667,7 @@ div.bg-slate-900 .text-slate-400 { color:#cbd5e1; }
  </span>
  </summary>
  <p class="mt-4 leading-relaxed text-slate-600">
- Yes. We believe you should always own your web traffic. A custom domain is a paid-plan feature &mdash; map it to your cards once your workspace is on a plan that includes one, so your branding is clean and professional from the start.
+ Yes. We believe you should always own your web traffic. A custom domain is a plan feature — map it to your cards once your workspace is on a plan that includes one, so your branding is clean and professional from the start.
  </p>
  </details>
 
@@ -692,7 +716,10 @@ div.bg-slate-900 .text-slate-400 { color:#cbd5e1; }
  </div>
  </section>
 
- <section class="navx-rel" aria-labelledby="navx-rel-h"><h2 id="navx-rel-h">Keep exploring FunnelSwift</h2><ul><li><a href="/download-app">Mobile app</a></li><li><a href="/guide.html">Guide</a></li><li><a href="/guide-admin.html">Admin guide</a></li></ul></section>
+ 
+
+
+<section class="navx-rel" aria-labelledby="navx-rel-h"><h2 id="navx-rel-h">Keep exploring FunnelSwift</h2><ul><li><a href="/download-app.html">Mobile app</a></li><li><a href="/guide.html">Guide</a></li><li><a href="/guide-admin.html">Admin guide</a></li></ul></section>
 <footer class="bg-slate-950 text-slate-600 py-12 px-6 border-t border-slate-900">
  <div class="max-w-6xl mx-auto flex flex-col md:flex-row justify-between items-center gap-6">
  <div class="flex items-center space-x-2">
