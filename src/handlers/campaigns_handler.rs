@@ -140,6 +140,16 @@ pub async fn list_campaigns(
         .parse()
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
 
+    // Mobile app (CAMPAIGNS-API.md): `?source=respondr` returns the workspace's MissedCall
+    // Respondr text-in campaigns. Same `connected` contract as the incentiveswift arm below: a
+    // not-connected / unreachable sibling still gets a 200 `{connected:false}`, never an error.
+    if params.get("source").map(|s| s.as_str()) == Some("respondr") {
+        let body =
+            crate::handlers::respondr_handler::campaigns_for_tenant(&state, tenant_id, &auth.email)
+                .await?;
+        return Ok(Json(body.unwrap_or_else(|| json!({ "connected": false }))));
+    }
+
     // Mobile app (CAMPAIGNS-API.md): `?source=incentiveswift` returns the workspace's
     // IncentiveSwift campaigns for the campaign cards. `connected` is REQUIRED — the app shows
     // "Try again" without it, so a not-connected account still gets a 200 `{connected:false}`.
