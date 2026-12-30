@@ -4084,17 +4084,20 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body class="m-{motion}">
-<div class="bg"></div>
-<div class="drift"></div>
-<div class="noise"></div>
-<div class="glow"></div>
-<div class="pattern"></div>
+<div class="bg" aria-hidden="true"></div>
+<div class="drift" aria-hidden="true"></div>
+<div class="noise" aria-hidden="true"></div>
+<div class="glow" aria-hidden="true"></div>
+<div class="pattern" aria-hidden="true"></div>
 {custom_header}
+<main style="display:flex;flex-direction:column;align-items:center;width:100%">
 {page_head}{blocks_section}{save_contact_dock}
 {custom_body}
+</main>
 <script>
 (function(){{try{{var c="{card_id_tracker}";if(!c||c.length<10)return;var a="https://funnelswift.net";var u=navigator.userAgent||"";if(/bot|crawler|spider/i.test(u))return;var s=(function(){{try{{var k="fs_sid",v=sessionStorage.getItem(k);if(!v){{v=Date.now().toString(36)+Math.random().toString(36).slice(2,10);sessionStorage.setItem(k,v)}}return v}}catch(e){{return""}}}})();function t(e,x){{var b={{event_type:e||"view",session_id:s.substring(0,64),user_agent:u.substring(0,500),referrer_url:document.referrer||"",device_type:screen.width<768?"mobile":screen.width<1024?"tablet":"desktop",screen_size:(screen.width||0)+"x"+(screen.height||0)}};var p=new URLSearchParams(location.search);["utm_source","utm_medium","utm_campaign","utm_content","utm_term"].forEach(function(k){{var v=p.get(k);if(v)b[k]=v}});if(x)Object.assign(b,x);try{{if(window.fetch){{fetch(a+"/card/"+c+"/track",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(b),keepalive:!0}});return}}}}catch(e){{}}var r=new XMLHttpRequest();r.open("POST",a+"/card/"+c+"/track",!0);r.setRequestHeader("Content-Type","application/json");r.send(JSON.stringify(b))}}setTimeout(function(){{t("view")}},100);var lv=0;document.addEventListener("visibilitychange",function(){{if(document.visibilityState==="hidden"&&!lv){{lv=1;t("leave")}}}});document.querySelectorAll("a[href]").forEach(function(e){{e.addEventListener("click",function(){{t("click",{{click_label:(e.textContent||"").trim().substring(0,100),click_url:e.getAttribute("href")||""}})}})}})}}catch(e){{}}}})();
-</script>{blocks_script}{ada_badge_html}{legal_footer}{cookie_banner}{branding_html}{ada_toolbar_html}{custom_footer}
+</script>{blocks_script}
+<footer style="display:flex;flex-direction:column;align-items:center;width:100%">{ada_badge_html}{legal_footer}{cookie_banner}{branding_html}{ada_toolbar_html}{custom_footer}</footer>
 </body>
 </html>"#,
         page_title_display = page_title_display,
