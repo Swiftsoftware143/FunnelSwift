@@ -79,6 +79,7 @@ mod system_tenant;
 mod tag_logic;
 mod templates;
 mod tracing_redact;
+mod view_switch_host;
 // Source-level guard, test-only (never in the release binary): `tenant_id` is NULLABLE on eight
 // tables here, and `Row::get` on one of those NULLs PANICS (measured live 2026-11-24, kanban
 // t_b7c13d76). See the module for the census.
@@ -388,6 +389,26 @@ fn create_router(
 
     let security_mw = axum::middleware::from_fn(app_middleware::security::security_headers);
 
+    // ── My Workspace / Admin toggle (the fleet `view-switch` crate) ────────────────────────────
+    // Built once, like the MCP door: a broken menu refuses to boot instead of failing in front of
+    // a user. The guard is a SECOND lock on top of the app's own admin checks, not a replacement.
+    let view_switch_host = view_switch_host::FsHost {
+        pool: state.pool.clone(),
+        jwt_secret: state.jwt_secret.clone(),
+    };
+    let view_switch = view_switch::ViewSwitch::new(
+        view_switch_host,
+        view_switch::Config {
+            brand: "FunnelSwift".into(),
+            cookie: "fs_view".into(),
+            admin_prefixes: view_switch_host::admin_prefixes(),
+            secure_cookie: true,
+            ..Default::default()
+        },
+        view_switch_host::nav_set(),
+    )
+    .unwrap_or_else(|errs| panic!("view-switch menu invalid: {errs:?}"));
+
     // The DATABASE SCOPE of every request (kanban t_d7a3b27f). Mounted OUTSIDE both routers so the
     // MCP door is scoped by its key exactly like the REST surface — see
     // `middleware::db_scope` for the decision order.
@@ -401,6 +422,13 @@ fn create_router(
         // `api_keys` row), so it is merged beside the app router, not under its auth layer.
         .merge(mcp::router(mcp_door))
         .merge(api_router::create_router(state, body_read_deadline))
+        // The toggle's three endpoints + widget assets, beside the app's own routes.
+        .merge(view_switch::router(view_switch.clone()))
+        // Second lock: refuses Admin to anyone who isn't platform staff, on the admin paths only.
+        .layer(axum::middleware::from_fn_with_state(
+            view_switch,
+            view_switch::guard::<view_switch_host::FsHost>,
+        ))
         .layer(db_scope)
         .layer(security_mw)
         .layer(cors)

@@ -1,0 +1,27 @@
+[package]
+name = "view-switch"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "My Workspace / Admin toggle for the top of an app's sidebar: one menu per view, server-checked admin access, drop-in JS widget."
+license = "UNLICENSED"
+publish = false
+
+[features]
+# Pick exactly one, to match the host app's axum.
+#   FunnelSwift, CoreSwift: axum07      Swift Agent Hub: axum08
+axum07 = ["dep:axum07"]
+axum08 = ["dep:axum08"]
+
+[dependencies]
+axum07 = { package = "axum", version = "0.7", optional = true }
+axum08 = { package = "axum", version = "0.8", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tower = { version = "0.5", features = ["util"] }
+
+[[example]]
+name = "demo"

@@ -1,0 +1,56 @@
+{
+  "home_workspace": "/app/dashboard",
+  "home_admin": "/admin/tenants",
+  "workspace": [
+    { "id": "home", "label": "Home", "items": [
+      { "id": "dashboard", "label": "Dashboard", "href": "/app/dashboard", "icon": "home" },
+      { "id": "inbox", "label": "Inbox", "href": "/app/inbox", "icon": "inbox", "badge": "inbox_unread" } ] },
+    { "id": "kinetic", "label": "Kinetic Cards", "items": [
+      { "id": "new-card", "label": "Create card", "href": "/app/cards", "icon": "plus", "style": "button" },
+      { "id": "cards", "label": "My Cards", "href": "/app/cards", "icon": "card" } ] },
+    { "id": "capture", "label": "Lead Capture", "items": [
+      { "id": "funnels", "label": "Funnels", "href": "/app/funnels", "icon": "funnel" },
+      { "id": "forms", "label": "Lead Forms", "href": "/app/wtl", "icon": "form" },
+      { "id": "scanner", "label": "Card Scanner", "href": "/app/scan", "icon": "scan" },
+      { "id": "qr", "label": "QR Codes", "href": "/app/cards", "icon": "grid" } ] },
+    { "id": "leads", "label": "Leads", "items": [
+      { "id": "leads", "label": "Leads", "href": "/app/leads", "icon": "users" },
+      { "id": "tags", "label": "Tags", "href": "/app/tags", "icon": "tag" },
+      { "id": "campaigns", "label": "Campaigns", "href": "/app/campaigns", "icon": "mega" } ] },
+    { "id": "affiliates", "label": "Affiliates", "items": [
+      { "id": "my-affiliate", "label": "My Affiliate Links", "href": "/app/myaff", "icon": "link" },
+      { "id": "products", "label": "Products to Promote", "href": "/app/apr", "icon": "box" },
+      { "id": "affiliates", "label": "Affiliates", "href": "/app/affiliates", "icon": "users" } ] },
+    { "id": "library", "label": "Library", "items": [
+      { "id": "playbooks", "label": "Playbooks", "href": "/app/playbooks", "icon": "book" },
+      { "id": "legal", "label": "Legal & Compliance", "href": "/app/legal", "icon": "shield" } ] },
+    { "id": "account", "label": "Account", "items": [
+      { "id": "workspaces", "label": "Workspaces", "href": "/app/workspaces", "icon": "layers" },
+      { "id": "integrations", "label": "Integrations", "href": "/app/integrations", "icon": "plug" },
+      { "id": "billing", "label": "Billing & plan", "href": "/app/upgrade", "icon": "credit", "needs": "owner" },
+      { "id": "settings", "label": "Settings", "href": "/app/settings", "icon": "cog" } ] }
+  ],
+  "admin": [
+    { "id": "ops", "label": "Overview & Ops", "items": [
+      { "id": "allcards", "label": "All Cards", "href": "/admin/allcards", "icon": "grid" } ] },
+    { "id": "loyalty", "label": "Loyalty & Rewards", "items": [
+      { "id": "ap", "label": "Affiliate Products", "href": "/admin/ap", "icon": "gift" },
+      { "id": "payouts", "label": "Affiliate Payouts", "href": "/admin/payouts", "icon": "credit" },
+      { "id": "afleads", "label": "Affiliate Leads", "href": "/admin/afleads", "icon": "users" } ] },
+    { "id": "audience", "label": "Audience & Comms", "items": [
+      { "id": "stags", "label": "System Tags", "href": "/admin/stags", "icon": "tag" },
+      { "id": "sgroups", "label": "System Tag Groups", "href": "/admin/sgroups", "icon": "layers" },
+      { "id": "seo", "label": "SEO", "href": "/admin/seo", "icon": "chart" } ] },
+    { "id": "tenants", "label": "Tenants & Billing", "items": [
+      { "id": "tenants", "label": "Sister companies & tenants", "href": "/admin/tenants", "icon": "building" },
+      { "id": "plans", "label": "Plans & limits", "href": "/admin/plans", "icon": "layers" } ] }
+  ],
+  "help": [
+    { "id": "h-guide", "label": "User Guide", "href": "/guide.html" },
+    { "id": "h-api", "label": "API Reference", "href": "/api-docs.html" },
+    { "id": "h-terms", "label": "Affiliate Terms", "href": "/affiliate-terms.html" },
+    { "id": "h-roadmap", "label": "Roadmap", "href": "/roadmap.html" },
+    { "id": "h-new", "label": "What's new", "href": "/updates.html" },
+    { "id": "h-support", "label": "Chat with support", "href": "#support" }
+  ]
+}

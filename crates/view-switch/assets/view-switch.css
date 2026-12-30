@@ -1,0 +1,49 @@
+/* view-switch sidebar. Theme it by setting these on :root (defaults are FunnelSwift's). */
+:root{--vs-rail:#fbfbfc;--vs-pane:#fff;--vs-line:#e4e6eb;--vs-hover:#eef0f3;--vs-ink:#171a21;--vs-sub:#5b616e;--vs-muted:#868c98;
+  --vs-accent:#4f46e5;--vs-accent-ink:#fff;--vs-accent-soft:#eef0ff;--vs-accent-text:#3f37c9;
+  --vs-admin:#b45309;--vs-admin-soft:#fff6e8;--vs-admin-line:#f3d7a8;--vs-width:252px}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--vs-rail:#13151a;--vs-pane:#171a20;--vs-line:#272b33;--vs-hover:#1f232a;--vs-ink:#eceef2;--vs-sub:#a4aab5;--vs-muted:#7d838e;
+  --vs-accent:#7c74ff;--vs-accent-ink:#0f1115;--vs-accent-soft:#23214a;--vs-accent-text:#a9a3ff;--vs-admin:#f0a43a;--vs-admin-soft:#2a2012;--vs-admin-line:#5b4116}}
+:root[data-theme=dark]{--vs-rail:#13151a;--vs-pane:#171a20;--vs-line:#272b33;--vs-hover:#1f232a;--vs-ink:#eceef2;--vs-sub:#a4aab5;--vs-muted:#7d838e;
+  --vs-accent:#7c74ff;--vs-accent-ink:#0f1115;--vs-accent-soft:#23214a;--vs-accent-text:#a9a3ff;--vs-admin:#f0a43a;--vs-admin-soft:#2a2012;--vs-admin-line:#5b4116}
+.vs-side{width:var(--vs-width);background:var(--vs-rail);border-right:1px solid var(--vs-line);display:flex;flex-direction:column;height:100%;min-height:0;color:var(--vs-ink);font-size:14px;box-sizing:border-box}
+.vs-side *{box-sizing:border-box}
+.vs-admin .vs-side{background:linear-gradient(var(--vs-admin-soft),var(--vs-rail) 140px)}
+.vs-i{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.vs-brand{display:flex;align-items:center;gap:10px;padding:16px 16px 12px}
+.vs-brand b{display:block;font-size:15px;line-height:1.1}.vs-brand small{font-size:12px;color:var(--vs-muted)}
+.vs-logo{width:32px;height:32px;border-radius:9px;background:var(--vs-accent);color:var(--vs-accent-ink);display:grid;place-items:center;font-weight:800}
+.vs-toggle{margin:4px 12px 10px;display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:3px;background:var(--vs-hover);border:1px solid var(--vs-line);border-radius:10px}
+.vs-toggle button{border:0;background:transparent;border-radius:7px;padding:8px 6px;font:700 13px/1.2 inherit;color:var(--vs-sub);cursor:pointer;min-height:36px}
+.vs-toggle button[aria-pressed=true]{background:var(--vs-pane);color:var(--vs-ink);box-shadow:0 1px 2px rgba(16,24,40,.08)}
+.vs-admin .vs-toggle button[aria-pressed=true]{color:var(--vs-admin)}
+.vs-nav{flex:1;overflow-y:auto;padding:4px 10px 12px}
+.vs-grp{margin-top:6px}.vs-grp ul{list-style:none;margin:0;padding:0}.vs-closed ul{display:none}
+.vs-gh{width:100%;display:flex;align-items:center;border:0;background:none;padding:8px 8px 4px;font:700 11.5px/1.2 inherit;letter-spacing:.06em;text-transform:uppercase;color:var(--vs-muted);cursor:pointer}
+.vs-chev{margin-left:auto;width:14px;height:14px;transition:transform .15s}.vs-closed .vs-chev{transform:rotate(-90deg)}
+.vs-it{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;text-align:left;padding:8px 10px;border-radius:8px;color:var(--vs-sub);font:600 14px/1.3 inherit;text-decoration:none;cursor:pointer;min-height:38px}
+.vs-it:hover{background:var(--vs-hover);color:var(--vs-ink)}
+.vs-it[aria-current=page]{background:var(--vs-accent-soft);color:var(--vs-accent-text)}
+.vs-admin .vs-it[aria-current=page]{background:var(--vs-admin-soft);color:var(--vs-admin)}
+.vs-it.vs-cta{background:var(--vs-accent);color:var(--vs-accent-ink);justify-content:center;margin:2px 0 4px}
+.vs-it.vs-cta:hover,.vs-it.vs-cta[aria-current=page]{background:var(--vs-accent);color:var(--vs-accent-ink);filter:brightness(1.08)}
+.vs-badge{margin-left:auto;font-size:11.5px;font-weight:700;background:var(--vs-accent);color:var(--vs-accent-ink);border-radius:999px;padding:1px 7px}
+.vs-foot{border-top:1px solid var(--vs-line);padding:10px}
+.vs-help{display:none;margin:0 0 6px;border:1px solid var(--vs-line);background:var(--vs-pane);border-radius:10px;padding:4px}.vs-help.vs-open{display:block}
+.vs-help a{display:block;padding:8px 10px;border-radius:7px;color:var(--vs-ink);text-decoration:none;font-size:13.5px}.vs-help a:hover{background:var(--vs-hover)}
+.vs-banner{display:flex;align-items:center;gap:10px;padding:8px 22px;font-size:13px;font-weight:600}
+.vs-banner button{margin-left:auto;border:1px solid currentColor;background:transparent;color:inherit;border-radius:7px;padding:4px 10px;font:700 12.5px/1.2 inherit;cursor:pointer}
+.vs-adminbar{background:var(--vs-admin-soft);border-bottom:1px solid var(--vs-admin-line);color:var(--vs-admin)}
+.vs-viewing{background:var(--vs-accent-soft);border-bottom:1px solid var(--vs-line);color:var(--vs-accent-text)}
+.vs-err{padding:16px;color:var(--vs-sub)}
+.vs-scrim{display:none}
+.vs-side :focus-visible,.vs-banner :focus-visible{outline:3px solid #4c8dff;outline-offset:2px}
+@media (max-width:767px){
+  .vs-side{position:fixed;top:0;bottom:0;left:0;width:min(86vw,320px);z-index:1000;transform:translateX(-102%);transition:transform .2s;box-shadow:0 0 40px rgba(0,0,0,.25)}
+  .vs-side.vs-open{transform:none}
+  .vs-scrim{display:block;position:fixed;inset:0;background:rgba(10,12,16,.45);z-index:999;opacity:0;pointer-events:none;transition:opacity .2s}
+  .vs-scrim.vs-on{opacity:1;pointer-events:auto}
+  .vs-banner{padding:7px 14px;font-size:12.5px}
+  .vs-toggle button{font-size:14px;min-height:42px}
+}
+@media (prefers-reduced-motion:reduce){.vs-side,.vs-scrim,.vs-chev{transition:none}}

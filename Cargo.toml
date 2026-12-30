@@ -85,6 +85,10 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # `axum07` feature matches this app's axum 0.7.
 kinetic-cards = { path = "crates/kinetic-cards", features = ["axum07"] }
 
+# The fleet's My Workspace / Admin toggle: a server-checked two-view sidebar (drop-in crate) +
+# JS widget. Same pattern as kinetic-cards — a local crate, `axum07` to match this app's axum 0.7.
+view-switch = { path = "crates/view-switch", features = ["axum07"] }
+
 # Private inbox (ported from ADASwift/CoreSwift, kanban t_5592e079): tenant credentials are sealed
 # at rest with AES-256-GCM, the master derived from JWT_SECRET (see `src/secret_box.rs`).
 aes-gcm = "0.10"
