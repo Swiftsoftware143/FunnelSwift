@@ -1,13 +1,13 @@
 {
   "app": "FunnelSwift Mobile",
   "platform": "android",
-  "version": "1.0.72",
-  "versionCode": 52,
-  "version_source": "versionName 1.0.72 / versionCode 52 from android/app/build.gradle + app.json; size/sha256/md5 measured from the served funnelswift.apk on this run",
-  "size": 111141745,
-  "sha256": "daf18935908e8673c2e5af22f72806f9f5a973382ae9e1411620c4ba9340dde9",
-  "md5": "85e828d37bfc0b1929587dce934f9512",
-  "build": "85e828d3",
+  "version": "1.0.73",
+  "versionCode": 53,
+  "version_source": "versionName 1.0.73 / versionCode 53 from android/app/build.gradle + app.json; size/sha256/md5 measured from the served funnelswift.apk on this run",
+  "size": 111146129,
+  "sha256": "a6fd858d3f112cbe2e4e2f40d8e7338a346cf190e7a0e81eba5a98a3550630f1",
+  "md5": "c95257f939d2a4018b5bc487b34f2a48",
+  "build": "c95257f9",
   "live_routes": [
     "https://funnelswift.net/funnelswift.apk"
   ],
@@ -18,12 +18,6 @@
   "why_not_in_git": "110 MB served-only binary: guard class ARTIFACT-MIRROR. This record is the tracked provenance; the bytes stay out of both repos.",
   "recorded_by": "scripts/sync-apk-manifest.py",
   "history": [
-    {
-      "build": "d28d6baa",
-      "version": "1.0.49",
-      "published": "2026-12-07",
-      "note": "recorded by scripts/sync-apk-manifest.py from the served bytes"
-    },
     {
       "build": "2898bf8e",
       "version": "1.0.50",
@@ -159,6 +153,12 @@
     {
       "build": "85e828d3",
       "version": "1.0.72",
+      "published": "2026-12-30",
+      "note": "recorded by scripts/sync-apk-manifest.py from the served bytes"
+    },
+    {
+      "build": "c95257f9",
+      "version": "1.0.73",
       "published": "2026-12-30",
       "note": "recorded by scripts/sync-apk-manifest.py from the served bytes"
     }
