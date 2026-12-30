@@ -58,6 +58,7 @@ mod mcp;
 mod mcp_guard;
 mod models;
 // Private inbox + workspaces, ported from ADASwift (kanban t_5592e079).
+mod ada_scan;
 mod module_registry;
 mod path_rejection;
 mod payment_processors;
@@ -316,6 +317,11 @@ async fn main() -> Result<()> {
     // touches a workspace whose owner is the fleet's own provider identity or a fleet-owned real
     // domain.
     probe_sweep::spawn_probe_sweeper(service_pool.clone());
+
+    // ADASwift accessibility check for bio pages (2026-12-30). A card save asks ADASwift for one
+    // scan of the card's public page; this poller collects the result into `kinetic_cards.ada_scan`,
+    // which is what the "WCAG 2.1 AA Checked by ADASwift" badge requires (finished, zero findings).
+    ada_scan::spawn_worker(service_pool.clone());
 
     // Playbook runner (kanban t_8d827f42). The strategy-as-data spine: a playbook is a versioned
     // record, its events arrive in one inbox, and THIS worker is the only sender — never a request

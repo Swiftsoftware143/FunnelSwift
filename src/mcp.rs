@@ -916,6 +916,8 @@ fn page_write_properties() -> Value {
             "items": { "type": "object" },
             "description": "Legacy alias of `layout_blocks`, kept for older clients. The six social URIs have their own keys below."
         },
+        "ada_toolbar": { "type": "boolean", "description": "Opt-in, per page: load ADASwift's assistive toolbar on the public page (contrast, text size, reading guide, text-to-speech)." },
+        "ada_badge": { "type": "boolean", "description": "Opt-in, per page: show the \"WCAG 2.1 AA Checked by ADASwift\" badge — only while the page's latest ADASwift scan is finished with zero findings." },
         "linkedin_url": { "type": "string" },
         "twitter_url": { "type": "string" },
         "instagram_url": { "type": "string" },

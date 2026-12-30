@@ -1202,6 +1202,68 @@ function MFC(data){
   cbBox.appendChild(El("div",{style:"margin-top:2px"},[cbBtn,cbMsg]));
   p0.appendChild(cbBox);
 
+  // ── Accessibility: ADASwift toolbar + WCAG badge (2026-12-30) — per page, opt-in. Saved with
+  //    the two keys only (PUT /kinetic/cards/:id), like the cookie banner above. Saving asks
+  //    ADASwift for a fresh scan of the page; the badge only shows while the latest scan is
+  //    finished with zero findings.
+  var adaBox=El("div",{style:"margin-top:10px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px"});
+  adaBox.appendChild(El("label",{style:"font-size:11px;font-weight:600;color:#475569;display:block;margin-bottom:6px"},"Accessibility (ADASwift)"));
+  var adaTbRow=El("label",{style:"font-size:10px;color:#475569;display:flex;align-items:center;margin-bottom:6px"});
+  var adaTb=El("input",{id:"mc-ada-toolbar",type:"checkbox",style:"margin:0 6px 0 0"});
+  adaTb.checked=!!c.ada_toolbar;
+  adaTbRow.appendChild(adaTb);
+  adaTbRow.appendChild(El("span",null,"Show the accessibility toolbar to visitors (contrast, text size, reading guide, text-to-speech)"));
+  adaBox.appendChild(adaTbRow);
+  var adaBgRow=El("label",{style:"font-size:10px;color:#475569;display:flex;align-items:center;margin-bottom:6px"});
+  var adaBg=El("input",{id:"mc-ada-badge",type:"checkbox",style:"margin:0 6px 0 0"});
+  adaBg.checked=!!c.ada_badge;
+  adaBgRow.appendChild(adaBg);
+  adaBgRow.appendChild(El("span",null,"Show the \u201cWCAG 2.1 AA Checked by ADASwift\u201d badge when this page passes the automated check"));
+  adaBox.appendChild(adaBgRow);
+  var adaStatus=El("p",{id:"mc-ada-status",style:"font-size:10px;color:#64748b;margin:0 0 6px;line-height:1.4"},"");
+  function adaStatusText(scan){
+    if(!scan||!scan.status) return "Accessibility check: not run yet \u2014 save the card to check this page.";
+    if(scan.status==="queued"||scan.status==="running") return "Accessibility check: running\u2026 (this page is being scanned)";
+    if(scan.status==="done"){
+      var n=(typeof scan.violations==="number")?scan.violations:null;
+      if(n===0) return "Accessibility check: passed \u2014 no WCAG 2.1 A/AA findings in the automated scan.";
+      if(n===null) return "Accessibility check: finished.";
+      var top="";
+      if(scan.top_issues&&scan.top_issues.length){ top=" Worst: "+scan.top_issues.slice(0,3).map(function(x){return x.rule+" ("+x.count+")";}).join(", ")+"."; }
+      return "Accessibility check: "+n+" finding"+(n===1?"":"s")+" to fix."+top;
+    }
+    return "Accessibility check failed: "+((scan&&scan.error)||"the scan could not be completed")+".";
+  }
+  adaStatus.textContent=adaStatusText(c.ada_scan);
+  adaBox.appendChild(adaStatus);
+  adaBox.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin:0 0 6px;line-height:1.4"},"Opt-in and per page. The badge shows only while the latest scan has no findings; the toolbar is ADASwift\u2019s visitor-side comfort layer \u2014 real compliance still comes from fixing the page."));
+  var adaMsg=El("span",{style:"font-size:10px;margin-left:8px;color:#64748b"});
+  var adaBtn=El("button",{"class":"btn",type:"button",style:"margin-top:2px;font-size:11px;padding:5px 12px",onclick:function(){
+    var cid=mb_._cid;
+    if(!cid){adaMsg.style.color="#dc2626";adaMsg.textContent="Save the card first.";return;}
+    var abody={ada_toolbar:!!(($("mc-ada-toolbar")||{}).checked),ada_badge:!!(($("mc-ada-badge")||{}).checked)};
+    adaBtn.disabled=true;adaMsg.style.color="#64748b";adaMsg.textContent="Saving...";
+    api("/api/v1/kinetic/cards/"+cid,{method:"PUT",body:JSON.stringify(abody)}).then(function(){
+      adaBtn.disabled=false;adaMsg.style.color="#16a34a";adaMsg.textContent="Saved \u2713 \u2014 checking the page\u2026";
+      c.ada_toolbar=!!abody.ada_toolbar;c.ada_badge=!!abody.ada_badge;
+      var tries=0;
+      var t=setInterval(function(){
+        tries++;
+        api("/api/v1/kinetic/cards").then(function(r){
+          var found=((r&&r.cards)||[]).filter(function(x){return x.id===cid;})[0];
+          if(found&&found.ada_scan){ c.ada_scan=found.ada_scan; adaStatus.textContent=adaStatusText(c.ada_scan);
+            if(c.ada_scan.status!=="queued"&&c.ada_scan.status!=="running"){ clearInterval(t); adaMsg.textContent="Saved \u2713"; }
+          }
+        }).catch(function(){});
+        if(tries>=12) clearInterval(t);
+      },5000);
+    }).catch(function(e){
+      adaBtn.disabled=false;adaMsg.style.color="#dc2626";adaMsg.textContent=(e&&e.message)||"Could not save";
+    });
+  }},"Save");
+  adaBox.appendChild(El("div",{style:"margin-top:2px"},[adaBtn,adaMsg]));
+  p0.appendChild(adaBox);
+
   // ── CTA buttons — GET/POST /api/v1/kinetic/cards/:id/buttons, DELETE /kinetic/buttons/:id
   //    kanban t_4cc3f695: both handlers are real (kinetic_buttons table) and had no caller
   //    in any shipped shell, so the only way to get a button onto a card was SQL.

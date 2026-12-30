@@ -191,3 +191,11 @@ Account compliance.
 ### Support
 
 File a help request. It is answered by a person.
+
+### Accessibility (ADASwift)
+
+Each page has its own opt-in accessibility settings in the editor's **Accessibility (ADASwift)** box, next to the cookie banner settings:
+
+- **Show the accessibility toolbar to visitors** — the public page loads ADASwift's toolbar (contrast, text size, reading guide, spacing, text-to-speech). Off by default; set per page. No code to paste.
+- **Show the "WCAG 2.1 AA Checked by ADASwift" badge** — a small badge shown only while this page's latest automated scan is finished with no findings. A page with findings, an unfinished check or a failed check shows no badge.
+- **How the check works** — saving a live page asks ADASwift to scan the page's public address with axe against WCAG 2.1 A/AA. The box shows passed / findings to fix / failed. An automated scan of one page is not a legal certification; fix the findings for real compliance.

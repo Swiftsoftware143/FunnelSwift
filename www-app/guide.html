@@ -205,6 +205,7 @@
       <a href="#playbooks" class="section-title" onclick="closeMobile()">Library</a>
       <a href="#playbooks" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🧩</span> Playbooks</a>
       <a href="#legal-library" class="nav-item" onclick="closeMobile()"><span class="nav-icon">⚖️</span> Legal</a>
+      <a href="#accessibility" class="nav-item" onclick="closeMobile()"><span class="nav-icon">♿</span> Accessibility</a>
       <a href="#plans" class="section-title" onclick="closeMobile()">Administration</a>
       <a href="#plans" class="nav-item" onclick="closeMobile()"><span class="nav-icon">💳</span> Plans</a>
       <a href="#settings" class="nav-item" onclick="closeMobile()"><span class="nav-icon">⚙️</span> Settings</a>
@@ -1071,6 +1072,32 @@ window.FunnelSwiftConfig = {
       </ul>
       <p>New accounts start with sample text ready to edit — save it to make it yours.</p>
 
+      <h2 id="accessibility">♿ Accessibility &mdash; toolbar and badge (ADASwift)</h2>
+      <p>Every page can turn on two optional accessibility features from the editor&rsquo;s
+        <strong>Accessibility (ADASwift)</strong> box (next to the cookie banner settings). Both are
+        <strong>off by default</strong> and set <strong>per page</strong>, so you can try them on one
+        page first.</p>
+      <h3>The accessibility toolbar</h3>
+      <p>Tick <em>Show the accessibility toolbar to visitors</em> and the page loads ADASwift&rsquo;s
+        toolbar: visitors can switch high contrast, text size, a reading guide, spacing, text-to-speech
+        and more without changing your page&rsquo;s design. It is the same toolbar ADASwift sells on
+        its own, loaded from app.adaswift.com &mdash; you never paste code.</p>
+      <h3>The WCAG 2.1 AA Checked badge</h3>
+      <p>Tick <em>Show the &ldquo;WCAG 2.1 AA Checked by ADASwift&rdquo; badge</em> and the page carries
+        a small badge at the bottom of its content. The badge only appears while this page&rsquo;s most
+        recent automated check is finished and found <strong>no issues</strong> &mdash; a page with
+        findings, an unfinished check or a failed check shows no badge at all.</p>
+      <h3>How the check works</h3>
+      <p>Every time you save a live page, FunnelSwift asks ADASwift to scan that page&rsquo;s public
+        address with axe (the same engine behind the ADASwift scanner) against WCAG 2.1 A/AA. The
+        result shows in the box: passed, findings to fix (with the worst rules named), or failed.
+        Results refresh by themselves while the box is open for up to a minute; press that box&rsquo;s
+        <strong>Save</strong> again to re-check the page.</p>
+      <h3>What it does and does not mean</h3>
+      <p>The check is an <strong>automated</strong> scan of one page. Passing it does not make the
+        page legally compliant, and the toolbar is a comfort layer for visitors &mdash; real
+        accessibility comes from fixing the content. Use the findings as a to-do list, and see
+        <a href="https://adaswift.com/">ADASwift</a> for full-site scanning and remediation.</p>
       <h2 id="plans">💳 Plans</h2>
       <p>Configure subscription plans for your tenants. Plans define feature access, credit limits, commissions, and pricing. Each plan can have custom features (analytics, import/export, Kinetic card limits, QR code limits, template access, etc.).</p>
       <p><strong>Prices and rates are saved exactly as typed.</strong> The Price, Annual price and commission rate boxes accept up to four decimal places (for example 1234.5678 or a 12.3456% rate). A figure with more than four decimal places is refused rather than rounded, because a rounded price would not be the one you typed.</p>

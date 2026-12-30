@@ -577,7 +577,7 @@ pub async fn list_cards(
         .parse()
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
     let rows = sqlx::query(
-        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, cookie_banner_enabled, cookie_banner_privacy_url, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, header_code, footer_code, body_code, reward_campaign_slug, reward_campaign_name, created_at, updated_at FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
+        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, cookie_banner_enabled, cookie_banner_privacy_url, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, header_code, footer_code, body_code, reward_campaign_slug, reward_campaign_name, created_at, updated_at, ada_toolbar, ada_badge, ada_scan FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
     ).bind(tenant_id).fetch_all(&state.pool).await?;
     use sqlx::Row;
     let cards: Vec<Value> = rows.iter().map(|r| json!({
@@ -655,6 +655,11 @@ pub async fn list_cards(
         // link from these. NOT plan-gated: a consent banner is a compliance basic, not a premium.
         "cookie_banner_enabled": r.try_get::<Option<bool>, _>("cookie_banner_enabled").unwrap_or(None).unwrap_or(false),
         "cookie_banner_privacy_url": r.try_get::<Option<String>, _>("cookie_banner_privacy_url").unwrap_or(None),
+        // ADASwift accessibility integration (2026-12-30): the per-page toolbar/badge switches and
+        // the latest scan snapshot (the editor reads the snapshot to show the check's outcome).
+        "ada_toolbar": r.try_get::<Option<bool>, _>("ada_toolbar").unwrap_or(None).unwrap_or(false),
+        "ada_badge": r.try_get::<Option<bool>, _>("ada_badge").unwrap_or(None).unwrap_or(false),
+        "ada_scan": r.try_get::<Option<Value>, _>("ada_scan").unwrap_or(None),
         "created_at": r
             .try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")
             .map(|t| t.to_rfc3339())
@@ -1249,6 +1254,27 @@ pub async fn update_card(
             ))
         }
     };
+    // ADASwift accessibility integration (2026-12-30), per page: the visitor toolbar (loader.js)
+    // and the "WCAG 2.1 AA Checked by ADASwift" badge. Absent leaves the column alone; anything
+    // other than true/false is a 400 rather than a silent default.
+    let ada_toolbar: Option<bool> = match body.get("ada_toolbar") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "ada_toolbar must be true or false".into(),
+            ))
+        }
+    };
+    let ada_badge: Option<bool> = match body.get("ada_badge") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "ada_badge must be true or false".into(),
+            ))
+        }
+    };
     let cookie_banner_privacy_url: Option<String> = match body.get("cookie_banner_privacy_url") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => {
@@ -1483,7 +1509,7 @@ pub async fn update_card(
         .get("legal_overrides")
         .filter(|v| !v.is_null())
         .cloned();
-    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active), scheme=COALESCE($27,scheme), base_color=COALESCE($28,base_color), gradient_type=COALESCE($29,gradient_type), gradient_from=COALESCE($30,gradient_from), gradient_to=COALESCE($31,gradient_to), pattern=COALESCE($32,pattern), motion=COALESCE($33::varchar,motion), seo_title=COALESCE($34,seo_title), seo_description=COALESCE($35,seo_description), seo_image=COALESCE($36,seo_image), seo_keywords=COALESCE($37,seo_keywords), seo_noindex=COALESCE($38,seo_noindex), header_code=COALESCE($39,header_code), footer_code=COALESCE($40,footer_code), body_code=COALESCE($41,body_code), cookie_banner_enabled=COALESCE($42,cookie_banner_enabled), cookie_banner_privacy_url=COALESCE($43,cookie_banner_privacy_url), legal_overrides=COALESCE($44::jsonb,legal_overrides), reward_campaign_slug=CASE WHEN $45::text IS NULL THEN reward_campaign_slug ELSE NULLIF($45::text,'') END, reward_campaign_name=CASE WHEN $46::text IS NULL THEN reward_campaign_name ELSE NULLIF($46::text,'') END WHERE id=$1 AND tenant_id=$2 RETURNING slug")
+    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active), scheme=COALESCE($27,scheme), base_color=COALESCE($28,base_color), gradient_type=COALESCE($29,gradient_type), gradient_from=COALESCE($30,gradient_from), gradient_to=COALESCE($31,gradient_to), pattern=COALESCE($32,pattern), motion=COALESCE($33::varchar,motion), seo_title=COALESCE($34,seo_title), seo_description=COALESCE($35,seo_description), seo_image=COALESCE($36,seo_image), seo_keywords=COALESCE($37,seo_keywords), seo_noindex=COALESCE($38,seo_noindex), header_code=COALESCE($39,header_code), footer_code=COALESCE($40,footer_code), body_code=COALESCE($41,body_code), cookie_banner_enabled=COALESCE($42,cookie_banner_enabled), cookie_banner_privacy_url=COALESCE($43,cookie_banner_privacy_url), legal_overrides=COALESCE($44::jsonb,legal_overrides), reward_campaign_slug=CASE WHEN $45::text IS NULL THEN reward_campaign_slug ELSE NULLIF($45::text,'') END, reward_campaign_name=CASE WHEN $46::text IS NULL THEN reward_campaign_name ELSE NULLIF($46::text,'') END , ada_toolbar=COALESCE($47,ada_toolbar), ada_badge=COALESCE($48,ada_badge) WHERE id=$1 AND tenant_id=$2 RETURNING slug")
         .bind(id).bind(tenant_id)
         .bind(body["title"].as_str())
         .bind(bio)
@@ -1514,6 +1540,7 @@ pub async fn update_card(
         .bind(legal_overrides)
         .bind(body["reward_campaign_slug"].as_str())
         .bind(body["reward_campaign_name"].as_str())
+        .bind(ada_toolbar).bind(ada_badge)
         .fetch_optional(&state.pool).await;
     // THE ADDRESS WAS TAKEN BETWEEN THE CHECK AND THE WRITE (measured live 2026-11-17).
     // The pre-check above reads a free address and then this UPDATE writes it, so two saves that
@@ -1555,6 +1582,27 @@ pub async fn update_card(
     // The address the row ACTUALLY holds, so the editor can print the page link it just saved
     // instead of echoing what was typed (`/k/<returned>`).
     let saved_slug = result.ok_or_else(|| AppError::NotFound("Card not found".into()))?;
+    // ADASwift accessibility check (2026-12-30). Every save of a LIVE card asks ADASwift for a
+    // fresh scan of its public page — the snapshot in `ada_scan` is what the badge requires, so it
+    // must follow the page's last edit. An inactive card is skipped: its address serves no page.
+    if let Ok(Some((is_live, scan_slug))) = sqlx::query_as::<_, (bool, String)>(
+        "SELECT is_active, slug FROM kinetic_cards WHERE id = $1 AND tenant_id = $2",
+    )
+    .bind(id)
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await
+    {
+        if is_live {
+            crate::ada_scan::spawn_scan_request(
+                state.pool.clone(),
+                tenant_id,
+                id,
+                scan_slug,
+                state.internal_sync_key.clone(),
+            );
+        }
+    }
     // A RENAMED CARD KEEPS ITS OLD ADDRESS ALIVE (migration 136). Every business card, QR code and
     // social post already printed with the previous /k/<slug> would otherwise answer "Card not
     // found" the moment this save landed. `render_card` answers a 302 to the card's CURRENT slug for
@@ -2933,7 +2981,7 @@ pub async fn render_card(
         // a claimed host answers only its own workspace's cards, and anything else is 404. The
         // fallback still applies where there is no scope at all (the product domain), which is the
         // only place it was ever meant to keep a printed link working.
-        "SELECT k.id, k.layout_version, k.content_v2, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.user_id, k.legal_overrides, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.seo_title, k.seo_description, k.seo_image, k.seo_noindex, k.seo_keywords, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, k.header_code, k.footer_code, k.body_code, k.cookie_banner_enabled, k.cookie_banner_privacy_url, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding, EXISTS(SELECT 1 FROM tenant_logos tl WHERE tl.tenant_id = k.tenant_id) AS has_logo FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active AND ($2::uuid IS NULL OR k.tenant_id = $2) ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
+        "SELECT k.id, k.layout_version, k.content_v2, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.user_id, k.legal_overrides, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.seo_title, k.seo_description, k.seo_image, k.seo_noindex, k.seo_keywords, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, k.header_code, k.footer_code, k.body_code, k.cookie_banner_enabled, k.cookie_banner_privacy_url, k.ada_toolbar, k.ada_badge, k.ada_scan, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding, EXISTS(SELECT 1 FROM tenant_logos tl WHERE tl.tenant_id = k.tenant_id) AS has_logo FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active AND ($2::uuid IS NULL OR k.tenant_id = $2) ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
     )
     .bind(&slug)
     .bind(scope)
@@ -3784,6 +3832,39 @@ pub async fn render_card(
     } else {
         String::new()
     };
+    // ADASwift accessibility integration (2026-12-30). `ada_toolbar` loads ADASwift's assistive
+    // toolbar on this page (the platform client for funnelswift.net; visitors get contrast, text
+    // size, reading guide, text-to-speech). `ada_badge` draws the "WCAG 2.1 AA Checked by
+    // ADASwift" pill ONLY when the card's latest scan is FINISHED with ZERO violations — a missing,
+    // queued or failed scan, or any finding, shows nothing.
+    let ada_toolbar_on: bool = r
+        .try_get::<Option<bool>, _>("ada_toolbar")
+        .unwrap_or(None)
+        .unwrap_or(false);
+    let ada_badge_on: bool = r
+        .try_get::<Option<bool>, _>("ada_badge")
+        .unwrap_or(None)
+        .unwrap_or(false);
+    let ada_scan: Option<Value> = r.try_get::<Option<Value>, _>("ada_scan").unwrap_or(None);
+    let ada_scan_passed = ada_scan
+        .as_ref()
+        .map(|s| {
+            s.get("status").and_then(|v| v.as_str()) == Some("done")
+                && s.get("violations").and_then(|v| v.as_i64()) == Some(0)
+        })
+        .unwrap_or(false);
+    let ada_toolbar_html = if ada_toolbar_on {
+        "<script src=\"https://app.adaswift.com/widget/loader.js\" data-domain=\"funnelswift.net\" async></script>"
+            .to_string()
+    } else {
+        String::new()
+    };
+    let ada_badge_html = if ada_badge_on && ada_scan_passed {
+        "<div class=\"ada-checked-wrap\" style=\"position:relative;z-index:3;display:flex;justify-content:center;margin:14px auto 0\"><a href=\"https://adaswift.com/\" target=\"_blank\" rel=\"noopener\" aria-label=\"WCAG 2.1 AA checked by ADASwift\" style=\"display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;border:1px solid currentColor;color:inherit;opacity:.8;text-decoration:none;font-size:11px;font-weight:600;letter-spacing:.2px\"><span aria-hidden=\"true\">&#10003;</span><span>WCAG 2.1 AA Checked by ADASwift</span></a></div>"
+            .to_string()
+    } else {
+        String::new()
+    };
     let account_logo = if has_logo {
         tenant_id
             .map(|t| format!("/api/v1/branding/logo/{t}"))
@@ -4013,7 +4094,7 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 {custom_body}
 <script>
 (function(){{try{{var c="{card_id_tracker}";if(!c||c.length<10)return;var a="https://funnelswift.net";var u=navigator.userAgent||"";if(/bot|crawler|spider/i.test(u))return;var s=(function(){{try{{var k="fs_sid",v=sessionStorage.getItem(k);if(!v){{v=Date.now().toString(36)+Math.random().toString(36).slice(2,10);sessionStorage.setItem(k,v)}}return v}}catch(e){{return""}}}})();function t(e,x){{var b={{event_type:e||"view",session_id:s.substring(0,64),user_agent:u.substring(0,500),referrer_url:document.referrer||"",device_type:screen.width<768?"mobile":screen.width<1024?"tablet":"desktop",screen_size:(screen.width||0)+"x"+(screen.height||0)}};var p=new URLSearchParams(location.search);["utm_source","utm_medium","utm_campaign","utm_content","utm_term"].forEach(function(k){{var v=p.get(k);if(v)b[k]=v}});if(x)Object.assign(b,x);try{{if(window.fetch){{fetch(a+"/card/"+c+"/track",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(b),keepalive:!0}});return}}}}catch(e){{}}var r=new XMLHttpRequest();r.open("POST",a+"/card/"+c+"/track",!0);r.setRequestHeader("Content-Type","application/json");r.send(JSON.stringify(b))}}setTimeout(function(){{t("view")}},100);var lv=0;document.addEventListener("visibilitychange",function(){{if(document.visibilityState==="hidden"&&!lv){{lv=1;t("leave")}}}});document.querySelectorAll("a[href]").forEach(function(e){{e.addEventListener("click",function(){{t("click",{{click_label:(e.textContent||"").trim().substring(0,100),click_url:e.getAttribute("href")||""}})}})}})}}catch(e){{}}}})();
-</script>{blocks_script}{legal_footer}{cookie_banner}{branding_html}{custom_footer}
+</script>{blocks_script}{ada_badge_html}{legal_footer}{cookie_banner}{branding_html}{ada_toolbar_html}{custom_footer}
 </body>
 </html>"#,
         page_title_display = page_title_display,
@@ -4040,6 +4121,8 @@ h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
         blocks_css = blocks_css,
         blocks_script = blocks_script,
         branding_html = branding_html,
+        ada_toolbar_html = ada_toolbar_html,
+        ada_badge_html = ada_badge_html,
         motion = motion,
         legal_footer = legal_footer,
         cookie_banner = cookie_banner,
