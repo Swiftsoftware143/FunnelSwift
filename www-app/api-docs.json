@@ -1063,6 +1063,10 @@
                   "plan_slug": {
                     "type": "string",
                     "description": "The plan/product the visitor picked before signing up.  The public signup page forwards it as `plan` (`/signup.html?plan=kinetic-pro` \u2014 the pricing cards have carried the slug since 2026-10-21), while API callers have always used `plan_slug`. BOTH names are accepted here, because a field that only one of the two callers can fill is a field that silently does nothing: measured live 2026-10-21, the page posted `plan: \"kinetic-pro\"` and this struct ignored it, so `register` seated the visitor on the Capture free tier while the page had just told them they picked Kinetic."
+                  },
+                  "username": {
+                    "type": "string",
+                    "description": "The username claimed at signup (David, 2026-12-30): kntcrd.com/<username> becomes this workspace's home path and every card nests under it. Optional at the wire level; saved as the tenant's `subdomain` setting through `normalize_subdomain`."
                   }
                 },
                 "required": [
@@ -1369,6 +1373,21 @@
                   },
                   "status": {
                     "type": "string"
+                  },
+                  "tag_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "Lead-tag binding by ID (kanban t_9bccda81). Combined with `tag_names` (see `resolve_campaign_tags`); a present key REPLACES the stored list, so `[]` clears it."
+                  },
+                  "tag_names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Lead-tag binding by NAME \u2014 each name resolves to its tag row (create-if-missing)."
                   }
                 },
                 "required": [
@@ -1485,7 +1504,67 @@
                   },
                   "status": {
                     "type": "string"
+                  },
+                  "tag_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "Lead-tag binding by ID (kanban t_9bccda81). Combined with `tag_names`; a present key REPLACES the stored list (`[]` clears it), an absent key leaves it as-is."
+                  },
+                  "tag_names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Lead-tag binding by NAME \u2014 each name resolves to its tag row (create-if-missing)."
                   }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/campaigns/{id}/message": {
+      "post": {
+        "summary": "POST /api/v1/campaigns/{id}/message",
+        "tags": [
+          "Campaigns & sequences"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "lead_id": {}
                 }
               }
             }
@@ -1808,6 +1887,8 @@
                   "name": {},
                   "is_active": {},
                   "ask_phone": {},
+                  "reward_campaign_slug": {},
+                  "reward_campaign_name": {},
                   "password": {},
                   "consent_required": {},
                   "age_gate_type": {},
@@ -2495,6 +2576,8 @@
                   "theme": {},
                   "video_provider": {},
                   "video_id": {},
+                  "reward_campaign_slug": {},
+                  "reward_campaign_name": {},
                   "scheme": {},
                   "base_color": {},
                   "gradient_type": {},
@@ -2598,6 +2681,8 @@
                 "properties": {
                   "seo_noindex": {},
                   "cookie_banner_enabled": {},
+                  "ada_toolbar": {},
+                  "ada_badge": {},
                   "cookie_banner_privacy_url": {},
                   "video_provider": {},
                   "is_active": {},
@@ -2609,6 +2694,7 @@
                   "pattern": {},
                   "motion": {},
                   "slug": {},
+                  "legal_overrides": {},
                   "theme": {},
                   "theme_slug": {},
                   "template_type": {},
@@ -2633,7 +2719,9 @@
                   "button_text_color": {},
                   "btn_color": {},
                   "title": {},
-                  "avatar_url": {}
+                  "avatar_url": {},
+                  "reward_campaign_slug": {},
+                  "reward_campaign_name": {}
                 }
               }
             }
@@ -2992,6 +3080,61 @@
           },
           "401": {
             "description": "Missing or invalid API key"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/kinetic/home-card": {
+      "get": {
+        "summary": "GET /api/v1/kinetic/home-card",
+        "tags": [
+          "Cards & pages"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "PUT /api/v1/kinetic/home-card",
+        "tags": [
+          "Cards & pages"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload). Other keys are accepted as-is (flat {key: value}).",
+                "properties": {
+                  "card_id": {},
+                  "home_card_id": {}
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5467,6 +5610,58 @@
         "security": []
       }
     },
+    "/api/v1/public/card-preview/{slug}": {
+      "get": {
+        "summary": "GET /api/v1/public/card-preview/{slug}",
+        "tags": [
+          "Public & system"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "amount",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "product_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "affiliate_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": []
+      }
+    },
     "/api/v1/public/plans": {
       "get": {
         "summary": "GET /api/v1/public/plans",
@@ -5562,6 +5757,23 @@
                 ]
               }
             }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/v1/public/username-availability": {
+      "get": {
+        "summary": "GET /api/v1/public/username-availability",
+        "tags": [
+          "Public & system"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
           }
         },
         "security": []
@@ -7254,6 +7466,10 @@
                   "legal_text": {
                     "type": "string",
                     "description": "Per-form legal override (2026-12-15). Empty = use the account default. The account default is ONE privacy+terms text in `tenant_settings` key `legal_text`; this field overrides it here."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "description": "Capture mode (2026-12-27): `form` (FunnelSwift renders its own form \u2014 the existing inline/age_gate/slide_in presentations) or `reader` (a snippet that reads an EXISTING form on the customer's page, auto-detects its fields and mirrors the submission to FunnelSwift). The tag binding and the web-to-lead door are identical for both."
                   }
                 },
                 "required": [
@@ -7334,6 +7550,7 @@
                   "form_title": {},
                   "fields": {},
                   "presentation": {},
+                  "mode": {},
                   "gate_mode": {},
                   "slide_position": {},
                   "exit_url": {},
@@ -7507,11 +7724,13 @@
                 "properties": {
                   "source_app": {},
                   "event": {},
+                  "lead_email": {},
+                  "email": {},
+                  "campaign_slug": {},
+                  "tenant_id": {},
                   "amount": {},
                   "cookie_id": {},
                   "provider_session_id": {},
-                  "lead_email": {},
-                  "email": {},
                   "event_id": {},
                   "lead_id": {},
                   "affiliate_id": {},
@@ -7826,18 +8045,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
         "security": []
       }
     },
@@ -7964,18 +8171,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
         "security": []
       }
     },
@@ -8163,6 +8358,70 @@
         "security": []
       }
     },
+    "/funnel/{slug}/reward": {
+      "get": {
+        "summary": "GET /funnel/{slug}/reward",
+        "tags": [
+          "Cards & pages"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": []
+      },
+      "post": {
+        "summary": "POST /funnel/{slug}/reward",
+        "tags": [
+          "Cards & pages"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
     "/funnel/{slug}/submit": {
       "post": {
         "summary": "POST /funnel/{slug}/submit",
@@ -8279,6 +8538,58 @@
         "summary": "POST /k/{slug}/lead",
         "tags": [
           "Leads"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": []
+      }
+    },
+    "/k/{slug}/reward": {
+      "get": {
+        "summary": "GET /k/{slug}/reward",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": []
+      },
+      "post": {
+        "summary": "POST /k/{slug}/reward",
+        "tags": [
+          "Other"
         ],
         "responses": {
           "200": {
@@ -8471,18 +8782,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "description": "Free-form JSON body \u2014 keys listed here are the ones the handler reads from it (read from source; no fixed struct declares this payload).",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
         "security": []
       }
     },
@@ -8644,6 +8943,41 @@
             }
           }
         },
+        "security": []
+      }
+    },
+    "/u/{username}/{slug}": {
+      "get": {
+        "summary": "GET /u/{username}/{slug}",
+        "tags": [
+          "Team & keys"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": []
       }
     }
