@@ -163,9 +163,11 @@ pub async fn set_brand_palette(
     }
     let value = json!(palette);
     sqlx::query(
-        "INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'brand_palette', $2) \
-         ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+        "INSERT INTO tenant_settings (id, tenant_id, key, value, created_at, updated_at) \
+         VALUES ($1, $2, 'brand_palette', $3, NOW(), NOW()) \
+         ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
     )
+    .bind(Uuid::new_v4())
     .bind(tenant_id)
     .bind(&value)
     .execute(&state.pool)
