@@ -117,6 +117,28 @@ async fn picked_reward(state: &AppState, src: &RewardSource) -> AppResult<Value>
 }
 
 /// `GET /k/:slug/reward` — the card's one picked campaign, or `null`.
+/// `GET /u/:username/:slug/reward` — the nested card address's Claim reward read (David,
+/// 2026-12-30). The card is resolved from the slug and this host's workspace.
+pub async fn list_card_reward_nested(
+    axum::extract::Path((_username, slug)): axum::extract::Path<(String, String)>,
+    host: axum::extract::Host,
+    state: State<AppState>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    list_card_reward(axum::extract::Path(slug), host, state, headers).await
+}
+
+/// `POST /u/:username/:slug/reward` — the nested card address's Claim reward.
+pub async fn claim_card_reward_nested(
+    axum::extract::Path((_username, slug)): axum::extract::Path<(String, String)>,
+    host: axum::extract::Host,
+    state: State<AppState>,
+    headers: HeaderMap,
+    body: Json<Value>,
+) -> AppResult<Json<Value>> {
+    claim_card_reward(axum::extract::Path(slug), host, state, headers, body).await
+}
+
 pub async fn list_card_reward(
     axum::extract::Path(slug): axum::extract::Path<String>,
     axum::extract::Host(host): axum::extract::Host,

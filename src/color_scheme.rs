@@ -162,6 +162,46 @@ pub fn check_readable(
 }
 
 /// Fold a client-sent scheme token onto the accepted vocabulary; unknown → the "off" value.
+/// "Fill every part" (David, 2026-12-30): derive every card colour from 2 or 3 brand colours.
+/// Same maths as the kinetic-cards crate's `palette_fill`, applied to the v1 card's dark ground:
+/// the main colour becomes accent, first glow and (readably deepened) the button; the second
+/// becomes the button's fade end, the second glow and the panel outline; an optional third tints
+/// the page. Text stays white on dark.
+pub fn palette_fill_v1(brand: &[String]) -> serde_json::Value {
+    use kinetic_cards::theme::{contrast, readable, Rgb};
+    let white = Rgb(255, 255, 255);
+    let ink = Rgb(10, 12, 20);
+    let cols: Vec<Rgb> = brand.iter().filter_map(|h| Rgb::parse(h)).take(3).collect();
+    let Some(&main) = cols.first() else {
+        return serde_json::json!({});
+    };
+    let second = cols.get(1).copied().unwrap_or(main.mix(white, 0.25));
+    let tint = cols.get(2).copied().unwrap_or(main);
+    let bg = Rgb::parse("#121212").unwrap().mix(tint, 0.16);
+    let surface = Rgb::parse("#1f2937").unwrap().mix(main, 0.10);
+    let button_text = if contrast(white, main).min(contrast(white, second))
+        >= contrast(ink, main).min(contrast(ink, second))
+    {
+        white
+    } else {
+        ink
+    };
+    let btn_a = readable(main, button_text, 4.5);
+    let btn_b = readable(second, button_text, 4.5);
+    let border = surface.mix(second, 0.45);
+    serde_json::json!({
+        "bg_color": bg.hex(),
+        "accent_color": main.hex(),
+        "text_color": white.hex(),
+        "button_bg_color": btn_a.hex(),
+        "button_text_color": button_text.hex(),
+        "button_2_color": btn_b.hex(),
+        "glow_a": main.hex(),
+        "glow_b": second.hex(),
+        "border_color": border.hex(),
+    })
+}
+
 pub fn normalise_scheme(raw: &str) -> &'static str {
     let t = raw.trim().to_ascii_lowercase();
     for s in SCHEMES {

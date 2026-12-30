@@ -29,9 +29,9 @@ pub struct RenderOptions {
     pub assets: Assets,
     /// Public address of this card, for `og:url` and the canonical link.
     pub page_url: Option<String>,
-    /// Save contact target, e.g. `/k/david/contact.vcf`.
+    /// Save contact target, e.g. `/c/david/contact.vcf`.
     pub vcard_url: String,
-    /// Where the lead form posts, e.g. `/k/david/lead`.
+    /// Where the lead form posts, e.g. `/c/david/lead`.
     pub lead_url: String,
     pub privacy_url: Option<String>,
     pub terms_url: Option<String>,
@@ -46,7 +46,7 @@ pub struct RenderOptions {
     /// Other cards of the same account that this card opens, by card id. The host fills this
     /// (see `validate::card_refs`). A button whose card is missing here isn't shown.
     pub cards: HashMap<String, LinkedCard>,
-    /// Add to calendar target, e.g. `/k/david/event.ics`.
+    /// Add to calendar target, e.g. `/e/mixer/event.ics`.
     pub ics_url: String,
     /// Rendering inside a pop-up sheet on another card: no footer badge, no page background.
     pub embed: bool,
@@ -78,6 +78,9 @@ pub struct RenderOptions {
     /// footer links open them in a pop-up over the card instead of going to `privacy_url` /
     /// `terms_url`. Empty fields fall back to the default text.
     pub legal: Option<crate::legal::LegalTexts>,
+    /// The account's brand palette (2-3 hex colours). Fills every colour the card doesn't set,
+    /// unless the card has `ignore_palette`. `None` = no palette.
+    pub palette: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -98,9 +101,9 @@ pub struct BookingSlot {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinkedCard {
-    /// Full page, e.g. `/k/spring-mixer`.
+    /// Full page, e.g. `/e/spring-mixer`.
     pub url: String,
-    /// The same card for the pop-up, e.g. `/k/spring-mixer?embed=1`.
+    /// The same card for the pop-up, e.g. `/e/spring-mixer?embed=1`.
     pub embed_url: String,
 }
 
@@ -108,6 +111,7 @@ impl Default for RenderOptions {
     fn default() -> Self {
         RenderOptions {
             assets: Assets::Inline,
+            palette: None,
             page_url: None,
             vcard_url: "contact.vcf".into(),
             lead_url: "lead".into(),
@@ -385,7 +389,8 @@ pub fn render_page(c: &CardContent, o: &RenderOptions) -> String {
     if !brand.is_empty() {
         let _ = writeln!(h, "<style>{brand}</style>");
     }
-    let own = crate::theme::colors_css(&t_tok, c.brand_color.as_deref(), &c.colors);
+    let eff = crate::theme::effective_colors(&t_tok, c, o.palette.as_deref());
+    let own = crate::theme::colors_css(&t_tok, c.brand_color.as_deref(), &eff);
     if !own.is_empty() {
         let _ = writeln!(h, "<style>{own}</style>");
     }

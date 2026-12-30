@@ -29,6 +29,10 @@ pub struct CardContent {
     /// point; any colour set here replaces the theme's. Only colours: layout stays locked.
     #[serde(default, skip_serializing_if = "Colors::is_empty")]
     pub colors: Colors,
+    /// The account's brand palette (2-3 colours, saved once for all its cards) fills every
+    /// colour this card doesn't set itself. `true` = this card keeps its theme colours instead.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ignore_palette: bool,
     /// Font pair from a short list. Empty = the theme's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typeface: Option<Typeface>,
@@ -1057,14 +1061,48 @@ pub struct Colors {
     /// Icons in rows and tiles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Main button fades to this colour (from `button`). Empty = the theme's own sheen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button_2: Option<String>,
+    /// The two soft glows behind the card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glow_a: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glow_b: Option<String>,
+    /// Outline of panels and rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border: Option<String>,
+    /// How solid the panels are, 40 (very see-through) to 100 (solid). Theme default 84.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel_opacity: Option<u8>,
+    /// Shadow strength under panels and rows, 0 (none) to 100. Theme default 60.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<u8>,
 }
 
 impl Colors {
-    pub const FIELDS: [&'static str; 10] = ["page_top", "page_bottom", "surface", "button", "button_text", "secondary", "secondary_text", "heading", "text", "icon"];
-    pub fn is_empty(&self) -> bool {
-        self.fields().iter().all(|(_, v)| v.is_none())
+    /// These colours on top of `base`: every field set here wins, the rest come from `base`.
+    pub fn over(&self, base: &Colors) -> Colors {
+        let mut out = base.clone();
+        for ((_, dst), (_, src)) in out.fields_mut().into_iter().zip(self.fields()) {
+            if src.is_some() {
+                *dst = src.clone();
+            }
+        }
+        if self.panel_opacity.is_some() {
+            out.panel_opacity = self.panel_opacity;
+        }
+        if self.shadow.is_some() {
+            out.shadow = self.shadow;
+        }
+        out
     }
-    pub fn fields(&self) -> [(&'static str, &Option<String>); 10] {
+    /// The colour (hex) fields, in the editor's order. `panel_opacity` and `shadow` are numbers.
+    pub const FIELDS: [&'static str; 14] = ["page_top", "page_bottom", "glow_a", "glow_b", "surface", "border", "button", "button_2", "button_text", "secondary", "secondary_text", "heading", "text", "icon"];
+    pub fn is_empty(&self) -> bool {
+        self.fields().iter().all(|(_, v)| v.is_none()) && self.panel_opacity.is_none() && self.shadow.is_none()
+    }
+    pub fn fields(&self) -> [(&'static str, &Option<String>); 14] {
         [
             ("page_top", &self.page_top),
             ("page_bottom", &self.page_bottom),
@@ -1076,9 +1114,13 @@ impl Colors {
             ("heading", &self.heading),
             ("text", &self.text),
             ("icon", &self.icon),
+            ("button_2", &self.button_2),
+            ("glow_a", &self.glow_a),
+            ("glow_b", &self.glow_b),
+            ("border", &self.border),
         ]
     }
-    pub fn fields_mut(&mut self) -> [(&'static str, &mut Option<String>); 10] {
+    pub fn fields_mut(&mut self) -> [(&'static str, &mut Option<String>); 14] {
         [
             ("page_top", &mut self.page_top),
             ("page_bottom", &mut self.page_bottom),
@@ -1090,6 +1132,10 @@ impl Colors {
             ("heading", &mut self.heading),
             ("text", &mut self.text),
             ("icon", &mut self.icon),
+            ("button_2", &mut self.button_2),
+            ("glow_a", &mut self.glow_a),
+            ("glow_b", &mut self.glow_b),
+            ("border", &mut self.border),
         ]
     }
     /// Plain name for the editor's Colours panel.
@@ -1105,6 +1151,12 @@ impl Colors {
             "heading" => "Name and headings",
             "text" => "Body text",
             "icon" => "Icons",
+            "button_2" => "Main button fades to",
+            "glow_a" => "Glow behind the card (1)",
+            "glow_b" => "Glow behind the card (2)",
+            "border" => "Outlines",
+            "panel_opacity" => "Panels: see-through to solid",
+            "shadow" => "Shadow strength",
             _ => "Colour",
         }
     }
@@ -1142,4 +1194,18 @@ impl Legal {
     pub fn is_empty(&self) -> bool {
         self.privacy.is_none() && self.terms.is_none()
     }
+}
+
+/// An account's brand palette: 2 or 3 hex colours, entered once and used by every card.
+pub fn clean_palette(v: &[String]) -> Result<Vec<String>, String> {
+    let out: Vec<String> = v.iter().map(|x| x.trim()).filter(|x| !x.is_empty()).map(String::from).collect();
+    if out.is_empty() {
+        return Ok(out);
+    }
+    if !(2..=3).contains(&out.len()) {
+        return Err("Use 2 or 3 brand colours.".into());
+    }
+    out.iter()
+        .map(|h| crate::theme::Rgb::parse(h).map(|c| c.hex()).ok_or_else(|| format!("{h} isn't a hex colour, like #1a7f99.")))
+        .collect()
 }

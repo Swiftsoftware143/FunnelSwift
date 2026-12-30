@@ -40,6 +40,8 @@ pub struct Ctx {
     pub own_cards: Option<Vec<CardSummary>>,
     /// The account's IncentiveSwift connection (Integration Center). `None` = not checked.
     pub incentive: Option<Incentive>,
+    /// The account's brand palette, so contrast is checked on the colours the card will show.
+    pub palette: Option<Vec<String>>,
 }
 
 /// What the Integration Center says about IncentiveSwift for this account.
@@ -75,6 +77,7 @@ impl Default for Ctx {
             own_cards: None,
             incentive: None,
             preview: false,
+            palette: None,
         }
     }
 }
@@ -395,14 +398,30 @@ impl V<'_> {
         for name in bad {
             self.err(format!("colors.{name}"), "bad_color", "Use one hex colour, like #1a7f99.");
         }
+        if let Some(o) = c.colors.panel_opacity {
+            if !(crate::theme::PANEL_MIN..=100).contains(&o) {
+                self.err("colors.panel_opacity", "out_of_range", format!("Use {} to 100.", crate::theme::PANEL_MIN));
+            }
+        }
+        if let Some(sh) = c.colors.shadow {
+            if sh > 100 {
+                self.err("colors.shadow", "out_of_range", "Use 0 to 100.");
+            }
+        }
         if c.colors.is_empty() {
             return;
         }
         let theme = c.theme.unwrap_or(t.default_theme).tokens();
-        let r = crate::theme::resolve(&theme, c.brand_color.as_deref(), &c.colors);
+        let eff = crate::theme::effective_colors(&theme, c, self.ctx.palette.as_deref());
+        let r = crate::theme::resolve(&theme, c.brand_color.as_deref(), &eff);
         let k = &c.colors;
-        let pairs: [(&str, Rgb, Rgb, f64, &str); 6] = [
+        // A see-through panel shows the page through it, so check text on the mix.
+        let see = f64::from(100 - k.panel_opacity.unwrap_or(84).clamp(crate::theme::PANEL_MIN, 100)) / 100.0;
+        let panel = r.surface.mix(r.page_top, see);
+        let pairs: [(&str, Rgb, Rgb, f64, &str); 8] = [
             ("colors.text", r.text, r.surface, 4.5, "Body text"),
+            ("colors.text", r.text, panel, 4.5, "Body text on see-through panels"),
+            ("colors.button_text", r.button_text, r.button_2, 4.5, "Main button text where the button fades"),
             ("colors.text", r.text, r.page_bottom, 4.5, "Body text on the page"),
             ("colors.heading", r.heading, r.page_top, 3.0, "The name"),
             ("colors.button_text", r.button_text, r.button, 4.5, "Main button text"),
@@ -413,9 +432,9 @@ impl V<'_> {
         for (path, fg, bg, min, what) in pairs {
             // Only speak about what the owner set (directly or through the colour under it).
             let owned = match path {
-                "colors.text" => k.text.is_some() || k.surface.is_some() || k.page_bottom.is_some() || k.page_top.is_some(),
+                "colors.text" => k.text.is_some() || k.surface.is_some() || k.page_bottom.is_some() || k.page_top.is_some() || k.panel_opacity.is_some(),
                 "colors.heading" => k.heading.is_some() || (k.text.is_some() || k.page_top.is_some()),
-                "colors.button_text" => k.button.is_some() || k.button_text.is_some(),
+                "colors.button_text" => k.button.is_some() || k.button_text.is_some() || k.button_2.is_some(),
                 "colors.secondary_text" => k.secondary.is_some() || k.secondary_text.is_some(),
                 "colors.button" => k.button.is_some(),
                 _ => true,

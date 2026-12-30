@@ -3261,6 +3261,71 @@ fn form_script() -> String {
 }
 
 /// Render every block the card carries (plus its `kinetic_buttons` rows) to HTML + CSS + JS.
+/// The card's colour controls (David, 2026-12-30): where the main button fades to, the outline
+/// colour of panels and rows, panel see-through (40..100) and shadow strength (0..100). All
+/// optional — an unset field emits no CSS, so a card that never touched the Colours panel is
+/// byte-identical to before.
+#[derive(Default)]
+pub struct DepthStyle {
+    pub button_2: Option<String>,
+    pub border: Option<String>,
+    pub panel_opacity: Option<i16>,
+    pub shadow: Option<i16>,
+}
+
+/// Extra CSS appended after the block stylesheet for the colour controls. Same class names the
+/// block stylesheet above sets, so the cascade order (later rule wins) is what makes it apply.
+pub fn depth_css(accent: &str, bg: &str, d: &DepthStyle) -> String {
+    let a = safe_css_fragment(accent).unwrap_or_else(|| "#6366f1".to_string());
+    let mut css = String::new();
+    if let Some(b2) = d.button_2.as_deref().and_then(safe_css_fragment) {
+        css.push_str(&format!(
+            ".kbtn,.kbc-save{{background:linear-gradient(135deg,{a} 0%,{b2} 100%)}}\n"
+        ));
+    }
+    if let Some(bd) = d.border.as_deref().and_then(safe_css_fragment) {
+        css.push_str(&format!(
+            ".kblock,.kfeat,.kbc-row,.kcard,.ktier,.kstat,.kaction,.kchip,.kbadge,.kbtn-social,.kfield input,.kfield textarea{{border-color:{bd}}}\n"
+        ));
+    }
+    if let Some(o) = d.panel_opacity {
+        let o = o.clamp(kinetic_cards::theme::PANEL_MIN as i16, 100);
+        if o >= 100 {
+            // Solid: the panel is an opaque mix of the page and the accent.
+            let solid = match (
+                kinetic_cards::theme::Rgb::parse(bg),
+                kinetic_cards::theme::Rgb::parse(&a),
+            ) {
+                (Some(b), Some(acc)) => b.mix(acc, 0.14).hex(),
+                _ => "#1b1d24".to_string(),
+            };
+            css.push_str(&format!(
+                ".kblock,.kfeat,.kcard,.ktier,.kstat,.kaction{{background:{solid}}}\n"
+            ));
+        } else {
+            // See-through: the accent tint thins as the slider drops (84 -> 12%, the default look).
+            let pct = ((f64::from(o) * 12.0 / 84.0).round() as u8).clamp(1, 100);
+            css.push_str(&format!(
+                ".kblock,.kfeat,.kcard,.ktier,.kstat,.kaction{{background:color-mix(in srgb,{a} {pct}%,transparent)}}\n"
+            ));
+        }
+    }
+    if let Some(sh) = d.shadow {
+        let sh = sh.clamp(0, 100);
+        if sh == 0 {
+            css.push_str(
+                ".kblock,.kfeat,.kcard,.ktier,.kstat,.kaction,.kbc-row{box-shadow:none}\n",
+            );
+        } else {
+            css.push_str(&format!(
+                ".kblock,.kfeat,.kcard,.ktier,.kstat,.kaction,.kbc-row{{box-shadow:0 16px 32px -18px rgb(0 0 0 / {:.2})}}\n",
+                f64::from(sh) / 100.0
+            ));
+        }
+    }
+    css
+}
+
 pub fn render(blocks: &Value, buttons: &[CardButton], opts: &BlockOptions<'_>) -> Rendered {
     let mut rendered = Vec::new();
     let mut inner = String::new();

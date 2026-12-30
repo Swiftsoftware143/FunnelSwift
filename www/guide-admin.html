@@ -784,6 +784,11 @@
         </ul>
       </div>
 
+      <div class="card" id="colour-controls">
+        <h3>Colour controls (Colours panel)</h3>
+        <p>Every card editor carries a <strong>Colours</strong> panel on the Look &amp; Feel tab, on by default for all plans. Per card: <code>glow_a</code> / <code>glow_b</code> (two glows behind the card), <code>button_2_color</code> (main-button fade end), <code>border_color</code> (panel/row outline), <code>panel_opacity</code> (40 see-through to 100 solid), <code>shadow</code> (0 to 100) and <code>ignore_palette</code>. The workspace brand palette is stored once in <code>tenant_settings</code> under key <code>brand_palette</code> (2 or 3 hex colours) through <code>GET/PUT /api/v1/kinetic/brand-palette</code>; <code>POST /api/v1/kinetic/palette-fill</code> derives every colour for the "Fill every part" button. NULL means "not set", so the page falls back to the card accent and the workspace palette. The public page and the editor preview run the same maths (glow strength lowered until text over the glow stays 4.5:1).</p>
+      </div>
+
       <h2 id="theme-admin">🎨 Theme Management</h2>
 
       <div class="card">

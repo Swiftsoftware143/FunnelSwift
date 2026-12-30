@@ -177,6 +177,18 @@ pub trait KineticHost: Clone + Send + Sync + 'static {
     fn save_account_legal(&self, _editor: &Editor, _texts: &crate::legal::LegalTexts) -> impl Future<Output = Result<(), String>> + Send {
         async { Err("Legal text settings aren't set up yet.".to_string()) }
     }
+    /// The account's brand palette (2-3 hex colours, saved once in the editor's Colours panel).
+    fn brand_palette(&self, _editor: &Editor) -> impl Future<Output = Option<Vec<String>>> + Send {
+        async { None }
+    }
+    /// The same palette for a live card (look it up by the card's account).
+    fn brand_palette_for_card(&self, _card: &StoredCard) -> impl Future<Output = Option<Vec<String>>> + Send {
+        async { None }
+    }
+    /// Save the palette (already cleaned: 0, 2 or 3 `#rrggbb` values; empty = remove it).
+    fn save_brand_palette(&self, _editor: &Editor, _palette: &[String]) -> impl Future<Output = Result<(), String>> + Send {
+        async { Err("Brand palette isn't set up yet.".to_string()) }
+    }
     /// A visit, with the UTM tags it came with (empty when none). For the analytics home.
     fn card_visited(&self, _card: &StoredCard, _utm: &crate::model::Utm) -> impl Future<Output = ()> + Send {
         async {}
@@ -307,6 +319,7 @@ impl<H: KineticHost> Kinetic<H> {
         let mut o = self.options_for(card, form_sent);
         o.cards = self.linked(pairs);
         o.embed = embed;
+        o.palette = self.inner.host.brand_palette_for_card(card).await.filter(|p| p.len() >= 2);
         o.legal = self.inner.host.legal_texts(card).await;
         if let Some(cal) = card.content.blocks.iter().find_map(|b| if let Block::Booking(x) = b { Some(x.calendar_id.clone()) } else { None }) {
             o.booking = self.inner.host.booking(card, &cal).await;
@@ -359,6 +372,7 @@ impl<H: KineticHost> Kinetic<H> {
             legal: None,
             tap_url: (!card.id.is_empty()).then(|| format!("{path}/tap")),
             web_fonts: true,
+            palette: None,
         }
     }
 
@@ -374,6 +388,7 @@ impl<H: KineticHost> Kinetic<H> {
                 IncentiveStatus::NotConnected => validate::Incentive::NotConnected,
                 IncentiveStatus::Connected(l) => validate::Incentive::Campaigns(l.into_iter().map(|x| x.id).collect()),
             }),
+            palette: self.inner.host.brand_palette(e).await.filter(|p| p.len() >= 2),
         }
     }
 }
@@ -511,6 +526,8 @@ fn routes<H: KineticHost>(k: &Kinetic<H>) -> Router<Kinetic<H>> {
         .route(&format!("{api}/cards/{}/duplicate", param("id")), post(duplicate_h::<H>))
         .route(&format!("{api}/cards/{}/image", param("id")), post(image_h::<H>))
         .route(&format!("{api}/legal"), get(legal_get_h::<H>).put(legal_put_h::<H>))
+        .route(&format!("{api}/palette"), get(palette_get_h::<H>).put(palette_put_h::<H>))
+        .route(&format!("{api}/palette/fill"), post(palette_fill_h::<H>))
         .route(&format!("{api}/picker"), post(picker_h::<H>))
         .route(&format!("{api}/picker/apply"), post(picker_apply_h::<H>))
         .route(&format!("{api}/picker/remove"), post(picker_remove_h::<H>))
@@ -846,6 +863,54 @@ async fn legal_put_h<H: KineticHost>(State(k): State<Kinetic<H>>, headers: Heade
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(m) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": m }))).into_response(),
     }
+}
+
+/// The account's brand palette.
+async fn palette_get_h<H: KineticHost>(State(k): State<Kinetic<H>>, headers: HeaderMap) -> Response {
+    let e = match editor_or_401(&k, &headers).await {
+        Ok(e) => e,
+        Err(r) => return r,
+    };
+    Json(json!({ "palette": k.inner.host.brand_palette(&e).await.unwrap_or_default() })).into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct PaletteBody {
+    #[serde(default)]
+    palette: Vec<String>,
+    /// For `/palette/fill`: the theme the colours are worked out for.
+    #[serde(default)]
+    theme: Option<crate::theme::ThemeId>,
+}
+
+/// Save the palette for every card in the account. `[]` removes it.
+async fn palette_put_h<H: KineticHost>(State(k): State<Kinetic<H>>, headers: HeaderMap, Json(b): Json<PaletteBody>) -> Response {
+    let e = match editor_or_401(&k, &headers).await {
+        Ok(e) => e,
+        Err(r) => return r,
+    };
+    let p = match crate::model::clean_palette(&b.palette) {
+        Ok(p) => p,
+        Err(m) => return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "problems": [{ "path": "palette", "code": "bad_palette", "message": m }] }))).into_response(),
+    };
+    match k.inner.host.save_brand_palette(&e, &p).await {
+        Ok(()) => Json(json!({ "ok": true, "palette": p })).into_response(),
+        Err(m) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": m }))).into_response(),
+    }
+}
+
+/// Every colour worked out from a palette, for "Fill every part" (no save).
+async fn palette_fill_h<H: KineticHost>(State(k): State<Kinetic<H>>, headers: HeaderMap, Json(b): Json<PaletteBody>) -> Response {
+    if let Err(r) = editor_or_401(&k, &headers).await {
+        return r;
+    }
+    let p = match crate::model::clean_palette(&b.palette) {
+        Ok(p) if p.len() >= 2 => p,
+        Ok(_) => return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "problems": [{ "path": "palette", "code": "bad_palette", "message": "Use 2 or 3 brand colours." }] }))).into_response(),
+        Err(m) => return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "problems": [{ "path": "palette", "code": "bad_palette", "message": m }] }))).into_response(),
+    };
+    let t = b.theme.unwrap_or(crate::theme::ThemeId::Midnight).tokens();
+    Json(json!({ "colors": crate::theme::palette_fill(&t, &p) })).into_response()
 }
 
 /// One tap (sent by kinetic.js with sendBeacon). Body: the key, as plain text.

@@ -838,7 +838,15 @@ mod tests {
             // social crawler carries no credential); the workspace is named by `?t=` because a slug
             // is unique per workspace only. 313 mounts, 313 unique, 284 on the API surface,
             // 34 public, 3 internal, 247 private, 29 served.
-            (313, 313, 284, 34, 3, 247, 29),
+            // 2026-12-30 (kanban t_daeba2df, the Colours panel + nested card sub-paths): +6 mounts.
+            // Two PRIVATE API routes — `GET|PUT /api/v1/kinetic/brand-palette` (the workspace's
+            // brand colours, session/API-key scoped) and `POST /api/v1/kinetic/palette-fill`
+            // ("Fill every part", scoped) — and four SERVED routes on the nested card address:
+            // `/u/:username/:slug/vcard`, `/u/:username/:slug/reward` (GET|POST) and
+            // `/u/:username/:slug/lead`, `/u/:username/:slug/unlock` (the card's own sub-paths
+            // from kntcrd.com/<username>/<slug>/<subpath>). 319 mounts, 319 unique, 286 on the API
+            // surface, 34 public, 3 internal, 249 private, 33 served.
+            (319, 319, 286, 34, 3, 249, 33),
             "the census in the module docs no longer matches the router"
         );
     }

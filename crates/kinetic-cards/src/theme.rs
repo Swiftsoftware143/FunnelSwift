@@ -414,6 +414,20 @@ pub fn glow_pct(t: &Theme, a: &Accent) -> u8 {
     g
 }
 
+/// Glow strength for chosen glow colours: 26% on dark pages, 10% on light ones, lowered until
+/// text on the glow still reads at 4.5:1.
+pub fn glow_safe(top: Rgb, text: Rgb, ga: Rgb, gb: Rgb, light: bool) -> u8 {
+    let mut g: u8 = if light { 10 } else { 26 };
+    while g > 0 {
+        let k = g as f64 / 100.0;
+        if [top.mix(ga, k), top.mix(gb, k * 0.8)].iter().all(|p| contrast(text, *p) >= 4.5) {
+            break;
+        }
+        g -= 2;
+    }
+    g
+}
+
 /// All 8 themes as one CSS block (part of the shared stylesheet).
 pub fn all_themes_css() -> String {
     ThemeId::ALL.iter().map(|t| theme_css(&t.tokens())).collect()
@@ -440,6 +454,8 @@ pub struct Resolved {
     pub secondary_text: Rgb,
     pub heading: Rgb,
     pub text: Rgb,
+    /// Where the main button fades to. Same as `button` when no fade is set.
+    pub button_2: Rgb,
 }
 
 pub fn resolve(t: &Theme, brand: Option<&str>, c: &crate::model::Colors) -> Resolved {
@@ -460,6 +476,7 @@ pub fn resolve(t: &Theme, brand: Option<&str>, c: &crate::model::Colors) -> Reso
         secondary_text: p(&c.secondary_text).unwrap_or(if c.secondary.is_some() { best_text(secondary) } else { text }),
         heading: p(&c.heading).unwrap_or(text),
         text,
+        button_2: p(&c.button_2).unwrap_or(button),
     }
 }
 
@@ -524,7 +541,97 @@ pub fn colors_css(t: &Theme, brand: Option<&str>, c: &crate::model::Colors) -> S
     if let Some(i) = c.icon.as_deref().and_then(Rgb::parse) {
         css.push_str(&format!("{sel} .kc-ico{{color:{}}}\n", i.hex()));
     }
+    // Depth controls: glows, button fade, outlines, see-through and shadow. These set the
+    // variables the depth layer of kinetic.css reads, so the layout never changes.
+    let mut depth = String::new();
+    let hexv = |v: &Option<String>| v.as_deref().and_then(Rgb::parse);
+    if let Some(g) = hexv(&c.glow_a) {
+        depth.push_str(&format!("--kc-glow-a:{};", g.hex()));
+    }
+    if let Some(g) = hexv(&c.glow_b) {
+        depth.push_str(&format!("--kc-glow-b:{};", g.hex()));
+    }
+    if c.glow_a.is_some() || c.glow_b.is_some() || c.page_top.is_some() || c.text.is_some() {
+        // Same rule as the themes: as strong as it can be while text on the glow reads at 4.5:1.
+        let acc = accent_for(t, brand);
+        let ga = hexv(&c.glow_a).unwrap_or(Rgb::parse(&acc.fill).unwrap());
+        let gb = hexv(&c.glow_b).unwrap_or(Rgb::parse(&acc.alt).unwrap());
+        let light = r.page_bottom.luminance() > 0.5;
+        depth.push_str(&format!("--kc-glow:{}%;", glow_safe(r.page_top, r.text, ga, gb, light)));
+    }
+    if let Some(b) = hexv(&c.border) {
+        depth.push_str(&format!("--kc-border:{};", b.hex()));
+    }
+    if let Some(b2) = hexv(&c.button_2) {
+        depth.push_str(&format!("--kc-btn-a:{};--kc-btn-b:{};--kc-btn-stop:100%;", r.button.hex(), b2.hex()));
+    }
+    if let Some(o) = c.panel_opacity {
+        let o = o.clamp(PANEL_MIN, 100);
+        depth.push_str(&format!("--kc-panel:{}%;--kc-panel-hi:{}%;", o, (o + 4).min(100)));
+    }
+    if let Some(sh) = c.shadow {
+        depth.push_str(&format!("--kc-shadow:{:.2};", f64::from(sh.min(100)) / 100.0));
+    }
+    if !depth.is_empty() {
+        css.push_str(&format!("{sel}{{{depth}}}\n"));
+    }
     css
+}
+
+/// The colours a card actually shows: its own colours over the account's brand palette
+/// (unless the card ignores the palette, or the account has none).
+pub fn effective_colors(t: &Theme, c: &crate::model::CardContent, palette: Option<&[String]>) -> crate::model::Colors {
+    match palette {
+        Some(p) if !c.ignore_palette && p.len() >= 2 => c.colors.over(&palette_fill(t, p)),
+        _ => c.colors.clone(),
+    }
+}
+
+/// Lowest panel opacity allowed. Below this, body text over a strong glow stops reading.
+pub const PANEL_MIN: u8 = 40;
+
+/// Fill every colour from 2 or 3 brand colours. `brand[0]` is the main colour (main button,
+/// first glow, icons), `brand[1]` the second (button fade, second glow, outlines), and
+/// `brand[2]` (optional) tints the page. Text colours are picked to read on what they sit
+/// on, so the result passes the contrast check. Colours that are not valid hex are skipped.
+pub fn palette_fill(t: &Theme, brand: &[String]) -> crate::model::Colors {
+    let cols: Vec<Rgb> = brand.iter().filter_map(|h| Rgb::parse(h)).take(3).collect();
+    let mut c = crate::model::Colors::default();
+    let Some(&main) = cols.first() else { return c };
+    let second = cols.get(1).copied().unwrap_or(main.mix(WHITE, 0.25));
+    let base_top = Rgb::parse(t.bg_top).unwrap();
+    let base_bottom = Rgb::parse(t.bg_bottom).unwrap();
+    let base_surface = Rgb::parse(t.surface).unwrap();
+    let dark = base_top.luminance() < 0.4;
+    // The page stays as light or dark as the theme, leaning toward the third colour (or the main).
+    let page_tint = cols.get(2).copied().unwrap_or(main);
+    let page_top = base_top.mix(page_tint, if dark { 0.16 } else { 0.08 });
+    let page_bottom = base_bottom.mix(page_tint, if dark { 0.06 } else { 0.03 });
+    let surface = base_surface.mix(main, if dark { 0.10 } else { 0.05 });
+    let text = Rgb::parse(t.text).unwrap();
+    let text = readable(text, surface, 7.0);
+    // Both ends of the button fade must read with one text colour: take whichever of white or
+    // near-black reads better on the weaker end, then deepen (or lighten) the button colours
+    // just enough to reach 4.5:1. The glows keep the exact brand colours.
+    let button_text = if contrast(WHITE, main).min(contrast(WHITE, second)) >= contrast(INK, main).min(contrast(INK, second)) { WHITE } else { INK };
+    let btn_a = readable(main, button_text, 4.5);
+    let btn_b = readable(second, button_text, 4.5);
+    let heading = readable(main.mix(text, 0.35), page_top, 4.5);
+    let icon = readable(main, surface, 3.0);
+    let set = |v: Rgb| Some(v.hex());
+    c.page_top = set(page_top);
+    c.page_bottom = set(page_bottom);
+    c.surface = set(surface);
+    c.text = set(text);
+    c.heading = set(heading);
+    c.button = set(btn_a);
+    c.button_2 = set(btn_b);
+    c.button_text = set(button_text);
+    c.glow_a = set(main);
+    c.glow_b = set(second);
+    c.border = set(surface.mix(second, 0.45));
+    c.icon = set(icon);
+    c
 }
 
 #[cfg(test)]

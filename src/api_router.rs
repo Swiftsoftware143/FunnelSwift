@@ -190,6 +190,27 @@ pub fn create_router(
         // Nested username card address: kntcrd.com/<username>/<slug> is rewritten here by the
         // kntcrd.com vhost (David, 2026-12-30).
         .route("/u/:username/:slug", get(kinetic_handler::render_user_card))
+        // The nested address's own sub-paths (David, 2026-12-30): a card at
+        // kntcrd.com/<username>/<slug> keeps its Save contact, Claim reward, lead form and
+        // password gate under that same address. The kntcrd.com vhost rewrites
+        // /<username>/<slug>/<subpath> -> /u/<username>/<slug>/<subpath>.
+        .route(
+            "/u/:username/:slug/vcard",
+            get(kinetic_handler::download_vcard_nested),
+        )
+        .route(
+            "/u/:username/:slug/reward",
+            get(reward_handler::list_card_reward_nested)
+                .post(reward_handler::claim_card_reward_nested),
+        )
+        .route(
+            "/u/:username/:slug/lead",
+            post(crate::kinetic_v2::lead_route_nested),
+        )
+        .route(
+            "/u/:username/:slug/unlock",
+            post(kinetic_handler::unlock_card_nested),
+        )
         .route("/b/:slug", get(kinetic_handler::render_card))
         .route("/c/:slug", get(kinetic_handler::render_card))
         .route("/m/:slug", get(kinetic_handler::render_card))
@@ -1679,6 +1700,17 @@ pub fn create_router(
         .route(
             "/api/v1/kinetic/home-card",
             get(kinetic_handler::get_home_card).put(kinetic_handler::set_home_card),
+        )
+        // Brand palette (David, 2026-12-30 — the Colours panel): the workspace's 2-3 brand
+        // colours, saved once and applied to every card that has not opted out (ignore_palette);
+        // palette-fill derives every colour from them for the editor's "Fill every part" button.
+        .route(
+            "/api/v1/kinetic/brand-palette",
+            get(kinetic_handler::get_brand_palette).put(kinetic_handler::set_brand_palette),
+        )
+        .route(
+            "/api/v1/kinetic/palette-fill",
+            post(kinetic_handler::palette_fill),
         )
         .route(
             "/api/v1/kinetic/subdomain/availability",

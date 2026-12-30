@@ -776,6 +776,17 @@ pub async fn render_v2(
 /// The lead-form route for BOTH card generations, mounted at `/k/:slug/lead`. A v2 card posts
 /// `application/x-www-form-urlencoded` (the crate's own form); a legacy card posts JSON (the
 /// existing `submit_lead`). Dispatch on the stored `layout_version`.
+/// `POST /u/:username/:slug/lead` — the nested card address's lead form (David, 2026-12-30).
+pub async fn lead_route_nested(
+    State(state): State<AppState>,
+    Path((_username, slug)): Path<(String, String)>,
+    Host(host): Host,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    lead_route(State(state), Path(slug), Host(host), headers, body).await
+}
+
 pub async fn lead_route(
     State(state): State<AppState>,
     Path(slug): Path<String>,

@@ -44,6 +44,164 @@ fn check_card_text(body: &serde_json::Value) -> AppResult<()> {
 
 /// A share description is ONE line of plain text: a bio is a textarea and can carry newlines, and a
 /// crawler shows a truncated summary. Collapse the whitespace and cut at a word boundary.
+/// Optional colour field (David, 2026-12-30 — the Colours panel): absent/null/empty = not set
+/// (None), a real value must be one hex colour, anything else is a readable refusal.
+fn colour_opt(body: &Value, key: &str) -> AppResult<Option<String>> {
+    match body.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => {
+            let v = s.trim();
+            if v.is_empty() {
+                return Ok(None);
+            }
+            if !crate::color_scheme::valid_hex(v) {
+                return Err(AppError::UnprocessableEntity(format!(
+                    "{} must be a colour like #1f2937, not \u{201c}{}\u{201d}.",
+                    key.replace('_', " "),
+                    v
+                )));
+            }
+            Ok(Some(v.to_string()))
+        }
+        Some(_) => Err(AppError::BadRequest(format!(
+            "{key} must be a colour like #1f2937"
+        ))),
+    }
+}
+
+/// Optional slider value (panel see-through 40..100, shadow 0..100).
+fn slider_opt(body: &Value, key: &str, lo: i64, hi: i64) -> AppResult<Option<i16>> {
+    match body.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            let n = v
+                .as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()));
+            match n {
+                Some(n) if (lo..=hi).contains(&n) => Ok(Some(n as i16)),
+                _ => Err(AppError::UnprocessableEntity(format!(
+                    "{} must be a whole number from {} to {}.",
+                    key.replace('_', " "),
+                    lo,
+                    hi
+                ))),
+            }
+        }
+    }
+}
+
+/// The workspace's saved brand palette (tenant_settings key `brand_palette`): 2 or 3 hex colours.
+async fn brand_palette_for(state: &AppState, tenant_id: Uuid) -> Vec<String> {
+    let raw: Option<Value> = sqlx::query_scalar(
+        "SELECT value FROM tenant_settings WHERE tenant_id = $1 AND key = 'brand_palette'",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
+    match raw {
+        Some(Value::Array(a)) => a
+            .into_iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .filter(|h| crate::color_scheme::valid_hex(h))
+            .collect(),
+        Some(Value::String(s)) => s
+            .split(',')
+            .map(|h| h.trim().to_string())
+            .filter(|h| crate::color_scheme::valid_hex(h))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `GET /api/v1/kinetic/brand-palette` (David, 2026-12-30): the workspace's own 2-3 brand colours.
+/// Saved once, then every card that does not opt out (ignore_palette) picks them up for the
+/// colours the card itself has not set.
+pub async fn get_brand_palette(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Value>> {
+    let tenant_id: Uuid = auth
+        .tenant_id
+        .parse()
+        .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
+    let palette = brand_palette_for(&state, tenant_id).await;
+    Ok(Json(json!({ "palette": palette })))
+}
+
+pub async fn set_brand_palette(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> AppResult<Json<Value>> {
+    let tenant_id: Uuid = auth
+        .tenant_id
+        .parse()
+        .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
+    let mut palette: Vec<String> = body["palette"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    for h in &palette {
+        if !crate::color_scheme::valid_hex(h) {
+            return Err(AppError::UnprocessableEntity(format!(
+                "Use brand colours like #1f2937, not \u{201c}{h}\u{201d}."
+            )));
+        }
+    }
+    palette.truncate(3);
+    if !palette.is_empty() && palette.len() < 2 {
+        return Err(AppError::UnprocessableEntity(
+            "Use 2 or 3 brand colours.".to_string(),
+        ));
+    }
+    let value = json!(palette);
+    sqlx::query(
+        "INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'brand_palette', $2) \
+         ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+    )
+    .bind(tenant_id)
+    .bind(&value)
+    .execute(&state.pool)
+    .await
+    .map_err(|e| {
+        tracing::error!("brand_palette save failed: {}", e);
+        AppError::Internal("Could not save your brand colours.".to_string())
+    })?;
+    Ok(Json(json!({ "ok": true, "palette": palette })))
+}
+
+/// `POST /api/v1/kinetic/palette-fill` — "Fill every part": derive every colour from 2-3 brand
+/// colours (no save). Mirrors the public page's own maths so preview and saved card agree.
+pub async fn palette_fill(
+    _auth: AuthUser,
+    State(_state): State<AppState>,
+    Json(body): Json<Value>,
+) -> AppResult<Json<Value>> {
+    let palette: Vec<String> = body["palette"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                .filter(|h| crate::color_scheme::valid_hex(h))
+                .collect()
+        })
+        .unwrap_or_default();
+    if palette.len() < 2 {
+        return Err(AppError::UnprocessableEntity(
+            "Use 2 or 3 brand colours.".to_string(),
+        ));
+    }
+    let derived = crate::color_scheme::palette_fill_v1(&palette);
+    Ok(Json(json!({ "colors": derived })))
+}
+
 fn meta_summary(raw: &str, max_chars: usize) -> String {
     let flat = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= max_chars {
@@ -665,7 +823,7 @@ pub async fn list_cards(
         .parse()
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
     let rows = sqlx::query(
-        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, cookie_banner_enabled, cookie_banner_privacy_url, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, header_code, footer_code, body_code, reward_campaign_slug, reward_campaign_name, created_at, updated_at, ada_toolbar, ada_badge, ada_scan FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
+        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, cookie_banner_enabled, cookie_banner_privacy_url, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, header_code, footer_code, body_code, reward_campaign_slug, reward_campaign_name, created_at, updated_at, ada_toolbar, ada_badge, ada_scan, glow_a, glow_b, button_2_color, border_color, panel_opacity, shadow, ignore_palette FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
     ).bind(tenant_id).fetch_all(&state.pool).await?;
     use sqlx::Row;
     // The username model (David, 2026-12-30): every card's public address is
@@ -757,6 +915,15 @@ pub async fn list_cards(
         "ada_toolbar": r.try_get::<Option<bool>, _>("ada_toolbar").unwrap_or(None).unwrap_or(false),
         "ada_badge": r.try_get::<Option<bool>, _>("ada_badge").unwrap_or(None).unwrap_or(false),
         "ada_scan": r.try_get::<Option<Value>, _>("ada_scan").unwrap_or(None),
+        // Colour controls (David 2026-12-30): glow colours, button fade, outline, panel see-through
+        // (40..100), shadow (0..100) and the per-card palette opt-out. NULL = not set.
+        "glow_a": r.try_get::<Option<String>, _>("glow_a").unwrap_or(None),
+        "glow_b": r.try_get::<Option<String>, _>("glow_b").unwrap_or(None),
+        "button_2_color": r.try_get::<Option<String>, _>("button_2_color").unwrap_or(None),
+        "border_color": r.try_get::<Option<String>, _>("border_color").unwrap_or(None),
+        "panel_opacity": r.try_get::<Option<i16>, _>("panel_opacity").unwrap_or(None),
+        "shadow": r.try_get::<Option<i16>, _>("shadow").unwrap_or(None),
+        "ignore_palette": r.try_get::<Option<bool>, _>("ignore_palette").unwrap_or(None).unwrap_or(false),
         "created_at": r
             .try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")
             .map(|t| t.to_rfc3339())
@@ -1020,6 +1187,15 @@ pub async fn create_card(
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    // Colour controls (David 2026-12-30): glow colours, button fade, outline, panel see-through,
+    // shadow and the per-card palette opt-out. Absent or empty = NULL (not set).
+    let glow_a = colour_opt(&body, "glow_a")?;
+    let glow_b = colour_opt(&body, "glow_b")?;
+    let button_2_color = colour_opt(&body, "button_2_color")?;
+    let border_color = colour_opt(&body, "border_color")?;
+    let panel_opacity = slider_opt(&body, "panel_opacity", 40, 100)?;
+    let shadow = slider_opt(&body, "shadow", 0, 100)?;
+    let ignore_palette = body["ignore_palette"].as_bool().unwrap_or(false);
 
     // ── Colour-scheme model + surface treatments (David 2026-12-05) ──
     // `scheme` + `base_color` record HOW the five colours above were derived (monochromatic or
@@ -1111,7 +1287,7 @@ pub async fn create_card(
     let mut outcome: Option<(StatusCode, Value)> = None;
     let mut last_err: Option<sqlx::Error> = None;
     for _attempt in 0..3u32 {
-        let insert = sqlx::query("INSERT INTO kinetic_cards (id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, is_active, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, header_code, footer_code, body_code, reward_campaign_slug, reward_campaign_name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43)")
+        let insert = sqlx::query("INSERT INTO kinetic_cards (id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, is_active, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, header_code, footer_code, body_code, reward_campaign_slug, reward_campaign_name, glow_a, glow_b, button_2_color, border_color, panel_opacity, shadow, ignore_palette) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50)")
             .bind(id).bind(tenant_id).bind(id).bind(title).bind(&attempt_slug).bind(&bio).bind(bg_color).bind(accent_color).bind(text_color).bind(button_bg_color).bind(button_text_color).bind(&template_type).bind(&tagline).bind(&meta_desc).bind(avatar).bind(&blocks).bind(theme).bind(video_provider).bind(video_id)
             .bind(&socials[0]).bind(&socials[1]).bind(&socials[2]).bind(&socials[3]).bind(&socials[4]).bind(&socials[5])
             .bind(scheme).bind(base_color).bind(gradient_type).bind(gradient_from).bind(gradient_to).bind(pattern).bind(motion)
@@ -1119,6 +1295,8 @@ pub async fn create_card(
             .bind(&seo_title).bind(&seo_description).bind(seo_image).bind(seo_noindex).bind(&seo_keywords)
             .bind(header_code.clone()).bind(footer_code.clone()).bind(body_code.clone())
             .bind(reward_campaign_slug).bind(reward_campaign_name)
+            .bind(glow_a.as_deref()).bind(glow_b.as_deref()).bind(button_2_color.as_deref()).bind(border_color.as_deref())
+            .bind(panel_opacity).bind(shadow).bind(ignore_palette)
             .execute(&state.pool)
             .await;
         match insert {
@@ -1599,6 +1777,37 @@ pub async fn update_card(
         .unwrap_or("#ffffff");
     crate::color_scheme::check_readable(eff_bg, eff_text, eff_accent, eff_bbg, eff_btc)
         .map_err(AppError::UnprocessableEntity)?;
+    // Colour controls (David 2026-12-30): ABSENT key = leave the column alone; null or "" clears
+    // it; a value must be one hex colour (sliders: whole number in range).
+    let colour_change = |key: &str| -> AppResult<Option<Option<String>>> {
+        match body.get(key) {
+            None => Ok(None),
+            Some(Value::Null) => Ok(Some(None)),
+            Some(_) => Ok(Some(colour_opt(&body, key)?)),
+        }
+    };
+    let glow_a_c = colour_change("glow_a")?;
+    let glow_b_c = colour_change("glow_b")?;
+    let button_2_c = colour_change("button_2_color")?;
+    let border_c = colour_change("border_color")?;
+    let slider_change = |key: &str, lo: i64, hi: i64| -> AppResult<Option<Option<i16>>> {
+        match body.get(key) {
+            None => Ok(None),
+            Some(Value::Null) => Ok(Some(None)),
+            Some(_) => Ok(Some(slider_opt(&body, key, lo, hi)?)),
+        }
+    };
+    let panel_opacity_c = slider_change("panel_opacity", 40, 100)?;
+    let shadow_c = slider_change("shadow", 0, 100)?;
+    let ignore_palette_change: Option<bool> = match body.get("ignore_palette") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "ignore_palette must be true or false".into(),
+            ))
+        }
+    };
     // PER-PAGE LEGAL FOOTER SWITCH (David, 2026-12-28: "the switch should not be account wide it
     // should be per page"). `legal_overrides` maps a doc key to replacement text, or to the
     // boolean `false` to HIDE that document on this card only. Absent key = leave the column alone.
@@ -1606,7 +1815,7 @@ pub async fn update_card(
         .get("legal_overrides")
         .filter(|v| !v.is_null())
         .cloned();
-    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active), scheme=COALESCE($27,scheme), base_color=COALESCE($28,base_color), gradient_type=COALESCE($29,gradient_type), gradient_from=COALESCE($30,gradient_from), gradient_to=COALESCE($31,gradient_to), pattern=COALESCE($32,pattern), motion=COALESCE($33::varchar,motion), seo_title=COALESCE($34,seo_title), seo_description=COALESCE($35,seo_description), seo_image=COALESCE($36,seo_image), seo_keywords=COALESCE($37,seo_keywords), seo_noindex=COALESCE($38,seo_noindex), header_code=COALESCE($39,header_code), footer_code=COALESCE($40,footer_code), body_code=COALESCE($41,body_code), cookie_banner_enabled=COALESCE($42,cookie_banner_enabled), cookie_banner_privacy_url=COALESCE($43,cookie_banner_privacy_url), legal_overrides=COALESCE($44::jsonb,legal_overrides), reward_campaign_slug=CASE WHEN $45::text IS NULL THEN reward_campaign_slug ELSE NULLIF($45::text,'') END, reward_campaign_name=CASE WHEN $46::text IS NULL THEN reward_campaign_name ELSE NULLIF($46::text,'') END , ada_toolbar=COALESCE($47,ada_toolbar), ada_badge=COALESCE($48,ada_badge) WHERE id=$1 AND tenant_id=$2 RETURNING slug")
+    let result = sqlx::query_scalar::<_, String>("UPDATE kinetic_cards SET title=COALESCE($3,title), bio=COALESCE($4,bio), bg_color=COALESCE($5,bg_color), accent_color=COALESCE($6,accent_color), text_color=COALESCE($7,text_color), button_bg_color=COALESCE($8,button_bg_color), button_text_color=COALESCE($9,button_text_color), avatar_url=COALESCE($10,avatar_url), layout_blocks=COALESCE($11,layout_blocks), tagline=COALESCE($12,tagline), meta_description=COALESCE($13,meta_description), video_id=COALESCE($14,video_id), slug=COALESCE($15,slug), theme=COALESCE($16,theme), template_type=COALESCE($17::varchar,template_type), video_provider=CASE WHEN $18 THEN $19::varchar ELSE video_provider END, linkedin_url=COALESCE($20,linkedin_url), twitter_url=COALESCE($21,twitter_url), instagram_url=COALESCE($22,instagram_url), tiktok_url=COALESCE($23,tiktok_url), youtube_url=COALESCE($24,youtube_url), facebook_url=COALESCE($25,facebook_url), is_active=COALESCE($26,is_active), scheme=COALESCE($27,scheme), base_color=COALESCE($28,base_color), gradient_type=COALESCE($29,gradient_type), gradient_from=COALESCE($30,gradient_from), gradient_to=COALESCE($31,gradient_to), pattern=COALESCE($32,pattern), motion=COALESCE($33::varchar,motion), seo_title=COALESCE($34,seo_title), seo_description=COALESCE($35,seo_description), seo_image=COALESCE($36,seo_image), seo_keywords=COALESCE($37,seo_keywords), seo_noindex=COALESCE($38,seo_noindex), header_code=COALESCE($39,header_code), footer_code=COALESCE($40,footer_code), body_code=COALESCE($41,body_code), cookie_banner_enabled=COALESCE($42,cookie_banner_enabled), cookie_banner_privacy_url=COALESCE($43,cookie_banner_privacy_url), legal_overrides=COALESCE($44::jsonb,legal_overrides), reward_campaign_slug=CASE WHEN $45::text IS NULL THEN reward_campaign_slug ELSE NULLIF($45::text,'') END, reward_campaign_name=CASE WHEN $46::text IS NULL THEN reward_campaign_name ELSE NULLIF($46::text,'') END , ada_toolbar=COALESCE($47,ada_toolbar), ada_badge=COALESCE($48,ada_badge), glow_a=CASE WHEN $49 THEN $50::varchar ELSE glow_a END, glow_b=CASE WHEN $51 THEN $52::varchar ELSE glow_b END, button_2_color=CASE WHEN $53 THEN $54::varchar ELSE button_2_color END, border_color=CASE WHEN $55 THEN $56::varchar ELSE border_color END, panel_opacity=CASE WHEN $57 THEN $58::smallint ELSE panel_opacity END, shadow=CASE WHEN $59 THEN $60::smallint ELSE shadow END, ignore_palette=CASE WHEN $61 THEN $62 ELSE ignore_palette END WHERE id=$1 AND tenant_id=$2 RETURNING slug")
         .bind(id).bind(tenant_id)
         .bind(body["title"].as_str())
         .bind(bio)
@@ -1638,6 +1847,13 @@ pub async fn update_card(
         .bind(body["reward_campaign_slug"].as_str())
         .bind(body["reward_campaign_name"].as_str())
         .bind(ada_toolbar).bind(ada_badge)
+        .bind(glow_a_c.is_some()).bind(glow_a_c.clone().flatten())
+        .bind(glow_b_c.is_some()).bind(glow_b_c.clone().flatten())
+        .bind(button_2_c.is_some()).bind(button_2_c.clone().flatten())
+        .bind(border_c.is_some()).bind(border_c.clone().flatten())
+        .bind(panel_opacity_c.is_some()).bind(panel_opacity_c.flatten())
+        .bind(shadow_c.is_some()).bind(shadow_c.flatten())
+        .bind(ignore_palette_change.is_some()).bind(ignore_palette_change.unwrap_or(false))
         .fetch_optional(&state.pool).await;
     // THE ADDRESS WAS TAKEN BETWEEN THE CHECK AND THE WRITE (measured live 2026-11-17).
     // The pre-check above reads a free address and then this UPDATE writes it, so two saves that
@@ -3357,7 +3573,7 @@ async fn render_card_inner(
         // a claimed host answers only its own workspace's cards, and anything else is 404. The
         // fallback still applies where there is no scope at all (the product domain), which is the
         // only place it was ever meant to keep a printed link working.
-        "SELECT k.id, k.layout_version, k.content_v2, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.user_id, k.legal_overrides, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.seo_title, k.seo_description, k.seo_image, k.seo_noindex, k.seo_keywords, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, k.header_code, k.footer_code, k.body_code, k.cookie_banner_enabled, k.cookie_banner_privacy_url, k.ada_toolbar, k.ada_badge, k.ada_scan, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding, EXISTS(SELECT 1 FROM tenant_logos tl WHERE tl.tenant_id = k.tenant_id) AS has_logo FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active AND ($2::uuid IS NULL OR k.tenant_id = $2) ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
+        "SELECT k.id, k.layout_version, k.content_v2, k.password_hash, k.consent_required, k.age_gate_type, k.age_gate_message, k.consent_decline_redirect, k.tenant_id, k.user_id, k.legal_overrides, k.title, k.slug, k.bio, k.bg_color, k.accent_color, k.text_color, k.button_bg_color, k.button_text_color, k.glow_a, k.glow_b, k.button_2_color, k.border_color, k.panel_opacity, k.shadow, k.ignore_palette, k.scheme, k.base_color, k.gradient_type, k.gradient_from, k.gradient_to, k.pattern, k.tagline, k.meta_description, k.seo_title, k.seo_description, k.seo_image, k.seo_noindex, k.seo_keywords, k.avatar_url, k.template_type, k.video_provider, k.video_id, k.layout_blocks, k.linkedin_url, k.twitter_url, k.instagram_url, k.tiktok_url, k.youtube_url, k.facebook_url, k.created_at, k.updated_at, k.is_active, k.motion, k.header_code, k.footer_code, k.body_code, k.cookie_banner_enabled, k.cookie_banner_privacy_url, k.ada_toolbar, k.ada_badge, k.ada_scan, t.affiliate_code, t.settings as tenant_settings, COALESCE(p.features->>'white_label','false') as white_label, COALESCE(p.features->>'remove_branding','false') as remove_branding, EXISTS(SELECT 1 FROM tenant_logos tl WHERE tl.tenant_id = k.tenant_id) AS has_logo FROM kinetic_cards k LEFT JOIN tenants t ON t.id = k.tenant_id LEFT JOIN tenant_plan_subscriptions tp ON tp.tenant_id = k.tenant_id AND tp.status = 'active' LEFT JOIN plans p ON p.id = tp.plan_id WHERE k.slug = $1 AND k.is_active AND ($2::uuid IS NULL OR k.tenant_id = $2) ORDER BY (k.tenant_id = $2) DESC NULLS LAST, k.created_at ASC, k.id LIMIT 1"
     )
     .bind(&slug)
     .bind(scope)
@@ -3722,6 +3938,94 @@ async fn render_card_inner(
     let gradient_type: String = r.try_get("gradient_type").unwrap_or_default();
     let gradient_from: String = r.try_get("gradient_from").unwrap_or_default();
     let gradient_to: String = r.try_get("gradient_to").unwrap_or_default();
+    // ── Colour controls (David, 2026-12-30) ─────────────────────────────────────────────────
+    // glow_a / glow_b: the two glows behind the card. button_2_color: where the main button
+    // fades to. border_color: the outline of panels and rows. panel_opacity: 40 see-through to
+    // 100 solid. shadow: 0..100. ignore_palette opts this card out of the workspace brand
+    // palette (tenant_settings key brand_palette), which fills the colours the card itself has
+    // not set (a value still at the column default counts as not set).
+    let card_tenant_id: Uuid = r.try_get("tenant_id").unwrap_or_default();
+    let stored_colour = |key: &str| -> Option<String> {
+        r.try_get::<Option<String>, _>(key)
+            .unwrap_or(None)
+            .map(|v| v.trim().to_string())
+            .filter(|v| crate::color_scheme::valid_hex(v))
+    };
+    let ignore_palette: bool = r
+        .try_get::<Option<bool>, _>("ignore_palette")
+        .unwrap_or(None)
+        .unwrap_or(false);
+    let palette: Vec<String> = if ignore_palette {
+        Vec::new()
+    } else {
+        brand_palette_for(&state, card_tenant_id).await
+    };
+    let pal_main = palette
+        .first()
+        .and_then(|h| kinetic_cards::theme::Rgb::parse(h));
+    let pal_second = palette
+        .get(1)
+        .and_then(|h| kinetic_cards::theme::Rgb::parse(h));
+    let at_default =
+        |v: &str, default: &str| v.trim().is_empty() || v.eq_ignore_ascii_case(default);
+    let mut accent = accent;
+    if let Some(main) = pal_main {
+        if at_default(&accent, "#3B82F6") {
+            accent = main.hex();
+        }
+    }
+    let button_2: Option<String> =
+        stored_colour("button_2_color").or_else(|| pal_second.map(|s| s.hex()));
+    let glow_a: String = stored_colour("glow_a")
+        .or_else(|| pal_main.map(|m| m.hex()))
+        .unwrap_or_else(|| accent.clone());
+    let glow_b: String = stored_colour("glow_b")
+        .or_else(|| pal_second.map(|s| s.hex()))
+        .unwrap_or_else(|| accent.clone());
+    let border_color: Option<String> = stored_colour("border_color").or_else(|| {
+        // The palette's outline: the page's surface leaned 45% toward the second brand colour.
+        pal_second.map(|second| {
+            kinetic_cards::theme::Rgb::parse(&bg)
+                .unwrap_or(kinetic_cards::theme::Rgb(18, 18, 18))
+                .mix(second, 0.45)
+                .hex()
+        })
+    });
+    let panel_opacity: Option<i16> = r
+        .try_get::<Option<i16>, _>("panel_opacity")
+        .unwrap_or(None)
+        .map(|o| o.clamp(kinetic_cards::theme::PANEL_MIN as i16, 100));
+    let shadow: Option<i16> = r
+        .try_get::<Option<i16>, _>("shadow")
+        .unwrap_or(None)
+        .map(|sh| sh.clamp(0, 100));
+    // Glow strength: as strong as it can be while text over the glow still reads at 4.5:1
+    // (26% on dark pages, 10% on light ones, lowered as needed) — the theme's own rule.
+    let g_rgb = |h: &str| kinetic_cards::theme::Rgb::parse(h);
+    let page_top = g_rgb(&bg).unwrap_or(kinetic_cards::theme::Rgb(18, 18, 18));
+    let page_ink = g_rgb(&text).unwrap_or(kinetic_cards::theme::Rgb(255, 255, 255));
+    let ga = g_rgb(&glow_a).unwrap_or(page_ink);
+    let gb = g_rgb(&glow_b).unwrap_or(page_ink);
+    let glow_pct =
+        kinetic_cards::theme::glow_safe(page_top, page_ink, ga, gb, page_top.luminance() > 0.5);
+    let alpha_hex = |pct: f64| -> String {
+        format!(
+            "{:02x}",
+            (pct * 255.0 / 100.0).round().clamp(0.0, 255.0) as u8
+        )
+    };
+    let glow_css = format!(
+        "radial-gradient(circle at 30% 35%, {}{} 0%, transparent 62%),radial-gradient(circle at 72% 68%, {}{} 0%, transparent 60%)",
+        ga.hex(),
+        alpha_hex(f64::from(glow_pct)),
+        gb.hex(),
+        alpha_hex(f64::from(glow_pct) * 0.8)
+    );
+    // The main button fades from its colour to the fade colour when one is set.
+    let cta_bg = match button_2.as_deref() {
+        Some(b2) if !b2.is_empty() => format!("linear-gradient(135deg,{accent} 0%,{b2} 100%)"),
+        _ => accent.clone(),
+    };
     let pattern: String = r.try_get("pattern").unwrap_or_default();
     let avatar_raw: Option<String> = r
         .try_get::<Option<String>, _>("avatar_url")
@@ -4011,6 +4315,24 @@ async fn render_card_inner(
                 .map(str::to_string)
         })
         .unwrap_or_default();
+    // The card's own sub-paths (Save contact, lead form) on the address the visitor is using:
+    // a nested kntcrd.com/<username>/<slug> page keeps them under that address (David, 2026-12-30).
+    let public_base = if nested && is_product_card_host(&host) {
+        match owner_username.as_deref().filter(|u| !u.is_empty()) {
+            Some(u) => format!("/{}/{}", u, slug),
+            None => format!("/k/{}", slug),
+        }
+    } else {
+        format!(
+            "/{}/{}",
+            if matches!(prefix, "k" | "b" | "m" | "c" | "f" | "h") {
+                prefix
+            } else {
+                "k"
+            },
+            slug
+        )
+    };
     let blocks = crate::card_blocks::render(
         &layout_blocks,
         &card_buttons,
@@ -4022,31 +4344,15 @@ async fn render_card_inner(
             card_name: &card_name,
             card_avatar: avatar_raw.as_deref().unwrap_or(""),
             company: &card_company,
-            // The "Save contact" button downloads from the page's OWN prefix, exactly as the lead
-            // form posts to it; `/thank/:slug` has no `:slug/vcard` route, so it uses `/k/`.
-            vcard_href: &format!(
-                "/{}/{}/vcard",
-                if matches!(prefix, "k" | "b" | "m" | "c" | "f" | "h") {
-                    prefix
-                } else {
-                    "k"
-                },
-                slug
-            ),
+            // The "Save contact" button downloads from the page's OWN address, exactly as the lead
+            // form posts to it (nested card addresses keep their own sub-paths).
+            vcard_href: &format!("{public_base}/vcard"),
             // The form posts to the page's OWN prefix (`/k/<slug>/lead` on a `/k/` page), which is
             // the route that page was served from — all six prefixes are registered and proven.
             // `/thank/:slug` renders this same card but has NO `:slug/lead` route of its own, so it
             // uses the canonical `/k/` one: `submit_lead` resolves the card from the SLUG, and a
             // form that posts to an unregistered path would 404 the visitor's submission.
-            lead_action: &format!(
-                "/{}/{}/lead",
-                if matches!(prefix, "k" | "b" | "m" | "c" | "f" | "h") {
-                    prefix
-                } else {
-                    "k"
-                },
-                slug
-            ),
+            lead_action: &format!("{public_base}/lead"),
         },
     );
     if !blocks.rendered.is_empty() {
@@ -4060,7 +4366,17 @@ async fn render_card_inner(
         );
     }
     let blocks_section = blocks.section;
-    let blocks_css = blocks.css;
+    let mut blocks_css = blocks.css;
+    blocks_css.push_str(&crate::card_blocks::depth_css(
+        &block_accent,
+        &bg,
+        &crate::card_blocks::DepthStyle {
+            button_2: button_2.clone(),
+            border: border_color.clone(),
+            panel_opacity,
+            shadow,
+        },
+    ));
     let blocks_script = blocks.script;
     // Both of these stay empty on purpose: the block markup above is the thing that fills the
     // CTA/social slots the page used to leave to a front-end renderer that never existed.
@@ -4142,15 +4458,7 @@ async fn render_card_inner(
     // Every business card gets it (both the `business_card` block shape and the legacy block
     // cards), so tapping "Save contact" on a phone opens Add-contact with the fields filled.
     let save_contact_dock = if is_business_card {
-        let dock_href = format!(
-            "/{}/{}/vcard",
-            if matches!(prefix, "k" | "b" | "m" | "c" | "f" | "h") {
-                prefix
-            } else {
-                "k"
-            },
-            slug
-        );
+        let dock_href = format!("{public_base}/vcard");
         format!(
             "<div class=\"kc-dock\"><a class=\"kc-save-btn\" href=\"{}\" download>Save contact</a></div>",
             html_escape(&dock_href)
@@ -4478,11 +4786,11 @@ async fn render_card_inner(
 body{{font-family:'Plus Jakarta Sans','Inter',system-ui,-apple-system,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;min-height:100dvh;padding:24px 16px;color:{text};background:{bg};overflow-x:hidden}}
 .bg{{position:fixed;inset:0;z-index:-1;background:{bg_gradient}}}
 .noise{{position:fixed;inset:0;z-index:0;opacity:.035;background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");pointer-events:none}}
-.glow{{position:fixed;top:40%;left:50%;transform:translate(-50%,-50%);width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,{accent}26 0%,transparent 70%);pointer-events:none;z-index:0}}
+.glow{{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(92vmax,820px);height:min(92vmax,820px);border-radius:50%;background:{glow_css};pointer-events:none;z-index:0}}
 {pattern_rule}
 .card{{position:relative;z-index:2;max-width:360px;width:100%;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px}}
 .kc-dock{{position:sticky;bottom:0;z-index:5;width:100%;max-width:360px;padding:20px 0 14px;margin-top:16px;background:linear-gradient(to bottom,rgba(0,0,0,0),{bg} 55%)}}
-.kc-save-btn{{display:block;width:100%;margin:0 auto;padding:14px 22px;border-radius:14px;background:{accent};color:#fff;font-size:15px;font-weight:700;text-decoration:none;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.35)}}
+.kc-save-btn{{display:block;width:100%;margin:0 auto;padding:14px 22px;border-radius:14px;background:{cta_bg};color:#fff;font-size:15px;font-weight:700;text-decoration:none;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.35)}}
 .kc-save-btn:active{{transform:translateY(1px)}}
 .av{{width:80px;height:80px;border-radius:50%;object-fit:cover;box-shadow:0 0 0 4px {accent},0 0 24px {accent}66}}
 .av-wrap{{position:relative;display:inline-flex;border-radius:50%}}
@@ -4490,7 +4798,7 @@ body{{font-family:'Plus Jakarta Sans','Inter',system-ui,-apple-system,sans-serif
 h1{{font-size:26px;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.3)}}
 .tag{{font-size:14px;color:{accent};font-weight:600;letter-spacing:.5px}}
 .bio{{font-size:14px;line-height:1.6;opacity:.92;max-width:300px}}
-.cta{{display:inline-block;padding:14px 36px;background:{accent};color:{text};border-radius:14px;font-size:15px;font-weight:700;text-decoration:none;box-shadow:0 4px 18px {accent}44;transition:transform .2s,box-shadow .2s;margin-top:4px}}
+.cta{{display:inline-block;padding:14px 36px;background:{cta_bg};color:{text};border-radius:14px;font-size:15px;font-weight:700;text-decoration:none;box-shadow:0 4px 18px {accent}44;transition:transform .2s,box-shadow .2s;margin-top:4px}}
 .cta:hover{{transform:translateY(-2px);box-shadow:0 6px 24px {accent}66}}
 .cta:active{{transform:translateY(0) scale(.98);box-shadow:0 2px 10px {accent}44}}
 .socials{{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:4px}}
@@ -4617,6 +4925,16 @@ fn card_lead_field(body: &Value, key: &str) -> Option<String> {
 ///
 /// A card with no contact block answers 404 rather than an empty vCard (an empty contact in a
 /// phone's address book is worse than a refusal), and an unknown slug answers 404 like the page.
+/// `GET /u/:username/:slug/vcard` — Save contact from the nested card address (David, 2026-12-30).
+pub async fn download_vcard_nested(
+    Path((_username, slug)): Path<(String, String)>,
+    host: axum::extract::Host,
+    headers: axum::http::HeaderMap,
+    State(state): State<AppState>,
+) -> AppResult<axum::response::Response> {
+    download_vcard(Path(slug), host, headers, State(state)).await
+}
+
 pub async fn download_vcard(
     Path(slug): Path<String>,
     axum::extract::Host(host): axum::extract::Host,
@@ -5790,6 +6108,25 @@ pub struct CardUnlockRequest {
 
 /// POST /<k|b|c|m|f|h|thank>/:slug/unlock — verifies the card password and sets the
 /// unlock cookie. Response shape is JSON; the gate page reloads on 2xx.
+/// `POST /u/:username/:slug/unlock` — the nested address's password gate (the card is resolved
+/// from the slug and the host's workspace, exactly like the flat route).
+pub async fn unlock_card_nested(
+    axum::extract::Path((_username, slug)): axum::extract::Path<(String, String)>,
+    host: axum::extract::Host,
+    headers: axum::http::HeaderMap,
+    State(state): State<AppState>,
+    Json(req): Json<CardUnlockRequest>,
+) -> axum::response::Response {
+    unlock_card(
+        axum::extract::Path(slug),
+        host,
+        headers,
+        State(state),
+        Json(req),
+    )
+    .await
+}
+
 pub async fn unlock_card(
     axum::extract::Path(slug): axum::extract::Path<String>,
     axum::extract::Host(host): axum::extract::Host,

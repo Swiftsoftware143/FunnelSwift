@@ -1402,6 +1402,66 @@ function MFC(data){
   p1.appendChild(MF("Text Color","mc-tc",c.text_color||"#ffffff","","color"));
   p1.appendChild(MF("Button BG","mc-bbg",c.button_bg_color||"#1e293b","","color"));
   p1.appendChild(MF("Button Text","mc-btc",c.button_text_color||"#ffffff","","color"));
+  // ── COLOURS (David, 2026-12-30) ─────────────────────────────────────────────────────────────
+  // Visible for EVERY account and ON by default (no enable switch). The brand palette fills every
+  // colour on this card and can be saved for the whole workspace (tenant_settings brand_palette);
+  // the two glows sit behind the card, the main button fades to the fade colour, panels/rows take
+  // the outline colour, and the sliders set how solid panels are (40 see-through .. 100 solid)
+  // and how strong their shadow is (0..100).
+  var colBox=El("div",{id:"mc-colours",style:"margin-top:12px;padding:12px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc"});
+  colBox.appendChild(El("label",{style:"font-size:12px;font-weight:700;color:#334155;display:block;margin:0 0 2px"},"Colours"));
+  colBox.appendChild(El("p",{style:"font-size:10px;color:#64748b;margin:0 0 8px;line-height:1.45"},
+    "Your brand colours, two glows behind the card, where the main button fades to, the outline colour of panels and rows, and how solid and shadowed panels are. Saved with the card."));
+  var palRow=El("div",{style:"display:flex;gap:6px"});
+  [["mc-pal-1","Brand 1","#4f46e5"],["mc-pal-2","Brand 2","#0ea5e9"],["mc-pal-3","Brand 3","#0f172a"]].forEach(function(d){
+    var w=El("div",{style:"flex:1;min-width:0"});
+    w.appendChild(El("label",{style:"font-size:10px;color:#64748b;display:block;margin-bottom:2px"},d[1]));
+    var inp=El("input",{type:"color",id:d[0],value:d[2],style:"width:100%;height:30px;padding:0;border:1px solid #e2e8f0;border-radius:6px;background:#fff;cursor:pointer"});
+    w.appendChild(inp); palRow.appendChild(w);
+  });
+  colBox.appendChild(palRow);
+  var palBtns=El("div",{style:"display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"});
+  palBtns.appendChild(El("button",{type:"button","class":"btn",style:"font-size:11px;padding:6px 10px",onclick:function(){ window.KCPaletteFill&&window.KCPaletteFill(); }},"Fill every part"));
+  palBtns.appendChild(El("button",{type:"button","class":"btn",style:"font-size:11px;padding:6px 10px;background:#fff;color:#334155;border:1px solid #cbd5e1",onclick:function(){ window.KCPaletteSave&&window.KCPaletteSave(); }},"Use on all my cards"));
+  colBox.appendChild(palBtns);
+  var ignWrap=El("label",{style:"display:flex;align-items:center;gap:6px;font-size:11px;color:#475569;margin:8px 0 0;cursor:pointer"});
+  var ignBox=El("input",{type:"checkbox",id:"mc-ignore-palette",checked:c.ignore_palette?"checked":null});
+  ignWrap.appendChild(ignBox);
+  ignWrap.appendChild(El("span",{},"This card uses its own colours (ignore my brand palette)"));
+  colBox.appendChild(ignWrap);
+
+  var depthRow=El("div",{style:"display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"});
+  function depthCol(id,label,val){
+    var w=El("div",{style:"flex:1;min-width:92px"});
+    w.appendChild(El("label",{style:"font-size:10px;color:#64748b;display:block;margin-bottom:2px"},label));
+    w.appendChild(El("input",{type:"color",id:id,value:val,style:"width:100%;height:30px;padding:0;border:1px solid #e2e8f0;border-radius:6px;background:#fff;cursor:pointer"}));
+    return w;
+  }
+  depthRow.appendChild(depthCol("mc-glow-a","Glow 1",c.glow_a||c.accent_color||"#8b5cf6"));
+  depthRow.appendChild(depthCol("mc-glow-b","Glow 2",c.glow_b||c.accent_color||"#8b5cf6"));
+  depthRow.appendChild(depthCol("mc-btn2","Button fade",c.button_2_color||c.accent_color||"#8b5cf6"));
+  depthRow.appendChild(depthCol("mc-border","Outline",c.border_color||c.accent_color||"#8b5cf6"));
+  colBox.appendChild(depthRow);
+
+  function sliderRow(id,label,min,max,val){
+    var w=El("div",{style:"margin-top:8px"});
+    var lab=El("label",{style:"font-size:10px;color:#64748b;display:flex;justify-content:space-between;margin-bottom:2px"});
+    var l1=El("span",{},label), l2=El("span",{id:id+"-val"},String(val)); lab.appendChild(l1); lab.appendChild(l2); w.appendChild(lab);
+    var r=El("input",{type:"range",id:id,min:String(min),max:String(max),step:"1",value:String(val),style:"width:100%"});
+    r.addEventListener("input",function(){ l2.textContent=r.value; if(window.updatePreview) window.updatePreview(); if(window.KCContrast) window.KCContrast(); });
+    w.appendChild(r);
+    return w;
+  }
+  colBox.appendChild(sliderRow("mc-panel","Panel see-through \u2192 solid (40 see-through, 100 solid)",40,100,(c.panel_opacity==null?84:c.panel_opacity)));
+  colBox.appendChild(sliderRow("mc-shadow","Shadow strength",0,100,(c.shadow==null?60:c.shadow)));
+  p1.appendChild(colBox);
+  // Load the workspace brand palette (saved once, applied to cards that do not opt out).
+  api("/api/v1/kinetic/brand-palette").then(function(r){
+    var p=(r&&r.palette)||[];
+    if(p[0]&&$("mc-pal-1")) $("mc-pal-1").value=p[0];
+    if(p[1]&&$("mc-pal-2")) $("mc-pal-2").value=p[1];
+    if(p[2]&&$("mc-pal-3")) $("mc-pal-3").value=p[2];
+  }).catch(function(){});
   // ── Colour-scheme model (David 2026-12-05): pick ONE base colour, derive a monochromatic or
   // analogous ramp across the five colour fields; a hand edit to any field AFTER that is an
   // override and wins. `scheme` + `base_color` are stored so the choice round-trips. ──
@@ -1719,6 +1779,13 @@ function MFC(data){
     var tc=getVal("mc-tc")||"#ffffff";
     var bbg=getVal("mc-bbg")||"#1e293b";
     var btc=getVal("mc-btc")||"#ffffff";
+    // Colour controls (David, 2026-12-30): two glows, button fade, outline, panel see-through
+    // (40..100) and shadow (0..100). The live preview draws them exactly like the public page.
+    var glowA=getVal("mc-glow-a")||ac, glowB=getVal("mc-glow-b")||ac;
+    var btn2=getVal("mc-btn2")||"";
+    var borderC=getVal("mc-border")||"";
+    var panelPct=parseInt(getVal("mc-panel"),10); if(isNaN(panelPct)) panelPct=84;
+    var shadowPct=parseInt(getVal("mc-shadow"),10); if(isNaN(shadowPct)) shadowPct=60;
     var av=getVal("mc-avatar");
     // The archetype below matches the STORED value directly: `#mc-type` holds a canonical card type
     // from CARD_TYPES (t_747b4dd6), so no underscore→hyphen bridging happens here any more.
@@ -1774,8 +1841,12 @@ function MFC(data){
     h+='background-image:url(\'data:image/svg+xml,%3Csvg viewBox=%220 0 200 200%22 xmlns=%22http://www.w3.org/2000/svg%22%3E%3Cfilter id=%22n%22%3E%3CfeTurbulence type=%22fractalNoise%22 baseFrequency=%220.7%22 numOctaves=%223%22 stitchTiles=%22stitch%22/%3E%3C/filter%3E%3Crect width=%22100%25%22 height=%22100%25%22 filter=%22url(%23n)%22 opacity=%220.04%22/%3E%3C/svg%3E\')';
     h+='">';
     
-    // Accent glow behind content
-    h+='<div style="position:absolute;top:40%;left:50%;transform:translate(-50%,-50%);width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,'+ac+'44 0%,transparent 70%);pointer-events:none"></div>';
+    // Two glows behind the card, at contrast-safe strength (text over the glow stays 4.5:1):
+    // 26% on dark pages, 10% on light ones, lowered until the text still reads.
+    var gp=(kcLum(bg)||0)>0.5?10:26;
+    while(gp>0 && kcContrast(tc,kcMixHex(bg,glowA,gp/100))<4.5) gp-=2;
+    var gp2=Math.round(gp*0.8);
+    h+='<div style="position:absolute;inset:0;border-radius:12px;pointer-events:none;background:radial-gradient(circle at 30% 35%,'+glowA+kcAlpha(gp)+' 0%,transparent 62%),radial-gradient(circle at 72% 68%,'+glowB+kcAlpha(gp2)+' 0%,transparent 60%)"></div>';
 
     // Pattern overlay (one curated, low-opacity texture)
     var pat=getVal("mc-pattern")||"";
@@ -1803,11 +1874,19 @@ function MFC(data){
 
     h+='<h2 style="font-size:22px;font-weight:800;margin:0 0 4px;color:'+tc+';text-shadow:0 2px 8px rgba(0,0,0,0.3)">'+X(t)+'</h2>';
     if(tag) h+='<p style="font-size:13px;color:'+ac+';margin:0 0 16px;font-weight:600;letter-spacing:0.5px">'+X(tag)+'</p>';
-    if(bio) h+='<p style="font-size:13px;line-height:1.6;margin:0 0 20px;color:'+tc+';opacity:0.85">'+X(bio)+'</p>';
+    // The bio sits in a panel, so the outline colour, the see-through slider and the shadow
+    // slider are all visible in the preview.
+    if(bio){
+      var pA=(panelPct>=100)?null:Math.max(1,(panelPct*12/84)).toFixed(1);
+      var pBg=(panelPct>=100)?kcMixHex(bg,ac,0.14):("color-mix(in srgb, "+ac+" "+pA+"%, transparent)");
+      var pBd=borderC||ac;
+      var pSh=(shadowPct<=0)?"none":("0 16px 32px -18px rgba(0,0,0,"+(shadowPct/100).toFixed(2)+")");
+      h+='<div style="margin:0 0 20px;padding:10px 12px;border-radius:12px;border:1px solid '+pBd+';background:'+pBg+';box-shadow:'+pSh+'"><p style="font-size:13px;line-height:1.6;margin:0;color:'+tc+';opacity:0.85">'+X(bio)+'</p></div>';
+    }
 
     // === LAYER 4: Action / Interactive layer ===
     // Glassmorphic CTA button
-    h+='<div style="margin-bottom:10px"><span style="display:inline-block;padding:12px 32px;background:'+ac+';color:'+btc+';border-radius:12px;font-size:14px;font-weight:700;box-shadow:0 4px 15px '+ac+'44;transform:translateY(0);transition:all .2s">Contact Me</span></div>';
+    h+='<div style="margin-bottom:10px"><span style="display:inline-block;padding:12px 32px;background:'+(btn2?("linear-gradient(135deg,"+ac+" 0%,"+btn2+" 100%)"):ac)+';color:'+btc+';border-radius:12px;font-size:14px;font-weight:700;box-shadow:0 4px 15px '+ac+'44;transform:translateY(0);transition:all .2s">Contact Me</span></div>';
 
     // Socials — glass pills
     if(socials.length){
@@ -1942,6 +2021,14 @@ function kcContrast(a,b){
   var hi=Math.max(la,lb), lo=Math.min(la,lb);
   return (hi+0.05)/(lo+0.05);
 }
+function kcMixHex(a,b,t){
+  function p(h){ h=String(h||"").replace("#",""); if(h.length===3) h=h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+    if(h.length!==6) return null; return [parseInt(h.substr(0,2),16),parseInt(h.substr(2,2),16),parseInt(h.substr(4,2),16)]; }
+  var A=p(a),B=p(b); if(!A||!B) return a;
+  function ch(x,y){ return ("0"+Math.round(x+(y-x)*t).toString(16)).slice(-2); }
+  return "#"+ch(A[0],B[0])+ch(A[1],B[1])+ch(A[2],B[2]);
+}
+function kcAlpha(pct){ var a=Math.round(Math.max(0,Math.min(100,pct))*255/100); return ("0"+a.toString(16)).slice(-2); }
 function kcReadableMsg(bg,text,accent,bbg,btc){
   var cols=[["Background",bg],["Text",text],["Accent",accent],["Button background",bbg],["Button text",btc]];
   for(var i=0;i<cols.length;i++){
@@ -1953,6 +2040,15 @@ function kcReadableMsg(bg,text,accent,bbg,btc){
     [text,accent,"Text against the accent (button/tagline)",3.0],
     [accent,bg,"Accent against the background",3.0]
   ];
+  // The Colours panel's own pairs (David, 2026-12-30): button text on the FADE colour, and body
+  // text on a panel thinned by the see-through slider (the page shows the background through it).
+  var btn2=window.__kcReadableExtra&&window.__kcReadableExtra.btn2;
+  if(/^#[0-9a-fA-F]{6}$/.test(btn2||"")) pairs.push([btc,btn2,"Button text on the button fade colour",3.0]);
+  var se=window.__kcReadableExtra&&window.__kcReadableExtra.see;
+  if(se){
+    var mixc=kcMixHex(bg,accent,se.alpha);
+    pairs.push([text,mixc,"Body text on see-through panels ("+se.pct+"% solid)",4.5]);
+  }
   for(var j=0;j<pairs.length;j++){
     var r=kcContrast(pairs[j][0],pairs[j][1]);
     if(r!=null && r<pairs[j][3])
@@ -2003,6 +2099,47 @@ window.KCScheme = function(){ if(window.KCContrast) window.KCContrast(); };
    derives the SAME palette and SAVES it (David's four-gate rule: the control, the API and the MCP
    tool are one operation). A card that has not been created yet has nothing to save onto, so the
    palette is derived locally and goes out with Create — the server re-checks it either way. */
+/* ── Colours panel (David, 2026-12-30) ───────────────────────────────────────────────────────── */
+function kcPaletteInputs(){
+  return ["mc-pal-1","mc-pal-2","mc-pal-3"].map(function(id){ return getVal(id)||""; })
+    .filter(function(h){ return /^#[0-9a-fA-F]{6}$/.test(h); });
+}
+function kcSetColours(d){
+  if(!d) return;
+  [["mc-accent","accent_color"],["mc-bg","bg_color"],["mc-tc","text_color"],["mc-bbg","button_bg_color"],
+   ["mc-btc","button_text_color"],["mc-btn2","button_2_color"],["mc-glow-a","glow_a"],
+   ["mc-glow-b","glow_b"],["mc-border","border_color"]].forEach(function(p){
+    var v=d[p[1]];
+    if(v && $(p[0])) $(p[0]).value=v;
+  });
+  if(window.updatePreview) window.updatePreview();
+  if(window.KCContrast) window.KCContrast();
+}
+/* "Fill every part": the server derives every colour from the brand colours (same maths the page
+   uses). On an EXISTING card the derived colours are shown now and saved with the card Save. */
+window.KCPaletteFill = function(){
+  var p=kcPaletteInputs();
+  if(p.length<2){ showMsg("Pick 2 or 3 brand colours first.","me"); return; }
+  showMsg("Filling every colour\u2026","mi");
+  api("/api/v1/kinetic/palette-fill",{method:"POST",body:JSON.stringify({palette:p})})
+  .then(function(r){
+    if(!r || !r.colors){ showMsg("Those brand colours could not be used.","me"); return; }
+    kcSetColours(r.colors);
+    showMsg("Filled every colour from your brand colours \u2014 press Save to keep them on this card.","mk");
+  })
+  .catch(function(e){ showMsg((e&&e.message)||"Those brand colours could not be used.","me"); });
+};
+/* "Use on all my cards": saves the palette for the whole workspace. */
+window.KCPaletteSave = function(){
+  var p=kcPaletteInputs();
+  if(p.length<2){ showMsg("Pick 2 or 3 brand colours first.","me"); return; }
+  showMsg("Saving your brand colours\u2026","mi");
+  api("/api/v1/kinetic/brand-palette",{method:"PUT",body:JSON.stringify({palette:p})})
+  .then(function(r){
+    showMsg("Saved \u2014 every card that does not opt out will use these colours for anything it has not set itself.","mk");
+  })
+  .catch(function(e){ showMsg((e&&e.message)||"Your brand colours could not be saved.","me"); });
+};
 window.KCApplyScheme = function(){
   var scheme=getVal("mc-scheme")||"";
   var base=getVal("mc-base")||"#6366f1";
@@ -2033,6 +2170,11 @@ window.KCApplyScheme = function(){
 };
 window.KCContrast = function(){
   var el=$("mc-contrast"); if(!el) return null;
+  var pct=parseInt(getVal("mc-panel"),10); if(isNaN(pct)) pct=84;
+  // A see-through panel shows the page through it: the mix is accent + background at the
+  // panel's alpha (84 = the default 12% tint).
+  var alpha=pct>=100?0:(pct*12/84)/100;
+  window.__kcReadableExtra={ btn2:getVal("mc-btn2")||"", see:{pct:pct, alpha:alpha} };
   var msg=kcReadableMsg(getVal("mc-bg")||"#0f172a", getVal("mc-tc")||"#ffffff", getVal("mc-accent")||"#8b5cf6", getVal("mc-bbg")||"#1e293b", getVal("mc-btc")||"#ffffff");
   if(msg){ el.style.color="#dc2626"; el.textContent="\u26a0 "+msg; }
   else { el.style.color="#16a34a"; el.textContent="\u2713 Colours are readable."; }
@@ -2050,6 +2192,15 @@ function SC2(id){
     text_color:getVal("mc-tc")||"#ffffff",
     button_bg_color:getVal("mc-bbg")||"#1e293b",
     button_text_color:getVal("mc-btc")||"#ffffff",
+    // Colour controls (David, 2026-12-30): two glows, button fade, outline, panel see-through
+    // (40..100), shadow (0..100) and the per-card opt-out of the workspace brand palette.
+    glow_a:getVal("mc-glow-a")||"",
+    glow_b:getVal("mc-glow-b")||"",
+    button_2_color:getVal("mc-btn2")||"",
+    border_color:getVal("mc-border")||"",
+    panel_opacity:(function(){var v=parseInt(getVal("mc-panel"),10); return isNaN(v)?null:v;})(),
+    shadow:(function(){var v=parseInt(getVal("mc-shadow"),10); return isNaN(v)?null:v;})(),
+    ignore_palette:!!($("mc-ignore-palette")||{}).checked,
     scheme:getVal("mc-scheme")||"",
     base_color:getVal("mc-base")||"",
     gradient_type:getVal("mc-grad-type")||"",
