@@ -218,26 +218,61 @@ pub async fn campaign_message(
         crate::handlers::incentiveswift_handler::campaigns_for_tenant(&state, tenant_id)
             .await?
             .unwrap_or_default();
-    let Some(c) = campaigns.iter().find(|c| {
+    if let Some(c) = campaigns.iter().find(|c| {
         c.get("slug").and_then(|v| v.as_str()) == Some(id.as_str())
             || c.get("id").and_then(|v| v.as_str()) == Some(id.as_str())
-    }) else {
-        return Err(AppError::NotFound("Campaign not found".into()));
-    };
-    let name = c
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("this reward");
-    let link = c.get("link").and_then(|v| v.as_str()).unwrap_or("");
+    }) {
+        let name = c
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("this reward");
+        let link = c.get("link").and_then(|v| v.as_str()).unwrap_or("");
 
-    let first = lead_name.split_whitespace().next().unwrap_or(&lead_name);
-    let message = if link.is_empty() {
-        format!("Hi {first}, here's your reward from {name}!")
-    } else {
-        format!("Hi {first}, here's your reward from {name}: {link}")
-    };
+        let first = lead_name.split_whitespace().next().unwrap_or(&lead_name);
+        let message = if link.is_empty() {
+            format!("Hi {first}, here's your reward from {name}!")
+        } else {
+            format!("Hi {first}, here's your reward from {name}: {link}")
+        };
 
-    Ok(Json(json!({ "message": message })))
+        return Ok(Json(json!({ "message": message })));
+    }
+
+    // Not an IncentiveSwift campaign — ask MissedCall Respondr for its finished text (2026-12-30).
+    // The words belong to the Respondr campaign: the voice-text flow's first SMS step, or the SMS
+    // campaign's metadata message / keyword line. Nothing is sent; Respondr validates the campaign
+    // against this workspace's own Respondr account (by the owner's email) and answers 404 for a
+    // campaign that is not ours.
+    if let Some(base) = crate::app_provision::base_url("missedcallrespondr") {
+        let url = format!("{base}/api/v1/internal/respondr-campaigns/message");
+        let req = json!({
+            "source_tenant_id": tenant_id.to_string(),
+            "email": auth.email.trim(),
+            "campaign_id": id,
+            "lead_name": lead_name,
+        });
+        if let Ok(resp) = reqwest::Client::new()
+            .post(&url)
+            .header("x-internal-key", &state.internal_sync_key)
+            .json(&req)
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(v) = resp.json::<Value>().await {
+                    if let Some(m) = v
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        return Ok(Json(json!({ "message": m })));
+                    }
+                }
+            }
+        }
+    }
+    return Err(AppError::NotFound("Campaign not found".into()));
 }
 
 pub async fn create_campaign(
