@@ -1229,12 +1229,21 @@ function MFC(data){
       if(n===0) return "Accessibility check: passed \u2014 no WCAG 2.1 A/AA findings in the automated scan.";
       if(n===null) return "Accessibility check: finished.";
       var top="";
-      if(scan.top_issues&&scan.top_issues.length){ top=" Worst: "+scan.top_issues.slice(0,3).map(function(x){return x.rule+" ("+x.count+")";}).join(", ")+"."; }
+      if(scan.top_issues&&scan.top_issues.length){ top=" Worst: "+scan.top_issues.slice(0,3).map(function(x){return (x.help||x.rule)+" ("+x.count+")";}).join("; ")+"."; }
       return "Accessibility check: "+n+" finding"+(n===1?"":"s")+" to fix."+top;
     }
     return "Accessibility check failed: "+((scan&&scan.error)||"the scan could not be completed")+".";
   }
-  adaStatus.textContent=adaStatusText(c.ada_scan);
+  // The ADASwift cross-sell line for a page that has findings: the exact rule and its own help
+  // text in the status, plus a link to ADASwift (where the full scan and fix guidance live).
+  function renderAdaStatus(scan){
+    adaStatus.textContent=adaStatusText(scan);
+    if(scan&&scan.status==="done"&&typeof scan.violations==="number"&&scan.violations>0){
+      adaStatus.appendChild(document.createElement("br"));
+      adaStatus.appendChild(El("a",{id:"mc-ada-ads",href:"https://adaswift.com/",target:"_blank",rel:"noopener",style:"color:#2563eb;text-decoration:underline"},"See the findings and how to fix them in ADASwift \u2192"));
+    }
+  }
+  renderAdaStatus(c.ada_scan);
   adaBox.appendChild(adaStatus);
   adaBox.appendChild(El("p",{style:"font-size:10px;color:#94a3b8;margin:0 0 6px;line-height:1.4"},"Opt-in and per page. The badge shows only while the latest scan has no findings; the toolbar is ADASwift\u2019s visitor-side comfort layer \u2014 real compliance still comes from fixing the page."));
   var adaMsg=El("span",{style:"font-size:10px;margin-left:8px;color:#64748b"});
@@ -1251,7 +1260,7 @@ function MFC(data){
         tries++;
         api("/api/v1/kinetic/cards").then(function(r){
           var found=((r&&r.cards)||[]).filter(function(x){return x.id===cid;})[0];
-          if(found&&found.ada_scan){ c.ada_scan=found.ada_scan; adaStatus.textContent=adaStatusText(c.ada_scan);
+          if(found&&found.ada_scan){ c.ada_scan=found.ada_scan; renderAdaStatus(c.ada_scan);
             if(c.ada_scan.status!=="queued"&&c.ada_scan.status!=="running"){ clearInterval(t); adaMsg.textContent="Saved \u2713"; }
           }
         }).catch(function(){});
