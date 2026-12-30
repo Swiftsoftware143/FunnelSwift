@@ -1,31 +1,25 @@
 {
   "app": "FunnelSwift Mobile",
   "platform": "android",
-  "version": "1.0.69",
-  "versionCode": 49,
-  "version_source": "versionName 1.0.69 / versionCode 49 from android/app/build.gradle + app.json; size/sha256/md5 measured from the served funnelswift.apk on this run",
-  "size": 111123265,
-  "sha256": "b960a51e01e99730c2e3568fcd821010b651f94c58ed3724574a3d11602e42c1",
-  "md5": "73504319518feee645946aa264ced96a",
-  "build": "73504319",
+  "version": "1.0.70",
+  "versionCode": 50,
+  "version_source": "versionName 1.0.70 / versionCode 50 from android/app/build.gradle + app.json; size/sha256/md5 measured from the served funnelswift.apk on this run",
+  "size": 111135597,
+  "sha256": "54f18971bcfa06aed8e40b09e133a3e2ced4ae4d57acc4fad88f031511a12fe7",
+  "md5": "050eafac8ffc8652d24abe554b03c2ca",
+  "build": "050eafac",
   "live_routes": [
     "https://funnelswift.net/funnelswift.apk",
-    "https://funnelswift.net/funnelswift-73504319.apk"
+    "https://funnelswift.net/funnelswift-050eafac.apk"
   ],
   "mirrors_byte_identical": true,
   "naming": "funnelswift-<md5[0:8]>.apk is the immutable versioned mirror; funnelswift.apk is the stable alias (same bytes)",
   "binary_in_git": false,
-  "binary_location": "/opt/swift/nginx/www/funnelswift/{funnelswift.apk,funnelswift-73504319.apk} (served by nginx)",
+  "binary_location": "/opt/swift/nginx/www/funnelswift/{funnelswift.apk,funnelswift-050eafac.apk} (served by nginx)",
   "guard_class": "ARTIFACT-MIRROR",
   "why_not_in_git": "110 MB served-only binary: guard class ARTIFACT-MIRROR. This record is the tracked provenance; the bytes stay out of both repos.",
   "recorded_by": "scripts/sync-apk-manifest.py",
   "history": [
-    {
-      "build": "0841b6b4",
-      "version": "1.0.31",
-      "published": "2026-12-01",
-      "note": "capture no longer demands an email (the API stores email NULL and only requires a name - measured live); a scanned website rides in custom_fields; an offline capture is queued instead of dropped; versionCode 11"
-    },
     {
       "build": "20e82610",
       "version": "1.0.47",
@@ -162,6 +156,12 @@
       "build": "73504319",
       "version": "1.0.69",
       "published": "2026-12-29",
+      "note": "recorded by scripts/sync-apk-manifest.py from the served bytes"
+    },
+    {
+      "build": "050eafac",
+      "version": "1.0.70",
+      "published": "2026-12-30",
       "note": "recorded by scripts/sync-apk-manifest.py from the served bytes"
     }
   ]
