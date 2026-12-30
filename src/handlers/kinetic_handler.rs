@@ -577,7 +577,7 @@ pub async fn list_cards(
         .parse()
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
     let rows = sqlx::query(
-        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, cookie_banner_enabled, cookie_banner_privacy_url, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, header_code, footer_code, body_code, created_at, updated_at FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
+        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, cookie_banner_enabled, cookie_banner_privacy_url, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, header_code, footer_code, body_code, reward_campaign_slug, reward_campaign_name, created_at, updated_at FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
     ).bind(tenant_id).fetch_all(&state.pool).await?;
     use sqlx::Row;
     let cards: Vec<Value> = rows.iter().map(|r| json!({
@@ -634,6 +634,10 @@ pub async fn list_cards(
         "header_code": r.try_get::<Option<String>, _>("header_code").unwrap_or_default(),
         "footer_code": r.try_get::<Option<String>, _>("footer_code").unwrap_or_default(),
         "body_code": r.try_get::<Option<String>, _>("body_code").unwrap_or_default(),
+        // "Claim reward" (David): the ONE IncentiveSwift campaign the owner picked for this card,
+        // so the editor's Info-tab dropdown prefills on reopen instead of always showing "None".
+        "reward_campaign_slug": r.try_get::<Option<String>, _>("reward_campaign_slug").unwrap_or_default(),
+        "reward_campaign_name": r.try_get::<Option<String>, _>("reward_campaign_name").unwrap_or_default(),
         "theme": r.try_get::<Option<String>, _>("theme").unwrap_or_default(),
         "video_provider": r.try_get::<Option<String>, _>("video_provider").unwrap_or_default(),
         "video_id": r.try_get::<Option<String>, _>("video_id").unwrap_or_default(),
@@ -902,6 +906,18 @@ pub async fn create_card(
         .or_else(|| body["theme"].as_str());
     let video_provider = body["video_provider"].as_str();
     let video_id = body["video_id"].as_str();
+    // "Claim reward" (David): the ONE IncentiveSwift campaign the owner picked in the editor. Stored
+    // verbatim (slug + display name); the reward handler re-resolves the slug against the workspace's
+    // connected campaigns at claim time, so a stale slug can never mint a claim for a campaign the
+    // workspace no longer has. Absent/empty -> NULL (no button on the public page).
+    let reward_campaign_slug = body["reward_campaign_slug"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let reward_campaign_name = body["reward_campaign_name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
 
     // ── Colour-scheme model + surface treatments (David 2026-12-05) ──
     // `scheme` + `base_color` record HOW the five colours above were derived (monochromatic or
@@ -993,13 +1009,14 @@ pub async fn create_card(
     let mut outcome: Option<(StatusCode, Value)> = None;
     let mut last_err: Option<sqlx::Error> = None;
     for _attempt in 0..3u32 {
-        let insert = sqlx::query("INSERT INTO kinetic_cards (id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, is_active, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, header_code, footer_code, body_code) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41)")
+        let insert = sqlx::query("INSERT INTO kinetic_cards (id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, template_type, tagline, meta_description, avatar_url, layout_blocks, theme, video_provider, video_id, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, is_active, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, header_code, footer_code, body_code, reward_campaign_slug, reward_campaign_name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43)")
             .bind(id).bind(tenant_id).bind(id).bind(title).bind(&attempt_slug).bind(&bio).bind(bg_color).bind(accent_color).bind(text_color).bind(button_bg_color).bind(button_text_color).bind(&template_type).bind(&tagline).bind(&meta_desc).bind(avatar).bind(&blocks).bind(theme).bind(video_provider).bind(video_id)
             .bind(&socials[0]).bind(&socials[1]).bind(&socials[2]).bind(&socials[3]).bind(&socials[4]).bind(&socials[5])
             .bind(scheme).bind(base_color).bind(gradient_type).bind(gradient_from).bind(gradient_to).bind(pattern).bind(motion)
             .bind(publish_ready)
             .bind(&seo_title).bind(&seo_description).bind(seo_image).bind(seo_noindex).bind(&seo_keywords)
             .bind(header_code.clone()).bind(footer_code.clone()).bind(body_code.clone())
+            .bind(reward_campaign_slug).bind(reward_campaign_name)
             .execute(&state.pool)
             .await;
         match insert {

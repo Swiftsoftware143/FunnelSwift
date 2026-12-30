@@ -1278,6 +1278,50 @@ function MFC(data){
   kcBtnBox.appendChild(El("div",{style:"margin-top:2px"},[kcBtnAdd,kcBtnMsg]));
   kcLoadButtons();
   p0.appendChild(kcBtnBox);
+
+  // ── "Claim reward" (IncentiveSwift) — ONE campaign, picked by the owner (David) ──
+  // The public page shows ONE "Claim your reward" button that opens the ONE campaign picked here.
+  // The visitor never chooses: the dropdown lists the workspace's IncentiveSwift campaigns when the
+  // account is connected; a workspace with no connection sees "Connect IncentiveSwift first" plus the
+  // free sign-up link. The browser never holds the IncentiveSwift bearer — the list comes from
+  // FunnelSwift's own route (`/api/v1/incentiveswift/campaigns`), exactly like the Campaign links
+  // screen, so a workspace that never connected sees the fix, never a dead empty list.
+  var rwBox=El("div",{style:"margin-top:10px;padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc"});
+  rwBox.appendChild(El("label",{style:"font-size:11px;font-weight:600;color:#334155;display:block;margin:0 0 4px"},"Claim reward"));
+  rwBox.appendChild(El("p",{style:"font-size:10px;color:#64748b;margin:0 0 8px;line-height:1.4"},
+    "One IncentiveSwift campaign visitors open from this card's \"Claim your reward\" button. Pick None to hide the button."));
+  var rwWrap=El("div",{id:"mc-reward-wrap",style:"font-size:12px;color:#64748b"},"Loading…");
+  rwBox.appendChild(rwWrap);
+  p0.appendChild(rwBox);
+  // The name of a picked campaign (slug -> name) for the save; the select's visible label may carry
+  // a "(not active)" suffix, but the stored name must be the campaign's real name.
+  window.__mcRewardNames=window.__mcRewardNames||{};
+  (function loadReward(){
+    var cur=(c&&c.reward_campaign_slug)||"";
+    api("/api/v1/incentiveswift/campaigns").then(function(d){
+      var camps=(d&&d.campaigns)||[];
+      var sel=El("select",{id:"mc-reward",style:"width:100%;padding:7px 9px;font-size:12px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;box-sizing:border-box"});
+      sel.appendChild(El("option",{value:""},"None — hide the button"));
+      camps.forEach(function(cam){
+        var slug=(cam&&cam.slug)||"", name=(cam&&cam.name)||slug||"Untitled";
+        if(!slug) return;
+        var status=String((cam&&cam.status)||"").toLowerCase();
+        var shown=name+(status==="ended"||status==="inactive"||status==="paused"?" (not active)":"");
+        window.__mcRewardNames[slug]=name;
+        sel.appendChild(El("option",{value:slug,selected:cur===slug?"selected":null},shown));
+      });
+      // A card already bound to a campaign the list no longer returns keeps a visible option so the
+      // owner can still see — and clear — it instead of a silent drop.
+      if(cur && !camps.some(function(x){return (x&&x.slug)===cur;})){
+        window.__mcRewardNames[cur]=c.reward_campaign_name||cur;
+        sel.appendChild(El("option",{value:cur,selected:"selected"},(c.reward_campaign_name||cur)+" (no longer listed)"));
+      }
+      rwWrap.innerHTML=""; rwWrap.appendChild(sel);
+    }).catch(function(){
+      rwWrap.innerHTML='<p style="margin:0 0 6px;line-height:1.4">Connect IncentiveSwift first, then pick which campaign this button opens.</p>'
+        +'<a href="https://app.incentiveswift.com/signup.html" target="_blank" rel="noopener" style="color:#4f46e5;font-size:12px">Get a free IncentiveSwift account</a>';
+    });
+  })();
   left.appendChild(p0);
 
   // TAB 1: Look & Feel
@@ -1955,7 +1999,16 @@ function SC2(id){
     // kanban t_114b706b: the block array is sent WHOLE under the honest key (`layout_blocks`) — the
     // same key `create_card`/`update_card` now read. Blocks the editor has no fields for are carried
     // through untouched, so a save can never silently drop one.
-    layout_blocks:mcBlocks
+    layout_blocks:mcBlocks,
+    // "Claim reward" (David): the ONE IncentiveSwift campaign the owner picked on the Info tab.
+    // Empty (None) CLEARS the binding, so the public page's reward button hides. The name travels
+    // with the slug so the claim row can show the campaign without a second IncentiveSwift round trip.
+    reward_campaign_slug:getVal("mc-reward"),
+    reward_campaign_name:(function(){
+      var s=$("mc-reward"); if(!s||!s.value) return "";
+      var map=window.__mcRewardNames||{};
+      return map[s.value]||s.value;
+    })()
   };
   // Per-page legal footer switches (the Legal footer box on the Info tab): false hides the document
   // on this card only; anything else leaves the account default showing it.

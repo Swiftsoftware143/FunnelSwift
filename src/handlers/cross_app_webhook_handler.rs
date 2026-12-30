@@ -85,13 +85,19 @@ pub async fn handle_conversion_webhook(
             .as_str()
             .and_then(|s| Uuid::parse_str(s).ok());
         // Match workspace + campaign + email before flipping. `status = 'opened'` makes the second
-        // identical webhook a no-op (there is no longer an 'opened' row to match).
+        // identical webhook a no-op (there is no longer an 'opened' row to match). The target row is
+        // resolved with a subquery because PostgreSQL does NOT allow `ORDER BY … LIMIT` directly on
+        // an UPDATE — the original `UPDATE … ORDER BY opened_at DESC LIMIT 1` was a syntax error
+        // (measured live: "syntax error at or near ORDER", 500 on every reward_claimed lead-back).
         let confirmed = sqlx::query(
             "UPDATE lead_reward_claims SET status = 'claimed', claimed_at = NOW() \
-             WHERE lead_email = $1 AND status = 'opened' \
-               AND ($2 = '' OR campaign_slug = $2) \
-               AND ($3::uuid IS NULL OR tenant_id = $3) \
-             ORDER BY opened_at DESC LIMIT 1 RETURNING id",
+             WHERE id = ( \
+               SELECT id FROM lead_reward_claims \
+               WHERE lead_email = $1 AND status = 'opened' \
+                 AND ($2 = '' OR campaign_slug = $2) \
+                 AND ($3::uuid IS NULL OR tenant_id = $3) \
+               ORDER BY opened_at DESC LIMIT 1 \
+             ) RETURNING id",
         )
         .bind(&claimed_email)
         .bind(campaign_slug)
