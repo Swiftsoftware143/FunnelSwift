@@ -1,12 +1,12 @@
 {
   "home_workspace": "/app/dashboard",
-  "home_admin": "/admin/tenants",
+  "home_admin": "/admin/company",
   "workspace": [
     { "id": "home", "label": "Home", "items": [
       { "id": "dashboard", "label": "Dashboard", "href": "/app/dashboard", "icon": "home" },
       { "id": "inbox", "label": "Inbox", "href": "/app/inbox", "icon": "inbox", "badge": "inbox_unread" } ] },
     { "id": "kinetic", "label": "Kinetic Cards", "items": [
-      { "id": "new-card", "label": "Create card", "href": "/app/cards", "icon": "plus", "style": "button" },
+      { "id": "new-card", "label": "Create card", "href": "/app/create", "icon": "plus", "style": "button" },
       { "id": "cards", "label": "My Cards", "href": "/app/cards", "icon": "card" } ] },
     { "id": "capture", "label": "Lead Capture", "items": [
       { "id": "funnels", "label": "Funnels", "href": "/app/funnels", "icon": "funnel" },
@@ -32,6 +32,7 @@
   ],
   "admin": [
     { "id": "ops", "label": "Overview & Ops", "items": [
+      { "id": "company", "label": "Company dashboard", "href": "/admin/company", "icon": "chart" },
       { "id": "allcards", "label": "All Cards", "href": "/admin/allcards", "icon": "grid" } ] },
     { "id": "loyalty", "label": "Loyalty & Rewards", "items": [
       { "id": "ap", "label": "Affiliate Products", "href": "/admin/ap", "icon": "gift" },

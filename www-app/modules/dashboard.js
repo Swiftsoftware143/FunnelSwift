@@ -53,7 +53,30 @@ var paintStart=function(){
   gs.innerHTML=h;
 };
 function D(){
-  $("ct").innerHTML='<div id="pl"></div><div id="crm"></div><div id="whh"></div><div id="gs"></div><div id="prq"></div><div id="ph"></div><div id="inv"></div><div id="sr"></div><div id="da"></div>';
+  /* The workspace dashboard is FOUR tabs now (David, Dec 29): Overview (the analytics home with the
+     plan strip, stat tiles, plan request, payments and invoices), Kinetic Cards, Funnels & forms,
+     and Insights. Each tab reads its own real endpoints — no tab invents a number. The chosen tab is
+     remembered in a session-global so an edit → save → S("cards") round-trip and back lands on the
+     same tab. */
+  var DASHTABS=[["overview","Overview"],["cards","Kinetic Cards"],["funnel","Funnels & forms"],["insights","Insights"]];
+  var cur=window.__dashTab||"overview";
+  var h='<div id="dash-tabs" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px;border-bottom:2px solid #e2e8f0">';
+  for(var ti=0;ti<DASHTABS.length;ti++){
+    var k=DASHTABS[ti][0];
+    h+='<button type="button" class="btn btn-sm'+(k===cur?'':' btn-o')+'" data-dash-tab="'+k+'" style="border-radius:8px 8px 0 0;border-bottom:none">'+DASHTABS[ti][1]+'</button>';
+  }
+  h+='</div><div id="dash-body"></div>';
+  $("ct").innerHTML=h;
+  var tbs=document.querySelectorAll("#dash-tabs [data-dash-tab]");
+  for(var bi=0;bi<tbs.length;bi++){ (function(el,key){ el.onclick=function(){ window.__dashTab=key; D(); }; })(tbs[bi],DASHTABS[bi][0]); }
+  var body=$("dash-body");
+  if(cur==="cards") DCARDS(body);
+  else if(cur==="funnel") DFUNNEL(body);
+  else if(cur==="insights") DINSIGHTS(body);
+  else DOVERVIEW(body);
+}
+function DOVERVIEW(body){
+  body.innerHTML='<div id="pl"></div><div id="crm"></div><div id="whh"></div><div id="gs"></div><div id="prq"></div><div id="ph"></div><div id="inv"></div><div id="sr"></div><div id="da"></div>';
   /* kanban cron-1015 — this console's own help text promises "Your current plan is shown on the
      dashboard", and the dashboard showed only lead/card counts (the "Plans" tile is the tenant's
      own funnel-plan count, `d.plans_total`). The subscription plan is already in this page: the
@@ -247,27 +270,66 @@ function D(){
   api("/api/v1/checkout/sessions").then(function(d){
     var box=$("ph"); if(!box||!box.parentNode) return;
     var rows=(d&&Array.isArray(d.sessions))?d.sessions:[];
-    var h='<div class="card" data-payment-history="1" style="margin-bottom:16px">';
-    h+='<h3 style="margin:0 0 2px">Payment history</h3>';
-    if(!rows.length){
-      h+='<p style="color:#64748b;font-size:13px;margin:0">Nothing has been charged on this workspace yet. When a plan is bought \u2014 or a payment is attempted \u2014 it appears here with its date, amount and outcome.</p>';
-      box.innerHTML=h+'</div>'; return;
+    var good=[], failed=[];
+    rows.forEach(function(r){ (String((r&&r.status)||'').trim().toLowerCase()==='failed'?failed:good).push(r); });
+    var PER=10;
+    /* Failed attempts fold behind ONE summary line (David, Dec 29) — a workspace that tried and
+       failed to pay eleven times must not look like eleven unpaid bills; it is one collapsed
+       "didn't go through" line that expands to the individual attempts. The rows that DID clear
+       (or are still pending) are paged ten at a time. */
+    function failedRow(){
+      if(!failed.length) return '';
+      var rh='';
+      for(var i=0;i<failed.length;i++){
+        var r=failed[i]||{};
+        rh+='<tr data-payment-row="'+X(r.id||'')+'"><td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payDate(r.created_at))+'</td><td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payWhat(r))+'</td><td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payMoney(r))+'</td><td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payState(r))+'</td></tr>';
+      }
+      return '<details style="margin:0 0 10px;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;padding:8px 10px">'
+        +'<summary style="cursor:pointer;font-size:13px;color:#92400e">'+failed.length+' checkout attempt'+(failed.length===1?'':'s')+' didn\u2019t go through \u2014 nothing was charged</summary>'
+        +'<div style="overflow-x:auto;margin-top:8px"><table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>'+rh+'</tbody></table></div></details>';
     }
-    h+='<p style="color:#64748b;font-size:13px;margin:0 0 10px">Newest first. The amount and the outcome are the ones the payment record carries.</p>';
-    h+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr>';
-    var cols=['Date','What for','Amount','What happened'];
-    for(var ci=0;ci<cols.length;ci++){h+='<th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">'+X(cols[ci])+'</th>';}
-    h+='</tr></thead><tbody>';
-    for(var ri=0;ri<rows.length;ri++){
-      var r=rows[ri]||{};
-      h+='<tr data-payment-row="'+X(r.id||'')+'">';
-      h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payDate(r.created_at))+'</td>';
-      h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payWhat(r))+'</td>';
-      h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payMoney(r))+'</td>';
-      h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payState(r))+'</td>';
-      h+='</tr>';
+    function paintPayments(){
+      if(!box||!box.parentNode) return;
+      var page=window.__payPage||0;
+      var pages=Math.max(1,Math.ceil(good.length/PER));
+      if(page>=pages) page=pages-1; if(page<0) page=0;
+      var h='<div class="card" data-payment-history="1" style="margin-bottom:16px">';
+      h+='<h3 style="margin:0 0 2px">Payment history</h3>';
+      if(!rows.length){
+        h+='<p style="color:#64748b;font-size:13px;margin:0">Nothing has been charged on this workspace yet. When a plan is bought \u2014 or a payment is attempted \u2014 it appears here with its date, amount and outcome.</p>';
+        box.innerHTML=h+'</div>'; return;
+      }
+      h+='<p style="color:#64748b;font-size:13px;margin:0 0 10px">Newest first. The amount and the outcome are the ones the payment record carries.</p>';
+      h+=failedRow();
+      if(good.length){
+        var slice=good.slice(page*PER,page*PER+PER);
+        h+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr>';
+        var cols=['Date','What for','Amount','What happened'];
+        for(var ci=0;ci<cols.length;ci++){h+='<th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">'+X(cols[ci])+'</th>';}
+        h+='</tr></thead><tbody>';
+        for(var ri=0;ri<slice.length;ri++){
+          var r=slice[ri]||{};
+          h+='<tr data-payment-row="'+X(r.id||'')+'">';
+          h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payDate(r.created_at))+'</td>';
+          h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payWhat(r))+'</td>';
+          h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payMoney(r))+'</td>';
+          h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payState(r))+'</td>';
+          h+='</tr>';
+        }
+        h+='</tbody></table></div>';
+        if(pages>1){
+          h+='<div style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12px;color:#475569">'
+            +'<button type="button" class="btn btn-sm btn-o"'+(page===0?' disabled':'')+' onclick="window.__payPage=Math.max(0,(window.__payPage||0)-1);window.__paintPayments()">Previous</button>'
+            +'<span>Page '+(page+1)+' of '+pages+'</span>'
+            +'<button type="button" class="btn btn-sm btn-o"'+(page>=pages-1?' disabled':'')+' onclick="window.__payPage=(window.__payPage||0)+1;window.__paintPayments()">Next</button>'
+            +'</div>';
+        }
+      }
+      box.innerHTML=h+'</div>';
     }
-    box.innerHTML=h+'</tbody></table></div></div>';
+    window.__paintPayments=paintPayments;
+    window.__payPage=0;
+    paintPayments();
   }).catch(function(){ /* a failed read paints nothing — never an invented "no payments" */ });
   /* ── INVOICES FROM OUR TEAM (2026-11-23) ─────────────────────────────────────────────────────
      GET /api/v1/invoices is the workspace's own copy of the operator's invoice book (the server
@@ -449,6 +511,132 @@ function D(){
         +'<a href="#" onclick="S(\'webhooks\');return false" style="font-weight:700">Open Webhooks</a> to check the address, or press Test there.</p></div>';
     }).catch(function(){ /* a failed read paints nothing — never an invented failure */ });
   }
+}
+
+/* === DASHBOARD TAB: KINETIC CARDS (compact) === */
+/* Reads the SAME /api/v1/kinetic/cards the full Cards screen reads, so the numbers shown here are
+   the workspace's real cards — never a guess. It is a summary with a button through to the screen
+   where cards are created and edited. */
+function DCARDS(body){
+  body.innerHTML='<div class="card" style="margin-bottom:16px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0 0 2px">Kinetic Cards</h3><button class="btn btn-sm btn-o" onclick="S(\'cards\')">Open Cards</button></div><p style="color:#64748b;font-size:13px;margin:0">Your card pages, newest first. Every card is one shareable page for this workspace.</p></div><div id="dcards-list" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px"></div>';
+  api("/api/v1/kinetic/cards").then(function(d){
+    var box=$("dcards-list"); if(!box||!box.parentNode) return;
+    var cards=(d&&Array.isArray(d.cards))?d.cards:(Array.isArray(d)?d:[]);
+    if(!cards.length){
+      box.innerHTML='<div class="card" style="margin:0;grid-column:1/-1;text-align:center;padding:24px"><p style="color:#64748b;font-size:13px;margin:0 0 10px">No cards yet.</p><button class="btn" onclick="S(\'create\')">Create your first card</button></div>';
+      return;
+    }
+    var h='';
+    cards.forEach(function(c){
+      var tc=c.template_type||c.card_type||"default";
+      h+='<div class="card" style="margin:0"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><strong style="font-size:14px">'+X(c.title||"Untitled")+'</strong><span style="font-size:10px;padding:2px 6px;border-radius:4px;background:#eef2ff;color:#4338ca;font-weight:600">'+X(tc)+'</span></div>';
+      h+='<div style="color:#94a3b8;font-size:11px;margin-top:2px">/'+X(c.slug||"")+'</div>';
+      h+='<div style="color:#64748b;font-size:12px;margin-top:6px">'+X(String(c.view_count||0))+' views</div>';
+      h+='<div style="margin-top:8px"><button class="btn btn-sm" onclick="S(\'cards\')">Manage</button></div></div>';
+    });
+    box.innerHTML=h;
+  }).catch(function(){ /* a failed read leaves the empty summary — never an invented card list */ });
+}
+
+/* === DASHBOARD TAB: FUNNELS & FORMS (compact) === */
+/* Funnels from /api/v1/funnels, lead forms from /api/v1/web-to-lead/configs — the same two
+   endpoints the Funnels and Lead Forms screens read. Each list links through to the full screen. */
+function DFUNNEL(body){
+  body.innerHTML='<div class="card" style="margin-bottom:16px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0 0 2px">Funnels</h3><button class="btn btn-sm btn-o" onclick="S(\'funnels\')">Open Funnels</button></div><p style="color:#64748b;font-size:13px;margin:0">The public pages you send people to, with a form that captures leads.</p><div id="dfn-list" style="margin-top:10px"></div></div>'
+    +'<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0 0 2px">Lead forms</h3><button class="btn btn-sm btn-o" onclick="S(\'wtl\')">Open Lead Forms</button></div><p style="color:#64748b;font-size:13px;margin:0">Forms you paste onto your own site; every fill lands in Leads.</p><div id="dwtl-list" style="margin-top:10px"></div></div>';
+  api("/api/v1/funnels").then(function(d){
+    var box=$("dfn-list"); if(!box||!box.parentNode) return;
+    var a=Array.isArray(d)?d:((d&&d.data)?d.data:[]);
+    if(!a.length){ box.innerHTML='<p style="color:#64748b;font-size:13px;padding:10px 0">No funnels yet.</p>'; return; }
+    var h='';
+    a.forEach(function(f){
+      var leads=null; if(typeof f.leads==="number") leads=f.leads; else if(typeof f.lead_count==="number") leads=f.lead_count;
+      h+='<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 0;border-top:1px solid #f1f5f9"><div><strong>'+X(f.name||"Untitled funnel")+'</strong><span style="color:#94a3b8;font-size:11px"> · /'+X(f.slug||"")+'</span></div><span style="font-size:12px;color:#64748b">'+(leads===null?'—':(leads+' leads'))+'</span></div>';
+    });
+    box.innerHTML=h;
+  }).catch(function(){ /* a failed read paints nothing */ });
+  api("/api/v1/web-to-lead/configs").then(function(d){
+    var box=$("dwtl-list"); if(!box||!box.parentNode) return;
+    var a=Array.isArray(d)?d:((d&&d.data)?d.data:[]);
+    if(!a.length){ box.innerHTML='<p style="color:#64748b;font-size:13px;padding:10px 0">No lead forms yet.</p>'; return; }
+    var h='';
+    a.forEach(function(f){
+      h+='<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 0;border-top:1px solid #f1f5f9"><div><strong>'+X(f.name||"Untitled form")+'</strong><span style="color:#94a3b8;font-size:11px"> · '+X(f.mode==="reader"?"reader":"form")+'</span></div><span style="font-size:12px;color:'+(f.is_active===false?'#64748b':'#16a34a')+'">'+(f.is_active===false?'Off':'Live')+'</span></div>';
+    });
+    box.innerHTML=h;
+  }).catch(function(){ /* a failed read paints nothing */ });
+}
+
+/* === DASHBOARD TAB: INSIGHTS (compact) === */
+/* GET /api/v1/insights?days=30 is the same endpoint the full Insights screen reads; this tab shows
+   the window totals and the per-source table compactly and links through to the full screen. */
+function DINSIGHTS(body){
+  body.innerHTML='<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0 0 2px">Insights</h3><button class="btn btn-sm btn-o" onclick="S(\'insights\')">Open full Insights</button></div><p style="color:#64748b;font-size:13px;margin:0">Which traffic source actually converts, over the last 30 days.</p><div id="dins-body" style="margin-top:10px"></div></div>';
+  api("/api/v1/insights?days=30").then(function(d){
+    var box=$("dins-body"); if(!box||!box.parentNode) return;
+    d=d||{};
+    function n(v){ return (typeof v==="number")?v:(parseInt(v,10)||0); }
+    var src=Array.isArray(d.sources)?d.sources:[];
+    var rows='';
+    src.forEach(function(s){
+      rows+='<tr><td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(s.source||"(direct)")+'</td><td style="padding:6px 8px;border-bottom:1px solid #f1f5f9;text-align:right">'+n(s.leads)+'</td><td style="padding:6px 8px;border-bottom:1px solid #f1f5f9;text-align:right">'+n(s.converted)+'</td><td style="padding:6px 8px;border-bottom:1px solid #f1f5f9;text-align:right">'+n(s.conversion_rate)+'%</td></tr>';
+    });
+    var h='<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">'
+      +'<div class="card" style="flex:1;min-width:120px;margin:0"><p style="margin:0;color:#64748b;font-size:12px">Leads (30 days)</p><p style="margin:6px 0 0;font-size:22px;font-weight:700">'+n(d.window_leads)+'</p></div>'
+      +'<div class="card" style="flex:1;min-width:120px;margin:0"><p style="margin:0;color:#64748b;font-size:12px">Converted</p><p style="margin:6px 0 0;font-size:22px;font-weight:700">'+n(d.converted)+'</p></div>'
+      +'<div class="card" style="flex:1;min-width:120px;margin:0"><p style="margin:0;color:#64748b;font-size:12px">Conversion rate</p><p style="margin:6px 0 0;font-size:22px;font-weight:700">'+n(d.conversion_rate)+'%</p></div>'
+      +'</div>';
+    h+=(rows?'<table style="width:100%;border-collapse:collapse;font-size:13px"><tr><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">Source</th><th style="text-align:right;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">Leads</th><th style="text-align:right;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">Converted</th><th style="text-align:right;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">Rate</th></tr>'+rows+'</table>':'<p style="color:#64748b;padding:14px;text-align:center">No leads captured in the last 30 days.</p>');
+    box.innerHTML=h;
+  }).catch(function(){ var box=$("dins-body"); if(box&&box.parentNode) box.innerHTML='<p style="color:#dc2626;font-size:13px">Could not read your insights.</p>'; });
+}
+
+/* === ADMIN: COMPANY DASHBOARD (analytics home, Sister companies + Tenants tabs) === */
+/* The admin home. Two tabs, each a READ-ONLY listing of what the server holds: Sister companies
+   (GET /api/v1/portfolio-companies) and Tenants (GET /api/v1/tenants). NO per-tenant analytics —
+   the mockup names these two tabs and nothing deeper; a tenant is worked inside via Manage tenants. */
+function LCOMP(){
+  var cur=window.__compTab||"sisters";
+  var h='<div id="comp-tabs" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px;border-bottom:2px solid #e2e8f0">'
+    +'<button type="button" class="btn btn-sm'+(cur==="sisters"?'':' btn-o')+'" data-comp-tab="sisters" style="border-radius:8px 8px 0 0;border-bottom:none">Sister companies</button>'
+    +'<button type="button" class="btn btn-sm'+(cur==="tenants"?'':' btn-o')+'" data-comp-tab="tenants" style="border-radius:8px 8px 0 0;border-bottom:none">Tenants</button>'
+    +'</div><div id="comp-body"></div>';
+  $("ct").innerHTML='<div class="cc"><h3>Company dashboard</h3><p style="color:#64748b;font-size:13px;margin:0 0 12px">The companies registered on this install and the workspaces under them.</p>'+h+'</div>';
+  var tbs=document.querySelectorAll("#comp-tabs [data-comp-tab]");
+  for(var i=0;i<tbs.length;i++){ (function(el,k){ el.onclick=function(){ window.__compTab=k; LCOMP(); }; })(tbs[i],tbs[i].getAttribute("data-comp-tab")); }
+  if(cur==="tenants") COMP_TENANTS($("comp-body")); else COMP_SISTERS($("comp-body"));
+}
+function COMP_SISTERS(body){
+  body.innerHTML='<p style="color:#64748b;font-size:13px">Loading sister companies\u2026</p>';
+  api("/api/v1/portfolio-companies").then(function(d){
+    if(!body||!body.parentNode) return;
+    var a=Array.isArray(d)?d:((d&&d.data)?d.data:[]);
+    if(!a.length){ body.innerHTML='<p style="color:#64748b;font-size:13px">No sister companies are registered on this install yet.</p>'; return; }
+    var h='<table style="width:100%;border-collapse:collapse;font-size:13px"><tr><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">Name</th><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">Slug</th><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">Email</th><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">Linked account</th></tr>';
+    a.forEach(function(c){
+      h+='<tr><td style="padding:6px 8px;border-bottom:1px solid #f1f5f9"><strong>'+X(c.name||"Unnamed")+'</strong></td>'
+        +'<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(c.slug||"\u2014")+'</td>'
+        +'<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(c.email||"\u2014")+'</td>'
+        +'<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+(c.has_account?('<strong>'+X(c.account_name||c.account_slug||"linked")+'</strong>'):'<span style="color:#92400e">No account yet</span>')+'</td></tr>';
+    });
+    body.innerHTML=h+'</table>';
+  }).catch(function(e){ if(body&&body.parentNode) body.innerHTML='<p style="color:#dc2626;font-size:13px">Could not read sister companies: '+X((e&&e.message)||"unknown error")+'</p>'; });
+}
+function COMP_TENANTS(body){
+  body.innerHTML='<p style="color:#64748b;font-size:13px">Loading tenants\u2026</p>';
+  api("/api/v1/tenants").then(function(d){
+    if(!body||!body.parentNode) return;
+    var a=Array.isArray(d)?d:((d&&d.data)?d.data:[]);
+    if(!a.length){ body.innerHTML='<p style="color:#64748b;font-size:13px">No tenants.</p>'; return; }
+    var h='<table style="width:100%;border-collapse:collapse;font-size:13px"><tr><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">Name</th><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">Email</th><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">Plan</th><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">Status</th></tr>';
+    a.forEach(function(t){
+      var pn=""; if(t.plan&&typeof t.plan==="object") pn=t.plan.plan_name||""; else if(t.plan) pn=String(t.plan);
+      pn=String(pn||"").trim();
+      if(!pn) pn="No plan assigned";
+      h+='<tr><td style="padding:6px 8px;border-bottom:1px solid #f1f5f9"><strong>'+X(t.name||"Unnamed")+'</strong></td><td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(t.owner_email||t.email||"-")+'</td><td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(pn)+'</td><td style="padding:6px 8px;border-bottom:1px solid #f1f5f9"><span style="color:'+(t.status==="active"?"#16a34a":"#64748b")+'">'+X(t.status||"active")+'</span></td></tr>';
+    });
+    body.innerHTML=h+'</table><div style="margin-top:10px"><button class="btn btn-sm" onclick="S(\'tenants\')">Manage tenants</button></div>';
+  }).catch(function(e){ if(body&&body.parentNode) body.innerHTML='<p style="color:#dc2626;font-size:13px">Could not read tenants: '+X((e&&e.message)||"unknown error")+'</p>'; });
 }
 
 /* === LEADS (DOM-based) === */

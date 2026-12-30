@@ -257,7 +257,7 @@ function LCM(){
 
   // Create button
   var bar=El("div",{style:"display:flex;gap:8px;margin-bottom:16px"});
-  bar.appendChild(El("button",{"class":"btn",onclick:function(){MFC()}},"+ New card"));
+  bar.appendChild(El("button",{"class":"btn",onclick:function(){MFC_TYPE()}},"+ New card"));
   bar.appendChild(El("button",{"class":"btn btn-o",onclick:function(){KCB.tab="tpl";LCR();}},"Browse Templates"));
   b.appendChild(bar);
 
@@ -501,11 +501,15 @@ function videoProviders(cur){
 function MFC(data){
   var card=data&&data.id?data:null;
   var tpl=data&&data.template?data.template:null;
+  /* "Start blank with this type" (David, Dec 29): the type picker's blank arm passes only a type,
+     no card id and no template — so the editor opens empty, preset to that card type. */
+  var presetType=data&&data.type?data.type:null;
   // The card this editor is working on. `Apply scheme` on an EXISTING card calls the server's own
   // palette endpoint (it derives AND saves), so the button needs the id the modal is editing.
   window.__mcCardId = card ? card.id : "";
 
   var c=card||{card_type:"bio",accent_color:"#8b5cf6",bg_color:"#0f172a",text_color:"#ffffff",button_bg_color:"#1e293b",button_text_color:"#ffffff",template_type:"default",slug:"",title:""};
+  if(presetType){ c.template_type=presetType; c.card_type=presetType; }
   if(tpl){
     c.card_type=tpl.type; c.template_type=tpl.type;
     if(tpl.preview_colors){c.accent_color=tpl.preview_colors[1];c.bg_color=tpl.preview_colors[0];if(tpl.preview_colors[2])c.text_color=tpl.preview_colors[2];}
@@ -2048,4 +2052,60 @@ function LCSV(){
     m.className="msg mk"; m.textContent="Saved — your cards are served from "+KCB.subdomain+".funnelswift.net";
     setTimeout(function(){m.className="msg"},5000);
   }).catch(function(e){ m.className="msg me"; m.textContent=(e&&e.message)||"Could not save subdomain"; });
+}
+
+/* === CREATE CARD FLOW: type picker → layout → editor (David, Dec 29) === */
+/* The "Create card" button (the menu button AND "+ New card" in My Cards) used to drop straight into
+   the gallery. The flow is now: pick a TYPE (the ONE card-type list, CARD_TYPES / t_747b4dd6), then
+   a LAYOUT — the template library filtered to that type, or a blank card of that type — then the
+   editor (MFC). The editor is the same MFC every other path uses, so nothing forks. */
+function MFC_TYPE(){
+  /* The layout step needs the template library. Both entry points already hold KCB.templates (the
+     menu's LCREATE pre-loads it; "+ New card" runs inside My Cards which loaded it). Load it only
+     when it is genuinely missing, then open the picker. */
+  if(KCB.templates && KCB.templates.length){ MFC_TYPE_PICKER(); return; }
+  api("/api/v1/kinetic/templates").then(function(d){
+    KCB.templates=(d&&Array.isArray(d.templates))?d.templates:(Array.isArray(d)?d:[]);
+    MFC_TYPE_PICKER();
+  }).catch(function(e){ showMsg((e&&e.message)||"Could not load the card types.","me"); });
+}
+function MFC_TYPE_PICKER(){
+  O("Create a card \u2014 choose a type", function(){
+    var mb=$("mb"); mb.innerHTML="";
+    mb.appendChild(El("p",{style:"color:#64748b;font-size:13px;margin:0 0 12px"},"What kind of card is it? Next you choose a layout, then the editor opens."));
+    var grid=El("div",{style:"display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px"});
+    CARD_TYPES.forEach(function(t){
+      var col=CARD_TYPE_COLOR[t.v]||"#334155";
+      grid.appendChild(El("button",{type:"button","class":"btn btn-o",style:"padding:14px 10px;font-size:13px;border:1px solid "+col+";color:"+col,onclick:function(){MFC_LAYOUT(t.v);}},t.l));
+    });
+    mb.appendChild(grid);
+  });
+}
+function MFC_LAYOUT(type){
+  var tpls=(KCB.templates||[]).filter(function(t){ return t.type===type; });
+  var label=CARD_TYPE_LABEL[type]||type;
+  O("Choose a layout \u2014 "+label, function(){
+    var mb=$("mb"); mb.innerHTML="";
+    mb.appendChild(El("p",{style:"color:#64748b;font-size:13px;margin:0 0 12px"},"Start from a layout in the template library, or blank and build it in the editor."));
+    mb.appendChild(El("button",{type:"button","class":"btn",style:"width:100%;margin-bottom:12px",onclick:function(){MFC({type:type});}},"Start blank \u2014 "+label));
+    if(tpls.length){
+      var grid=El("div",{style:"display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px"});
+      tpls.forEach(function(t){
+        grid.appendChild(El("button",{type:"button","class":"btn btn-o",style:"padding:12px 10px;font-size:13px;text-align:left",onclick:function(){MFC({template:t});}},X(t.name||t.title||label)));
+      });
+      mb.appendChild(grid);
+    } else {
+      mb.appendChild(El("p",{style:"color:#64748b;font-size:13px"},"No layouts for this type yet \u2014 start blank and the editor will guide you."));
+    }
+  });
+}
+/* The "Create card" MENU button lands here (S("create")): load the catalogue, paint a light shell,
+   then open the type picker over it. */
+function LCREATE(){
+  $("ct").innerHTML='<div class="cc"><h3>Create a card</h3><p style="color:#64748b;font-size:13px;margin:0 0 12px">Pick a type, then a layout, then edit \u2014 the picker opens for you now.</p></div>';
+  if(KCB.templates && KCB.templates.length){ MFC_TYPE_PICKER(); return; }
+  api("/api/v1/kinetic/templates").then(function(d){
+    KCB.templates=(d&&Array.isArray(d.templates))?d.templates:(Array.isArray(d)?d:[]);
+    if(typeof MFC_TYPE_PICKER==="function") MFC_TYPE_PICKER();
+  }).catch(function(e){ showMsg((e&&e.message)||"Could not load the card types.","me"); });
 }

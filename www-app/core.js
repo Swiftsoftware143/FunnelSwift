@@ -229,7 +229,7 @@ function $(id){return document.getElementById(id);}
 
 /* kanban t_619533e2 — the tab-title map, hoisted out of S() so the platform-only
    refusal still names the screen it refuses. */
-var TI={dashboard:"Dashboard",workspaces:"Workspaces",inbox:"Inbox",analytics:"Analytics",insights:"Insights",profile:"Profile",leads:"Leads",cards:"Kinetic Cards",tags:"Tags",tg:"Tag Groups",integrations:"Integrations",apr:"Products to Promote",ap:"Affiliate Products",tenants:"Tenants",affiliates:"Affiliates",payouts:"Affiliate Payouts",myaff:"My Affiliate",plans:"Plans",webhooks:"Webhooks",stags:"System Tags",sgroups:"System Tag Groups",mcp:"MCP",settings:"Settings","lead-stages":"Lead Stages",support:"Support",upgrade:"Upgrade Plan",allcards:"All Cards",seo:"SEO",afleads:"Affiliate Leads",wtl:"Lead Forms",tagrules:"Tag Automation",playbooks:"Playbooks",compliance:"Compliance",donotmail:"Do Not Mail",legal:"Legal"};
+var TI={dashboard:"Dashboard",workspaces:"Workspaces",inbox:"Inbox",analytics:"Analytics",insights:"Insights",profile:"Profile",leads:"Leads",cards:"Kinetic Cards",tags:"Tags",tg:"Tag Groups",integrations:"Integrations",apr:"Products to Promote",ap:"Affiliate Products",tenants:"Tenants",affiliates:"Affiliates",payouts:"Affiliate Payouts",myaff:"My Affiliate",plans:"Plans",webhooks:"Webhooks",stags:"System Tags",sgroups:"System Tag Groups",mcp:"MCP",settings:"Settings","lead-stages":"Lead Stages",support:"Support",upgrade:"Upgrade Plan",allcards:"All Cards",seo:"SEO",afleads:"Affiliate Leads",wtl:"Lead Forms",tagrules:"Tag Automation",playbooks:"Playbooks",compliance:"Compliance",donotmail:"Do Not Mail",legal:"Legal",create:"Create card",company:"Company dashboard"};
 /* kanban t_619533e2 — the tabs that are the PLATFORM operator's console. Each one's own route
    was measured REFUSING a non-admin token (/api/v1/admin/kinetic-cards, /tenants,
    /affiliate-payouts, /seo/settings -> 403; /plans and /affiliate-products are the platform price
@@ -240,7 +240,7 @@ var TI={dashboard:"Dashboard",workspaces:"Workspaces",inbox:"Inbox",analytics:"A
    TENANT-admin role, not the platform operator: widening it would show a tenant the four 403s
    above. The split is by data ownership. */
 var OWNER_ONLY={affiliates:1,myaff:1,aff:1};
-var ADMIN_ONLY={allcards:1,stags:1,sgroups:1,ap:1,tenants:1,payouts:1,afleads:1,plans:1,seo:1};
+var ADMIN_ONLY={allcards:1,stags:1,sgroups:1,ap:1,tenants:1,payouts:1,afleads:1,plans:1,seo:1,company:1};
 /* kanban t_dc79fb2a - tabs RETIRED in favour of a screen that already carries them. `domains`
    ("Domain Settings") duplicated the visible `settings` screen's custom-domain control, writing the
    same tenant_settings key from the same handler, so the duplicate was removed and the tab now lands
@@ -309,7 +309,7 @@ function S(t){
      (measured on the live console 2026-11-06, slow-device tap). Resolve it only once it exists,
      and let a renderer that is still arriving have a few bounded retries instead of failing the
      tap. Every renderer that IS declared here behaves exactly as before. */
-  var L={dashboard:D,analytics:LAAN,profile:LPROF,leads:LD,cards:LKC,tags:LT,tg:LG,integrations:LI,apr:LPR,tenants:LN,affiliates:LA,ap:LP,payouts:LPA,myaff:LMA,plans:LPLL,webhooks:LW,stags:LST,sgroups:LSG,mcp:LMCP,settings:LM,campaigns:LCAM,"lead-stages":LLS,allcards:LAC,seo:LSEO,afleads:LAL,scan:LSYN,insights:LINS};
+  var L={dashboard:D,analytics:LAAN,profile:LPROF,leads:LD,cards:LKC,tags:LT,tg:LG,integrations:LI,apr:LPR,tenants:LN,affiliates:LA,ap:LP,payouts:LPA,myaff:LMA,plans:LPLL,webhooks:LW,stags:LST,sgroups:LSG,mcp:LMCP,settings:LM,campaigns:LCAM,"lead-stages":LLS,allcards:LAC,seo:LSEO,afleads:LAL,scan:LSYN,insights:LINS,create:LCREATE,company:LCOMP};
   /* Playbooks (kanban t_8d827f42) lives in a later <script> block than this router, same hazard
      the LWTL comment above records: resolve it only once it exists. */
   /* IncentiveSwift campaign links (2026-12-10). Later <script> block, same hazard as the rest. */
