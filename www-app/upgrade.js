@@ -65,10 +65,10 @@ function esc(v){
 var PREQ_LABEL = {
   open:      'Open — with our team',
   contacted: 'We have contacted you',
-  closed:    'Closed — see the note',
+  closed:    'Closed',
   /* Legacy stored words: rows written before the queue spoke closed. */
-  done:      'Closed — see the note',
-  declined:  'Closed — see the note',
+  done:      'Closed',
+  declined:  'Closed',
   withdrawn: 'Withdrawn by you'
 };
 

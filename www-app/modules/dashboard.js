@@ -150,7 +150,7 @@ function D(){
        request) and only `request` means nothing can take money. The fallback keeps an older server's
        answer honest. */
     var payOff=(PAYCFG&&(PAYCFG.upgrade_path?PAYCFG.upgrade_path==='request':PAYCFG.configured===false));
-    if(payOff){h+='<div style="color:#92400e;font-size:12px;margin-top:6px;max-width:52ch">Upgrades are not switched on for this installation yet — choose a plan and our team switches it on for you by hand. No charge is made.</div>';}
+    if(payOff){h+='<div style="color:#92400e;font-size:12px;margin-top:6px;max-width:52ch">Plan changes are switched on by our team for now. Pick a plan and we\'ll set it up for you. Nothing is charged until then.</div>';}
     h+='</div><button class="btn" onclick="S(\'upgrade\')" style="padding:10px 16px">'+(payOff?'Choose a plan &amp; request it':'View plans &amp; upgrade')+'</button></div>';
     pl.innerHTML=h;
   };
@@ -174,7 +174,7 @@ function D(){
     if(!rows.length) return;
     var q=rows[0];
     var st=String(q.status||'open');
-    var label={open:'With our team',contacted:'We have contacted you',closed:'Closed — see the note',done:'Closed — see the note',declined:'Closed — see the note',withdrawn:'Withdrawn by you'}[st]||st;
+    var label={open:'With our team',contacted:'We have contacted you',closed:'Closed',done:'Closed',declined:'Closed',withdrawn:'Withdrawn by you'}[st]||st;
     var chipBg=(st==='closed'||st==='done'||st==='declined'||st==='withdrawn')?'#f1f5f9':(st==='contacted'?'#dbeafe':'#fef3c7');
     var chipFg=(st==='closed'||st==='done'||st==='declined'||st==='withdrawn')?'#475569':(st==='contacted'?'#1e40af':'#92400e');
     var h='<div class="card" data-plan-request-card="'+X(q.id)+'" style="margin-bottom:16px">';
@@ -213,6 +213,9 @@ function D(){
      the same read, with the same honesty: nothing is computed here (the amount, its currency and
      the outcome are the row's own values), an unknown outcome is printed rather than guessed at,
      and a FAILED read paints NOTHING so an error is never dressed up as "no payments yet". */
+  var PAY_MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  /* Dates in the payment table on ONE line, named like the mockup wants: "Nov 20, 2026". */
+  var payDate=function(v){var d=_tsft(v);if(!d)return v?String(v):'\u2014';return PAY_MONTHS[d.getMonth()]+' '+d.getDate()+', '+d.getFullYear();};
   var payMoney=function(r){
     var amt=r&&r.amount, cur=String((r&&r.currency)||'').toUpperCase();
     if(amt===null||amt===undefined||amt==='') return '\u2014';
@@ -229,7 +232,7 @@ function D(){
     var t=String((r&&r.purchasable_type)||'').trim();
     if(t&&t!=='plan') return 'Your '+t;
     // Nothing on the row identifies what was bought. Say that, rather than "Your plan" next to 0.00.
-    return 'Plan purchase (name not recorded)';
+    return 'Plan not named';
   };
   var payState=function(r){
     var st=String((r&&r.status)||'').trim().toLowerCase();
@@ -258,7 +261,7 @@ function D(){
     for(var ri=0;ri<rows.length;ri++){
       var r=rows[ri]||{};
       h+='<tr data-payment-row="'+X(r.id||'')+'">';
-      h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(r.created_at?TSFMT(r.created_at,0):'\u2014')+'</td>';
+      h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payDate(r.created_at))+'</td>';
       h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payWhat(r))+'</td>';
       h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payMoney(r))+'</td>';
       h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payState(r))+'</td>';
@@ -302,7 +305,7 @@ function D(){
         :((st==='void')?'Cancelled':(st==='pending'?'Awaiting payment':(st?st.replace(/_/g,' '):'\u2014')));
       var color=(st==='paid')?'#047857':((st==='pending')?'#b45309':((st==='void')?'#64748b':'#334155'));
       h+='<tr data-invoice-row="'+X(r.id||'')+'">';
-      h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(r.created_at?TSFMT(r.created_at,0):'\u2014')+'</td>';
+      h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(payDate(r.created_at))+'</td>';
       h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(r.plan_name||'Your plan')+'</td>';
       h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(invMoney(r))+'</td>';
       h+='<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">'+X(r.due_date?TSFMT(r.due_date,0):'\u2014')+'</td>';

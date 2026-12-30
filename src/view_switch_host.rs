@@ -103,7 +103,15 @@ mod tests {
         }
         // The two home links must exist in their menus (validate covers this; assert it directly
         // so the intent is readable in the test name).
-        assert!(nav.workspace.iter().flat_map(|g| &g.items).any(|i| i.href == nav.home_workspace));
-        assert!(nav.admin.iter().flat_map(|g| &g.items).any(|i| i.href == nav.home_admin));
+        assert!(nav
+            .workspace
+            .iter()
+            .flat_map(|g| &g.items)
+            .any(|i| i.href == nav.home_workspace));
+        assert!(nav
+            .admin
+            .iter()
+            .flat_map(|g| &g.items)
+            .any(|i| i.href == nav.home_admin));
     }
 }
