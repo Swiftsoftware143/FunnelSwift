@@ -810,7 +810,13 @@ mod tests {
             // Each takes its tenant from the session (no id in the body/path to spoof), so both
             // belong in `private`. 306 mounts, 306 unique, 280 on the API surface, 32 public,
             // 3 internal, 245 private, 26 served.
-            (306, 306, 280, 32, 3, 245, 26),
+            // 2026-12-30 (view-switch toggle, commit 863e458): +3 mounted routes — one PRIVATE API
+            // route (`GET|POST /api/view-switch/state|mode|nav`, the My Workspace / Admin toggle's
+            // endpoints, auth-gated like the rest of the private API surface) and two SERVED asset
+            // routes (`/api/view-switch/assets/view-switch.js` + `.css`, the sidebar widget).
+            // 309 mounts, 309 unique, 281 on the API surface, 32 public, 3 internal, 246 private,
+            // 28 served.
+            (309, 309, 281, 32, 3, 246, 28),
             "the census in the module docs no longer matches the router"
         );
     }
