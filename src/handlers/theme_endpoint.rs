@@ -2287,6 +2287,28 @@ pub async fn list_templates(
                 {"type":"trust_strip","items":["🤝 Shop Local","♻️ Refill Station In-Store","⭐ 4.9 · 178 Reviews"]},
                 {"type":"review_strip","rating":"4.9","count":181,"source":"Google","quotes":["\"That's the one stop where I'm never rushed.\" — Tammy R.","\"Unique finds and the owners actually remember you.\" — Will H."]}
             ]
+        },
+        {
+            "id": "biz_nail_salon",
+            "name": "Nail Salon Business Card",
+            "type": "business_card",
+            "category": "business_card",
+            "niche": "Nail Salons",
+            "icon": "NS",
+            "description": "A soft, polished kinetic card for nail salons and nail techs — shows services, hours, reviews, and a one-tap booking button.",
+            "preview_colors": ["#F7C9D0","#2B2024","#D4A373"],
+            "card_type": "business-card",
+            "gradient": "linear-gradient(135deg, #F7C9D0 0%, #D4A373 100%)",
+            "theme_key": "rose",
+            "layout_blocks": [
+                {"type":"avatar","style":"circle_glow","size":"large","catchphrase":"Manicures, Pedicures & Nail Art"},
+                {"type":"title_block","headline":"Luxe Nail Studio","subtitle":"Manicures, Pedicures & Nail Art"},
+                {"type":"service_cards","items":[{"title":"Manicure","desc":"Classic, gel or spa — shaped and polished"},{"title":"Pedicure","desc":"Soak, scrub, massage and polish"},{"title":"Gel Nails","desc":"Long-lasting shine, chip-resistant"},{"title":"Acrylics","desc":"Full sets, fills and refills"},{"title":"Nail Art","desc":"Custom designs, chrome and charms"}]},
+                {"type":"hours_badge","status":"open","text":"Open Today · 9:00 AM – 7:00 PM"},
+                {"type":"review_strip","rating":"4.9","count":230,"source":"Google","quotes":["\"Best gel set I've ever had!\" — Maya R."]},
+                {"type":"cta_button_large","label":"Book Your Appointment","icon":"📅","action":"cal:"},
+                {"type":"social_strip","platforms":["instagram","tiktok"]}
+            ]
         }
     ]);
     // The template catalogue obeys the plan's OWN whitelist as well as the premium tier, so a

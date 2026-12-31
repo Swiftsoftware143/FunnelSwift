@@ -495,7 +495,7 @@ html[data-theme="light"] .mobile-menu-btn{box-shadow:0 1px 3px rgba(15,23,42,.10
       <div class="card">
         <h3>How It Works</h3>
         <ul>
-          <li><strong>NULL</strong> — no per-plan allowlist: the plan sees all 86 templates (the value on every plan on this install)</li>
+          <li><strong>NULL</strong> — no per-plan allowlist: the plan sees all 87 templates (the value on every plan on this install)</li>
           <li><strong>Empty array []</strong> — Plan sees ZERO templates (effectively locked)</li>
           <li><strong>List of IDs</strong> — Plan sees ONLY those specific templates</li>
         </ul>
@@ -1266,7 +1266,7 @@ PUT  /api/v1/admin/plans/:id/templates   — Set allowed templates</pre>
 
       <div class="card">
         <h3>Template Library</h3>
-        <p>86 templates are served from <code>/api/v1/kinetic/templates</code> across 5 archetypes and dozens of industry niches. Templates are defined in <code>src/handlers/theme_endpoint.rs</code> and deployed as part of the binary. The last 32 entries are the shared business-niche list (HVAC, plumbing, moving, junk removal, dental, law, pharmacy, pet services, pool service, auto detailing, handyman, trash can cleaning, courier, roofing, window cleaning, power washing, electrical, pest control, lawn care, insurance, health insurance, finance and accounting, automotive, lessons and classes, weddings, travel and hospitality, recruitment and HR, IT services, solar and green energy, home improvement, local shops and affiliate creators) — each written as a kinetic card with its own wording, services and buttons, not a generic copy.</p>
+        <p>87 templates are served from <code>/api/v1/kinetic/templates</code> across 5 archetypes and dozens of industry niches. Templates are defined in <code>src/handlers/theme_endpoint.rs</code> and deployed as part of the binary. The last 33 entries are the shared business-niche list (HVAC, plumbing, moving, junk removal, dental, law, pharmacy, pet services, pool service, auto detailing, handyman, trash can cleaning, courier, roofing, window cleaning, power washing, electrical, pest control, lawn care, insurance, health insurance, finance and accounting, automotive, lessons and classes, weddings, travel and hospitality, recruitment and HR, IT services, solar and green energy, home improvement, local shops, nail salons and affiliate creators) — each written as a kinetic card with its own wording, services and buttons, not a generic copy.</p>
         <ul>
           <li><strong>layout_blocks</strong> — The UI structure (avatar, title, CTA, services, reviews, etc.)</li>
           <li><strong>theme_key</strong> — Which theme to use (cyber_dark, ghost_white, ocean, forest, sunset, ruby, midnight, arctic)</li>
@@ -1674,7 +1674,7 @@ POST /api/v1/bulk/products     — Delete multiple products</pre>
         <h3>Template & Theme</h3>
         <table>
           <tr><th>Method</th><th>Endpoint</th><th>Description</th></tr>
-          <tr><td>GET</td><td>/api/v1/kinetic/templates</td><td>All 86 templates</td></tr>
+          <tr><td>GET</td><td>/api/v1/kinetic/templates</td><td>All 87 templates</td></tr>
           <tr><td>GET</td><td>/api/v1/kinetic/themes</td><td>All 8 themes</td></tr>
         </table>
       </div>
