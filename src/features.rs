@@ -1144,7 +1144,15 @@ const TEMPLATE_NAMESPACES: &[&str] = &[
     "biz_", "bio_", "page_", "funnel_", "hero_", "starter_", "blank_",
 ];
 /// Catalogue ids that carry no namespace prefix.
-const TEMPLATE_STANDALONE_IDS: &[&str] = &["realestate_showcase", "creator_hub", "ecom_boutique"];
+const TEMPLATE_STANDALONE_IDS: &[&str] = &[
+    "realestate_showcase",
+    "creator_hub",
+    "ecom_boutique",
+    // Shared niche list (kinetic-card templates named after the niche itself). Premium like every
+    // non-`bio_` template, so the free tier stays exactly the six Bio Link starters.
+    "niche_affiliate",
+    "lessons_classes",
+];
 
 /// `"free"` or `"premium"` for a theme id.
 pub fn theme_tier(theme_id: &str) -> &'static str {
