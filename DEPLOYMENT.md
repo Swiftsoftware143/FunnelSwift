@@ -34,6 +34,22 @@ Container facts: user `funnelswift` (uid 999), `network_mode: host`, port 8080, 
 migration change is a release build + restart, never a file drop. The compose file's
 `migrations -> /app/migrations` bind is diagnostic-only. Full detail: `README.md` § Migrations.
 
+## Console static files (www-app) → nginx — NOT done by deploy.sh
+
+The signed-in console is served from `/opt/swift/nginx/www-app/funnelswift` by nginx, not from
+the app container. `deploy.sh FunnelSwift` ships the binary only; it does **not** copy `www-app/`.
+After every deploy that changes `www-app/` (`index.html`, `core.js`, `api-docs.json`, anything in
+`modules/` — e.g. the landing-pages release added `modules/landing.js` + `landing.min.js`),
+copy the changed files into the nginx tree and commit them there:
+
+```bash
+cp /opt/swift/apps/FunnelSwift/www-app/{index.html,core.js,api-docs.json} /opt/swift/nginx/www-app/funnelswift/
+cp /opt/swift/apps/FunnelSwift/www-app/modules/*.js /opt/swift/nginx/www-app/funnelswift/modules/
+cd /opt/swift/nginx && git add www-app/funnelswift && git commit -m "FunnelSwift console: <what changed>"
+# verify the new file is served
+curl -s -o /dev/null -w "%{http_code}\n" https://app.funnelswift.net/modules/landing.min.js   # 200
+```
+
 ## Domain
 - `funnelswift.net` → FunnelSwift (nginx reverse proxy to :8080)
 
