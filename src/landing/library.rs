@@ -16,8 +16,9 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
-const COLS: &str = "id, tenant_id IS NULL AS platform, starter_key IS NOT NULL AS starter, name, \
-                    description, business_type, is_published, updated_at";
+const FETCH_SQL: &str = "SELECT id, tenant_id IS NULL AS platform, starter_key IS NOT NULL AS starter, name, description, business_type, is_published, updated_at, doc FROM page_templates WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2";
+const LIST_SQL: &str = "SELECT id, tenant_id IS NULL AS platform, starter_key IS NOT NULL AS starter, name, description, business_type, is_published, updated_at FROM page_templates WHERE tenant_id = $1 OR (tenant_id IS NULL AND is_published) ORDER BY tenant_id IS NULL, business_type, created_at, name";
+const ADMIN_LIST_SQL: &str = "SELECT id, tenant_id IS NULL AS platform, starter_key IS NOT NULL AS starter, name, description, business_type, is_published, updated_at FROM page_templates WHERE tenant_id IS NULL ORDER BY business_type, created_at, name";
 
 /// Whose shelf a request works on: the platform's (super admin) or one workspace's.
 #[derive(Clone, Copy)]
@@ -144,14 +145,12 @@ fn fields(body: &Value) -> AppResult<Fields> {
 }
 
 async fn fetch(state: &AppState, shelf: Shelf, id: Uuid) -> AppResult<Value> {
-    let r = sqlx::query(&format!(
-        "SELECT {COLS}, doc FROM page_templates WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2"
-    ))
-    .bind(id)
-    .bind(shelf.tenant())
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Template not found".into()))?;
+    let r = sqlx::query(FETCH_SQL)
+        .bind(id)
+        .bind(shelf.tenant())
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Template not found".into()))?;
     let mut v = to_json(&r)?;
     v["doc"] = r.try_get::<Value, _>("doc")?;
     Ok(v)
@@ -274,13 +273,7 @@ async fn own(state: &AppState, auth: &AuthUser) -> AppResult<Shelf> {
 /// `GET /api/v1/page-templates` — published platform templates plus the workspace's own.
 pub async fn list(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<Value>> {
     let t = own(&state, &auth).await?.tenant();
-    let rows = sqlx::query(&format!(
-        "SELECT {COLS} FROM page_templates WHERE tenant_id = $1 OR (tenant_id IS NULL AND is_published) \
-         ORDER BY tenant_id IS NULL, business_type, created_at, name"
-    ))
-    .bind(t)
-    .fetch_all(&state.pool)
-    .await?;
+    let rows = sqlx::query(LIST_SQL).bind(t).fetch_all(&state.pool).await?;
     let list = rows.iter().map(to_json).collect::<AppResult<Vec<_>>>()?;
     Ok(Json(
         json!({ "templates": list, "business_types": business_types() }),
@@ -331,11 +324,7 @@ pub async fn delete(
 /// `GET /api/v1/admin/page-templates` — the whole platform shelf, hidden ones included.
 pub async fn admin_list(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<Value>> {
     require_admin(&auth)?;
-    let rows = sqlx::query(&format!(
-        "SELECT {COLS} FROM page_templates WHERE tenant_id IS NULL ORDER BY business_type, created_at, name"
-    ))
-    .fetch_all(&state.pool)
-    .await?;
+    let rows = sqlx::query(ADMIN_LIST_SQL).fetch_all(&state.pool).await?;
     let list = rows.iter().map(to_json).collect::<AppResult<Vec<_>>>()?;
     Ok(Json(
         json!({ "templates": list, "business_types": business_types() }),

@@ -149,9 +149,8 @@ type Row = (
     DateTime<Utc>,
 );
 
-const COLS: &str =
-    "id, token, external_ref, business, template_name, expires_at, views, first_viewed_at, \
-                    last_viewed_at, live_tenant_id, live_funnel_id, created_at";
+const ONE_SQL: &str = "SELECT id, token, external_ref, business, template_name, expires_at, views, first_viewed_at, last_viewed_at, live_tenant_id, live_funnel_id, created_at FROM demo_sites WHERE id = $1";
+const LIST_SQL: &str = "SELECT id, token, external_ref, business, template_name, expires_at, views, first_viewed_at, last_viewed_at, live_tenant_id, live_funnel_id, created_at FROM demo_sites ORDER BY created_at DESC LIMIT 500";
 
 fn to_json(r: Row) -> Value {
     let status = if r.10.is_some() {
@@ -169,7 +168,7 @@ fn to_json(r: Row) -> Value {
 }
 
 async fn one(state: &AppState, id: Uuid) -> AppResult<Value> {
-    sqlx::query_as::<_, Row>(&format!("SELECT {COLS} FROM demo_sites WHERE id = $1"))
+    sqlx::query_as::<_, Row>(ONE_SQL)
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -282,11 +281,7 @@ pub async fn create(
 /// `GET /api/v1/admin/demo-sites` — newest first.
 pub async fn list(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<Value>> {
     require_admin(&auth)?;
-    let rows: Vec<Row> = sqlx::query_as(&format!(
-        "SELECT {COLS} FROM demo_sites ORDER BY created_at DESC LIMIT 500"
-    ))
-    .fetch_all(&state.pool)
-    .await?;
+    let rows: Vec<Row> = sqlx::query_as(LIST_SQL).fetch_all(&state.pool).await?;
     Ok(Json(json!({
         "demos": rows.into_iter().map(to_json).collect::<Vec<_>>(),
         "default_days": DEFAULT_DAYS,
