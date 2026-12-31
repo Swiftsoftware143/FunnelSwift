@@ -240,7 +240,7 @@ var TI={dashboard:"Dashboard",workspaces:"Workspaces",inbox:"Inbox",analytics:"A
    TENANT-admin role, not the platform operator: widening it would show a tenant the four 403s
    above. The split is by data ownership. */
 var OWNER_ONLY={affiliates:1,myaff:1,aff:1};
-var ADMIN_ONLY={allcards:1,stags:1,sgroups:1,ap:1,tenants:1,payouts:1,afleads:1,plans:1,seo:1,company:1};
+var ADMIN_ONLY={pagetpl:1,demos:1,allcards:1,stags:1,sgroups:1,ap:1,tenants:1,payouts:1,afleads:1,plans:1,seo:1,company:1};
 /* kanban t_dc79fb2a - tabs RETIRED in favour of a screen that already carries them. `domains`
    ("Domain Settings") duplicated the visible `settings` screen's custom-domain control, writing the
    same tenant_settings key from the same handler, so the duplicate was removed and the tab now lands
@@ -330,6 +330,8 @@ function S(t){
   if(typeof LCOMP==="function") L.compliance=LCOMP;
   /* Legal Library (fleet standard 2026-12-15): later <script> block, same hazard. */
   if(typeof LLEGAL==="function") L.legal=LLEGAL;
+  /* Landing pages, page templates and demo sites (modules/landing.js): later <script>, same hazard. */
+  if(typeof LPAGES==="function"){ L.pages=LPAGES; L.pagetpl=LPTPL; L.demos=LDEMO; }
   /* `LPU` lives in the separate upgrade.js and `LAFN` in a later <script> block, so both are
      resolved the same way as every other late renderer (measured 2026-11-24: blocking upgrade.js
      left the Upgrade pane on "Loading..." for ever with `LPU is not defined`). A renderer that is
@@ -348,6 +350,7 @@ function S(t){
       if(t==="compliance"&&typeof LCOMP==="function"){ L.compliance=LCOMP; LCOMP(); return; }
       if(t==="legal"&&typeof LLEGAL==="function"){ L.legal=LLEGAL; LLEGAL(); return; }
       if(t==="upgrade"&&typeof LPU==="function"){ LPU(); return; }
+      if(typeof LPAGES==="function"&&(t==="pages"||t==="pagetpl"||t==="demos")){ S(t); return; }
       if(t==="funnels"&&typeof LAFN==="function"){ LAFN(); return; }
       if(t==="workspaces"&&typeof LWSP==="function"){ L.workspaces=LWSP; LWSP(); return; }
       if(t==="inbox"&&typeof LINBOX==="function"){ L.inbox=LINBOX; LINBOX(); return; }

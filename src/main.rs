@@ -53,6 +53,8 @@ mod report_clock;
 // The CoreSwift visual field mapper's SOURCE describe endpoint (fleet-canonical generic module).
 mod integration_schema;
 mod kinetic_v2;
+// Landing pages from blocks, the template library, and private demo sites for prospects.
+mod landing;
 mod login_throttle;
 // FunnelSwift's own MCP door (kanban t_aeefb4fb): POST /mcp, 11 read tools, api_keys credential.
 mod mcp;
@@ -224,6 +226,13 @@ async fn main() -> Result<()> {
             "affiliate catalogue: re-seeded missing fleet product(s)"
         ),
         Err(e) => tracing::error!("affiliate catalogue seed failed: {}", e),
+    }
+
+    // The starter landing-page templates, added once each. Never fatal, like the catalogue above.
+    match landing::starters::seed(&service_pool).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(rows = n, "landing pages: added starter template(s)"),
+        Err(e) => tracing::error!("landing-page starter seed failed: {}", e),
     }
 
     // Seal any credential still in the CLEAR in `admin_settings.email` (kanban t_a794cb09).

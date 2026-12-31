@@ -62,8 +62,10 @@ pub async fn list_funnels(auth: AuthUser, State(state): State<AppState>) -> AppR
                 (SELECT count(*) FROM leads l \
                   WHERE l.tenant_id = f.tenant_id \
                     AND l.custom_fields->>'funnel_id' = f.id::text) AS lead_count, \
-                f.views \
-         FROM funnels f WHERE f.tenant_id = $1 ORDER BY f.created_at DESC",
+                f.views, \
+                (p.funnel_id IS NOT NULL) AS has_blocks, (p.live IS NOT NULL) AS blocks_published \
+         FROM funnels f LEFT JOIN landing_pages p ON p.funnel_id = f.id \
+         WHERE f.tenant_id = $1 ORDER BY f.created_at DESC",
     )
     .bind(tenant_id)
     .fetch_all(&state.pool)
@@ -115,6 +117,9 @@ pub async fn list_funnels(auth: AuthUser, State(state): State<AppState>) -> AppR
                 "subheadline": r.try_get::<Option<String>, _>("subheadline").unwrap_or(None),
                 "cta_label": r.try_get::<Option<String>, _>("cta_label").unwrap_or(None),
                 "thank_you": r.try_get::<Option<String>, _>("thank_you").unwrap_or(None),
+                // Built from blocks (migration 205)? The console opens the block editor for these.
+                "has_blocks": r.try_get::<bool, _>("has_blocks").unwrap_or(false),
+                "blocks_published": r.try_get::<bool, _>("blocks_published").unwrap_or(false),
                 // The page a customer shares: slug-only, no tenant in the path (see render_funnel).
                 "public_path": format!("/funnel/{slug}"),
             })
@@ -337,6 +342,17 @@ pub async fn duplicate_funnel(
         }
         slug = format!("{base}-{attempt}");
     }
+    // The blocks come along as an unpublished draft (migration 205).
+    sqlx::query(
+        "INSERT INTO landing_pages (funnel_id, tenant_id, draft, had_simple_page) \
+         SELECT $1, tenant_id, draft, had_simple_page FROM landing_pages \
+          WHERE funnel_id = $2 AND tenant_id = $3",
+    )
+    .bind(id)
+    .bind(source_id)
+    .bind(tenant_id)
+    .execute(&state.pool)
+    .await?;
     Ok((
         StatusCode::CREATED,
         Json(json!({
@@ -674,7 +690,7 @@ pub async fn delete_funnel(
 /// Deliberately a DENY-list on the User-Agent, not an allow-list: a browser this list has never
 /// heard of must still count (a new phone is a visitor), while a missing User-Agent does not —
 /// every real browser sends one, and scripted fetches often do not.
-fn looks_like_link_preview(headers: &HeaderMap) -> bool {
+pub(crate) fn looks_like_link_preview(headers: &HeaderMap) -> bool {
     let ua = headers
         .get(USER_AGENT)
         .and_then(|v| v.to_str().ok())
@@ -852,6 +868,24 @@ pub async fn render_funnel(
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, None),
     };
 
+    // A FUNNEL CAN BE A LANDING PAGE (migration 205). Its blocks replace the simple page below, after
+    // the same gates and the same view counter. A page built from a template and never published is
+    // not public yet, so its link answers 404.
+    let landing = match row.as_ref() {
+        Some(r) => crate::landing::pages::public_page(&state, r.id).await,
+        None => crate::landing::pages::Public::Simple,
+    };
+    if matches!(landing, crate::landing::pages::Public::NotPublished) {
+        return (
+            StatusCode::NOT_FOUND,
+            axum::response::Html(crate::landing::render::message(
+                "This page isn't public yet",
+                "Please check back soon.",
+            )),
+        )
+            .into_response();
+    }
+
     // SAY SO WHEN A BRANDED DOMAIN IS ANSWERING ANOTHER WORKSPACE'S PAGE (t_c50db970). The
     // fallback keeps older links alive; it must never be silent, or the cross-workspace render is
     // rediscovered as a fresh defect — which is exactly how THIS card was found.
@@ -1002,6 +1036,21 @@ pub async fn render_funnel(
     // replaced with a closed notice and `submit_funnel_lead` refuses — so a visitor holding a
     // cached copy of the open page still cannot leave a lead.
     let paused = row.as_ref().map(|r| !r.is_active).unwrap_or(false);
+    if let (Some(r), crate::landing::pages::Public::Page(doc)) = (row.as_ref(), &landing) {
+        let html = crate::landing::pages::serve(
+            &state,
+            doc,
+            &crate::landing::pages::Served {
+                tenant_id: r.tenant_id,
+                slug: &slug,
+                paused,
+                gated,
+                head: &seo_scripts,
+            },
+        )
+        .await;
+        return axum::response::Html(html).into_response();
+    }
     // Does this funnel's page ask for a phone number (migration 117)? Read before the row is
     // destructured below, so the page's shape is decided by the row and nothing else.
     let ask_phone = row.as_ref().map(|r| r.ask_phone).unwrap_or(false);
@@ -1419,6 +1468,13 @@ pub async fn submit_funnel_lead(
                 tenant_id
             );
         }
+    }
+    // A landing page that was never published has no public form (migration 205).
+    if matches!(
+        crate::landing::pages::public_page(&state, funnel_id).await,
+        crate::landing::pages::Public::NotPublished
+    ) {
+        return Err(AppError::NotFound("Funnel not found".into()));
     }
     // The operator closed this page (migration 116). A browser still holding the OPEN copy — a
     // cached page, a tab left open, or a direct POST — must be told plainly rather than have its

@@ -846,7 +846,10 @@ mod tests {
             // `/u/:username/:slug/lead`, `/u/:username/:slug/unlock` (the card's own sub-paths
             // from kntcrd.com/<username>/<slug>/<subpath>). 319 mounts, 319 unique, 286 on the API
             // surface, 34 public, 3 internal, 249 private, 33 served.
-            (319, 319, 286, 34, 3, 249, 33),
+            // 2026-12-31 (landing pages, templates and prospect demos): +15 mounted routes. 14 are
+            // PRIVATE API routes (5 `/landing-pages`, 2 `/page-templates`, 7 `/admin/...`), and one is
+            // SERVED: `GET /funnel/_demo/:token`, whose unguessable token is the credential.
+            (334, 334, 300, 34, 3, 263, 34),
             "the census in the module docs no longer matches the router"
         );
     }

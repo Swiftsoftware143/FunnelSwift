@@ -101,6 +101,18 @@ const COLLECTIONS: &[(&str, &str)] = &[
                FROM funnels WHERE tenant_id = $1) x",
     ),
     (
+        "landing_pages",
+        "SELECT coalesce(json_agg(x), '[]'::json)::text FROM (
+             SELECT funnel_id, draft, live, published_at, created_at, updated_at
+               FROM landing_pages WHERE tenant_id = $1) x",
+    ),
+    (
+        "page_templates",
+        "SELECT coalesce(json_agg(x), '[]'::json)::text FROM (
+             SELECT id, name, description, business_type, doc, created_at
+               FROM page_templates WHERE tenant_id = $1) x",
+    ),
+    (
         "campaigns",
         "SELECT coalesce(json_agg(x), '[]'::json)::text FROM (
              SELECT id, name, campaign_type, description, status, created_at

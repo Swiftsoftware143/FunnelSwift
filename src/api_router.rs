@@ -29,6 +29,7 @@ use crate::handlers::{
     tag_group_handler, tag_handler, tag_rule_handler, template_gating_handler, tenant_handler,
     theme_endpoint, web_to_lead_handler, webhook_handler,
 };
+use crate::landing;
 use crate::personal_api_keys;
 use crate::state::AppState;
 
@@ -257,6 +258,8 @@ pub fn create_router(
         // The mini page's password gate (kanban t_78c342b5) — same cookie, token scheme and JSON
         // shapes as the card's `/k/:slug/unlock`, so a wrong password is a policy answer.
         .route("/funnel/:slug/unlock", post(funnel_handler::unlock_funnel))
+        // Private demo for a prospect: unguessable link, noindex, expires (src/landing/demos.rs).
+        .route("/funnel/_demo/:token", get(landing::demos::view))
         // The ONE shared legal page per doc kind (fleet standard 2026-12-15). Tenant-aware via
         // `?tenant=<slug-or-uuid>`; admin and portfolio accounts link here, never to a per-item page.
         // A served surface like the card/funnel pages — outside the `/api/` credential boundary.
@@ -1018,6 +1021,65 @@ pub fn create_router(
         // The workspace's OWN mail trail: whether the mail it triggered actually left. Scoped to
         // recipients that are this workspace's people or leads, and to no other workspace's — the
         // log itself carries no tenant column (see `settings_handler::mail_log`).
+        // ── Landing pages and templates (audit gap 3.10, src/landing) ────────────────────────────
+        .route("/api/v1/landing-pages", post(landing::pages::create_page))
+        .route(
+            "/api/v1/landing-pages/preview",
+            post(landing::pages::preview),
+        )
+        .route(
+            "/api/v1/landing-pages/:id",
+            get(landing::pages::get_page).put(landing::pages::save_page),
+        )
+        .route(
+            "/api/v1/landing-pages/:id/publish",
+            post(landing::pages::publish_page),
+        )
+        .route(
+            "/api/v1/landing-pages/:id/unpublish",
+            post(landing::pages::unpublish_page),
+        )
+        .route(
+            "/api/v1/page-templates",
+            get(landing::library::list).post(landing::library::create),
+        )
+        .route(
+            "/api/v1/page-templates/:id",
+            get(landing::library::get)
+                .put(landing::library::update)
+                .delete(landing::library::delete),
+        )
+        .route(
+            "/api/v1/admin/page-templates",
+            get(landing::library::admin_list).post(landing::library::admin_create),
+        )
+        .route(
+            "/api/v1/admin/page-templates/:id",
+            get(landing::library::admin_get)
+                .put(landing::library::admin_update)
+                .delete(landing::library::admin_delete),
+        )
+        .route(
+            "/api/v1/admin/page-features",
+            get(landing::get_switches).put(landing::put_switches),
+        )
+        // ── Prospect demo sites (audit gap 4.7) — a platform admin's session or API key only ─────
+        .route(
+            "/api/v1/admin/demo-sites",
+            get(landing::demos::list).post(landing::demos::create),
+        )
+        .route(
+            "/api/v1/admin/demo-sites/:id",
+            get(landing::demos::get).delete(landing::demos::delete),
+        )
+        .route(
+            "/api/v1/admin/demo-sites/:id/extend",
+            post(landing::demos::extend),
+        )
+        .route(
+            "/api/v1/admin/demo-sites/:id/make-live",
+            post(landing::demos::make_live),
+        )
         .route("/api/v1/settings/mail-log", get(settings_handler::mail_log))
         // (kanban t_0aaf0bc5) — the retired `target_software` resource (Integrations -> Integration
         // Targets, and the super-admin "Lead Routing" view) used to be registered here as:

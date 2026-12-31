@@ -9,6 +9,7 @@
       { "id": "new-card", "label": "Create card", "href": "/app/create", "icon": "plus", "style": "button" },
       { "id": "cards", "label": "My Cards", "href": "/app/cards", "icon": "card" } ] },
     { "id": "capture", "label": "Lead Capture", "items": [
+      { "id": "pages", "label": "Landing Pages", "href": "/app/pages", "icon": "layers" },
       { "id": "funnels", "label": "Funnels", "href": "/app/funnels", "icon": "funnel" },
       { "id": "forms", "label": "Lead Forms", "href": "/app/wtl", "icon": "form" },
       { "id": "scanner", "label": "Card Scanner", "href": "/app/scan", "icon": "scan" },
@@ -41,7 +42,9 @@
     { "id": "audience", "label": "Audience & Comms", "items": [
       { "id": "stags", "label": "System Tags", "href": "/admin/stags", "icon": "tag" },
       { "id": "sgroups", "label": "System Tag Groups", "href": "/admin/sgroups", "icon": "layers" },
-      { "id": "seo", "label": "SEO", "href": "/admin/seo", "icon": "chart" } ] },
+      { "id": "seo", "label": "SEO", "href": "/admin/seo", "icon": "chart" },
+      { "id": "pagetpl", "label": "Page Templates", "href": "/admin/pagetpl", "icon": "layers" },
+      { "id": "demos", "label": "Demo Sites", "href": "/admin/demos", "icon": "grid" } ] },
     { "id": "tenants", "label": "Tenants & Billing", "items": [
       { "id": "tenants", "label": "Sister companies & tenants", "href": "/admin/tenants", "icon": "building" },
       { "id": "plans", "label": "Plans & limits", "href": "/admin/plans", "icon": "layers" } ] }

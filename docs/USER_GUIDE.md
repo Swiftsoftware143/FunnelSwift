@@ -22,6 +22,19 @@ Your cards' and campaigns' performance numbers.
 
 Account-level signals surfaced from your activity.
 
+## Landing Pages
+
+Open **Lead Capture > Landing Pages**.
+
+1. Press **+ New page**, choose your business type and pick a template.
+2. Name the page. The name also makes its link.
+3. Tap any part of the preview to edit it. Change words, pictures, colors and buttons, and add, move or hide blocks. Your draft saves itself.
+4. Finish anything listed under **Before you publish**, then press **Publish**.
+
+The page lives on the same address as your funnels: your own domain, or your subdomain. Leads from its form arrive in Leads and go to CoreSwift like any funnel's. **Search and sharing** sets the title, description and share picture, and can hide the page from search engines. **After they send the form** adds a Claim reward button for one IncentiveSwift campaign. **Save as template** keeps your page to start others from.
+
+Password, age gate, QR code and closing the form stay on the **Funnels** screen. To turn a simple funnel page into a full page, press **Edit page** there, then **Build this page from a template**.
+
 ## Workspace & Brand
 
 ### Funnels

@@ -586,7 +586,10 @@ pub(crate) async fn live_subdomain(state: &AppState, tenant_id: uuid::Uuid) -> O
 
 /// The workspace's custom domain AS THE APPLICABLE CLAIM SEES IT: `Some(host)` only when the domain
 /// is stored AND the workspace has proved it points here (`custom_domain_status = 'verified'`).
-async fn verified_custom_domain(state: &AppState, tenant_id: uuid::Uuid) -> Option<String> {
+pub(crate) async fn verified_custom_domain(
+    state: &AppState,
+    tenant_id: uuid::Uuid,
+) -> Option<String> {
     let status: Option<String> = sqlx::query_scalar::<_, String>(
         "SELECT value #>> '{}' FROM tenant_settings WHERE tenant_id = $1 AND key = 'custom_domain_status'",
     )

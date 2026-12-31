@@ -141,6 +141,8 @@ function fnPause(f){
    disagree with the row the customer clicked. An EMPTY box is meaningful: it clears the field
    and the page falls back to its default, which is why "" is sent rather than the key omitted. */
 function fnEdit(f){
+  /* A funnel built from blocks opens in the block editor (modules/landing.js). */
+  if(f.has_blocks&&typeof LPEDIT==="function"){ LPEDIT(f.id); return; }
   var host=$("fn-edit"); if(!host) return;
   var gateOn=FNGating();
   host.innerHTML='<div class="cc" style="border:1px solid #cbd5e1">'
@@ -178,11 +180,13 @@ function fnEdit(f){
     +'<input id="fn-gate-redirect" type="text" value="'+X(f.consent_decline_redirect||"")+'" placeholder="Where a decline goes (https://…, optional)" style="width:100%;padding:7px 9px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;box-sizing:border-box">'
     +'<div style="margin-top:6px"><button class="btn" id="fn-gate-save" type="button">Save protection</button> <span id="fn-gate-status" style="font-size:12px;margin-left:8px;color:#64748b"></span></div></div>'
     +'<button class="btn btn-p" id="fn-save" style="margin-top:10px">Save page</button> '
-    +'<button class="btn" id="fn-close">Close</button>'
+    +'<button class="btn" id="fn-close">Close</button> '
+    +'<button class="btn btn-o" id="fn-blocks">Build this page from a template</button>'
     +'<div id="fn-edit-msg" style="font-size:13px;margin-top:8px"></div></div>';
   var ageSel=$("fn-gate-age");
   if(ageSel) ageSel.value=f.age_gate_type||"none";
   $("fn-close").onclick=function(){host.innerHTML="";};
+  $("fn-blocks").onclick=function(){ LPATTACH(f); };
   $("fn-gate-save").onclick=function(){
     if(!gateOn){
       FNGateUpgrade("Password, consent and age gates are a Suite/Agency feature. Upgrade to protect this page.");

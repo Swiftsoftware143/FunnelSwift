@@ -542,6 +542,14 @@ Submit Feedback queue — the platform-only reader of `GET /api/v1/feedback`. Ad
 - **Enforcement points** — `kinetic_handler.rs` (render gate plus the write gate in `create_card` / `update_card`), `features::enforce_feature_flag` (the flag, jsonb-keyed), and `feature_registry::spec` (the admin panel's feature editor). The write gate refuses a free plan from STORING code; the render gate refuses a free plan (or a fallback host) from RENDERING it.
 - **Editor** — the card editor's "Custom code" tab holds the three fields, with the 🔒 PRO treatment on a free plan and the custom-domain notice when the workspace has no verified domain.
 
+## Page Templates and Demo Sites
+
+**Admin > Page Templates** is the landing-page library every workspace starts from, sorted by business type. A new template is hidden until you press **Publish**. Built-in templates can be edited or hidden, not deleted. Editing a template never changes pages people already made. In any text, `{business}`, `{in_city}` and `{phone}` are filled in for each business, and `[square brackets]` mark something the owner must fill before publishing.
+
+**Admin > Demo Sites** lists private pages made for one business before it signs up. Each shows its views, when it was first opened and when it ends (30 days unless changed). The link is hidden from search engines and says "Demo prepared for" the business; its form sends nothing. **Make this live** publishes the page in the workspace you pick. FunnelSwift never contacts the business.
+
+Agent Hub makes demos with an API key created by a platform admin (`POST /api/v1/admin/demo-sites`). Any other key is refused. Both features have a switch at the top of their screen, stored in `system_settings` as `funnelswift_page_features`.
+
 ## MCP
 
 FunnelSwift's own MCP door at `app.funnelswift.net/mcp` accepts the workspace's own API key and answers eleven reads and twelve writes. It sits as the **last** item of the user's own menu and is labelled exactly `MCP` (convention revised 2026-11-21): one entry, same label and position in every app.

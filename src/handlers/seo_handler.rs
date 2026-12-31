@@ -107,9 +107,14 @@ pub async fn sitemap_xml(State(state): State<AppState>) -> Response {
         // `robots.txt` points a crawler at, and it was listing EVERY row with a slug — including
         // a retired funnel and the live `zz-probe-funnel-capture` fixture, so the only funnel
         // page Google was told about was a test artefact.
+        // A landing page (migration 205) is listed only once it is published and its owner has not
+        // ticked "Hide from search engines".
         "SELECT f.slug, f.created_at FROM funnels f \
          LEFT JOIN tenants t ON t.id = f.tenant_id \
+         LEFT JOIN landing_pages lp ON lp.funnel_id = f.id \
          WHERE COALESCE(f.slug,'') <> '' AND f.is_active \
+           AND (lp.funnel_id IS NULL OR lp.live IS NOT NULL OR lp.had_simple_page) \
+           AND COALESCE(lp.live->'seo'->>'noindex', 'false') = 'false' \
            AND COALESCE(f.password_hash,'') = '' \
            AND COALESCE(f.age_gate_type,'') = '' \
            AND f.consent_required = false \
