@@ -200,7 +200,7 @@ fn extract_domain_from_url(url: &str) -> Option<String> {
 ///
 /// Only a well-formed 2-letter code is accepted, so a client cannot plant arbitrary text
 /// here; `XX` is Cloudflare's "unknown" and `T1` its Tor marker, neither of which is a country.
-fn edge_country(headers: &axum::http::HeaderMap) -> Option<String> {
+pub(crate) fn edge_country(headers: &axum::http::HeaderMap) -> Option<String> {
     for name in ["cf-ipcountry", "x-vercel-ip-country", "x-country-code"] {
         if let Some(raw) = headers.get(name).and_then(|v| v.to_str().ok()) {
             let code = raw.trim().to_ascii_uppercase();
@@ -851,7 +851,7 @@ fn ref_has_domain(ref_lower: &str, domain: &str) -> bool {
         || ref_lower.contains(&format!("{domain}/"))
 }
 
-fn parse_user_agent(ua: &str) -> (Option<String>, Option<String>) {
+pub(crate) fn parse_user_agent(ua: &str) -> (Option<String>, Option<String>) {
     let ua_lower = ua.to_lowercase();
     let browser = if ua_lower.contains("firefox") {
         Some("Firefox".into())

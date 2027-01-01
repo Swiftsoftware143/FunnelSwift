@@ -91,7 +91,7 @@ fn slider_opt(body: &Value, key: &str, lo: i64, hi: i64) -> AppResult<Option<i16
 }
 
 /// The workspace's saved brand palette (tenant_settings key `brand_palette`): 2 or 3 hex colours.
-async fn brand_palette_for(state: &AppState, tenant_id: Uuid) -> Vec<String> {
+pub(crate) async fn brand_palette_for(state: &AppState, tenant_id: Uuid) -> Vec<String> {
     let raw: Option<Value> = sqlx::query_scalar(
         "SELECT value FROM tenant_settings WHERE tenant_id = $1 AND key = 'brand_palette'",
     )
@@ -161,6 +161,20 @@ pub async fn set_brand_palette(
             "Use 2 or 3 brand colours.".to_string(),
         ));
     }
+    save_brand_palette_for(&state, tenant_id, &palette)
+        .await
+        .map_err(AppError::Internal)?;
+    Ok(Json(json!({ "ok": true, "palette": palette })))
+}
+
+/// Save the workspace's brand palette (tenant_settings key `brand_palette`). `palette` must
+/// already be cleaned (2-3 hex colours, or empty to clear). Shared by the console route and the
+/// Kinetic 2 editor's `save_brand_palette` host hook — one writer for the one setting.
+pub(crate) async fn save_brand_palette_for(
+    state: &AppState,
+    tenant_id: Uuid,
+    palette: &[String],
+) -> Result<(), String> {
     let value = json!(palette);
     sqlx::query(
         "INSERT INTO tenant_settings (id, tenant_id, key, value, created_at, updated_at) \
@@ -174,9 +188,9 @@ pub async fn set_brand_palette(
     .await
     .map_err(|e| {
         tracing::error!("brand_palette save failed: {}", e);
-        AppError::Internal("Could not save your brand colours.".to_string())
+        "Could not save your brand colours.".to_string()
     })?;
-    Ok(Json(json!({ "ok": true, "palette": palette })))
+    Ok(())
 }
 
 /// `POST /api/v1/kinetic/palette-fill` — "Fill every part": derive every colour from 2-3 brand

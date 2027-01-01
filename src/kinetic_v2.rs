@@ -14,10 +14,12 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::Json;
 use kinetic_cards::http::{
-    editor_router, Config, Editor, IncentiveCampaign, IncentiveStatus, Kinetic, KineticHost, Lead,
-    StoredCard,
+    editor_router, CheckInResult, Config, Editor, ImageKind, IncentiveCampaign, IncentiveStatus,
+    Kinetic, KineticHost, Lead, StoredCard,
 };
+use kinetic_cards::legal::LegalTexts;
 use kinetic_cards::model::{CardContent, Utm};
+use kinetic_cards::render::{BookingSlot, BookingView};
 use kinetic_cards::render_page;
 use kinetic_cards::validate::CardSummary;
 use serde_json::Value;
@@ -372,11 +374,14 @@ impl KineticHost for Cards {
         let card_id = card.id.clone();
         async move {
             let card_uuid = Uuid::parse_str(&card_id).map_err(|_| "bad card id".to_string())?;
-            let custom = if lead.consent {
-                Some(serde_json::json!({ "consent": true }))
-            } else {
-                None
-            };
+            // Tag the lead with the card it came from (and the consent tick when given) so the
+            // event check-in block can find this person's RSVP on the card (t_84e209f1).
+            let mut custom_map = serde_json::Map::new();
+            custom_map.insert("card_id".to_string(), serde_json::json!(card_id));
+            if lead.consent {
+                custom_map.insert("consent".to_string(), serde_json::json!(true));
+            }
+            let custom = Some(Value::Object(custom_map));
             // SPAM HOLD (kanban t_78dcb220): a scored lead is still saved, flagged for the Spam
             // view. This save path has no alert, no webhook and no CoreSwift push, so the hold is
             // only the two columns.
@@ -675,6 +680,741 @@ impl KineticHost for Cards {
                 Err("Card not found".to_string())
             }
         }
+    }
+
+    // ── The rest of the host hooks (audit 2027-01-01, t_84e209f1) ─────────────────────────────
+
+    /// Event check-in: find the person's RSVP lead (submitted through the RSVP card named by
+    /// `rsvp_card_id` in the same account) by email or phone and mark it attended.
+    fn check_in(
+        &self,
+        card: &StoredCard,
+        rsvp_card_id: &str,
+        lead: &Lead,
+        allow_walk_in: bool,
+    ) -> impl std::future::Future<Output = Result<CheckInResult, String>> + Send {
+        let pool = self.state.pool.clone();
+        let card_id = card.id.clone();
+        let rsvp = rsvp_card_id.trim().to_string();
+        let lead = lead.clone();
+        async move {
+            let card_uuid = Uuid::parse_str(&card_id).map_err(|_| "Card not found".to_string())?;
+            let rsvp_uuid = Uuid::parse_str(&rsvp).map_err(|_| {
+                "This card isn't linked to an RSVP card yet. Pick one in the editor.".to_string()
+            })?;
+            let tenant =
+                sqlx::query_scalar::<_, Uuid>("SELECT tenant_id FROM kinetic_cards WHERE id = $1")
+                    .bind(card_uuid)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .ok_or_else(|| "Card not found".to_string())?;
+            // The RSVP card has to be one of this account's own cards.
+            let linked: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM kinetic_cards WHERE id = $1 AND tenant_id = $2)",
+            )
+            .bind(rsvp_uuid)
+            .bind(tenant)
+            .fetch_one(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+            if !linked {
+                return Err(
+                    "This card isn't linked to an RSVP card in this account yet.".to_string(),
+                );
+            }
+            let email: Option<String> = lead
+                .email
+                .as_deref()
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty());
+            let phone: Option<String> = lead
+                .phone
+                .as_deref()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            if email.is_none() && phone.is_none() {
+                return Ok(CheckInResult::NotFound);
+            }
+            // A lead saved through this RSVP card carries its id in custom_fields.card_id; a lead
+            // from before that tag (NULL) still matches so old RSVPs check in.
+            let row = sqlx::query(
+                "SELECT id, name, guests FROM leads \
+                 WHERE tenant_id = $1 AND source = 'kinetic_card' AND NOT spam_held \
+                   AND COALESCE(custom_fields->>'card_id', $2) = $2 \
+                   AND ((email IS NOT NULL AND lower(email) = $3) \
+                        OR ($4::text IS NOT NULL AND phone = $4)) \
+                 ORDER BY created_at DESC LIMIT 1",
+            )
+            .bind(tenant)
+            .bind(&rsvp)
+            .bind(&email)
+            .bind(&phone)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+            if let Some(r) = row {
+                let id: Uuid = r.try_get("id").map_err(|e| e.to_string())?;
+                let name: Option<String> = r.try_get("name").unwrap_or(None);
+                let guests: Option<i16> = r.try_get("guests").unwrap_or(None);
+                let updated = sqlx::query(
+                    "UPDATE leads SET attended_at = COALESCE(attended_at, now()), \
+                     status = 'attended', updated_at = now() WHERE id = $1 AND tenant_id = $2",
+                )
+                .bind(id)
+                .bind(tenant)
+                .execute(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                if updated.rows_affected() == 1 {
+                    return Ok(CheckInResult::CheckedIn {
+                        name,
+                        guests: guests.and_then(|g| u8::try_from(g).ok()),
+                    });
+                }
+            }
+            if !allow_walk_in {
+                return Ok(CheckInResult::NotFound);
+            }
+            // Walk-in at the door: record a lead so the door count is real.
+            let _ = sqlx::query(
+                "INSERT INTO leads (id, tenant_id, name, email, phone, source, status, \
+                    attended_at, custom_fields) \
+                 VALUES (gen_random_uuid(), $1, $2, $3, $4, 'kinetic_card', 'attended', now(), $5)",
+            )
+            .bind(tenant)
+            .bind(
+                lead.name
+                    .clone()
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| "Walk-in".to_string()),
+            )
+            .bind(&email)
+            .bind(&phone)
+            .bind(serde_json::json!({ "card_id": rsvp, "walk_in": true }))
+            .execute(&pool)
+            .await;
+            Ok(CheckInResult::WalkIn)
+        }
+    }
+
+    /// The `booking` block: the calendar's booking page plus its next open times from CoreSwift
+    /// (the account's own CoreSwift connection). `None` hides the block (not connected, calendar
+    /// not found, or CoreSwift unreachable) — never a made-up time.
+    fn booking(
+        &self,
+        card: &StoredCard,
+        calendar_id: &str,
+    ) -> impl std::future::Future<Output = Option<BookingView>> + Send {
+        let pool = self.state.pool.clone();
+        let card_id = card.id.clone();
+        let calendar_id = calendar_id.trim().to_string();
+        async move {
+            if calendar_id.is_empty() {
+                return None;
+            }
+            let card_uuid = Uuid::parse_str(&card_id).ok()?;
+            let tenant =
+                sqlx::query_scalar::<_, Uuid>("SELECT tenant_id FROM kinetic_cards WHERE id = $1")
+                    .bind(card_uuid)
+                    .fetch_optional(&pool)
+                    .await
+                    .ok()
+                    .flatten()?;
+            let conn = crate::coreswift::resolve_conn(&pool, tenant)
+                .await
+                .ok()
+                .flatten()?;
+            let cats = crate::coreswift::hub_calendars(&conn).await.ok()?;
+            let cal = cats
+                .get("calendars")?
+                .as_array()?
+                .iter()
+                .find(|c| {
+                    c.get("id").and_then(|v| v.as_str()) == Some(calendar_id.as_str())
+                        || c.get("slug").and_then(|v| v.as_str()) == Some(calendar_id.as_str())
+                })?
+                .clone();
+            let slug = cal.get("slug").and_then(|v| v.as_str())?.to_string();
+            let booking_url = cal
+                .get("booking_url")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| format!("https://booking.coreswiftcrm.com/book/{slug}"));
+            let tz = cal
+                .get("timezone")
+                .and_then(|v| v.as_str())
+                .unwrap_or("America/New_York")
+                .to_string();
+            let workspace = cats
+                .get("workspace")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let today = chrono::Utc::now().date_naive();
+            let to = today + chrono::Duration::days(14);
+            let avail = crate::coreswift::public_booking_availability(
+                &conn.base_url,
+                &slug,
+                &workspace,
+                &today.to_string(),
+                &to.to_string(),
+            )
+            .await
+            .ok()?;
+            let openings: Vec<Value> = avail
+                .get("availability")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let starts: Vec<chrono::DateTime<chrono::Utc>> = openings
+                .iter()
+                .filter_map(|o| {
+                    o.get("starts_at")
+                        .and_then(|v| v.as_str())
+                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                        .map(|d| d.with_timezone(&chrono::Utc))
+                })
+                .take(6)
+                .collect();
+            // Times shown in the calendar's own time zone, formatted by Postgres (no tz crate).
+            let labels: Vec<String> = if starts.is_empty() {
+                Vec::new()
+            } else {
+                sqlx::query_scalar::<_, String>(
+                    "SELECT to_char(u.t AT TIME ZONE $1, 'Dy, Mon FMDD · FMHH12:MI AM') \
+                     FROM unnest($2::timestamptz[]) WITH ORDINALITY AS u(t, ord) ORDER BY u.ord",
+                )
+                .bind(&tz)
+                .bind(&starts)
+                .fetch_all(&pool)
+                .await
+                .unwrap_or_default()
+            };
+            let slots: Vec<BookingSlot> = starts
+                .iter()
+                .enumerate()
+                .map(|(i, _)| BookingSlot {
+                    label: labels
+                        .get(i)
+                        .cloned()
+                        .filter(|l| !l.trim().is_empty())
+                        .or_else(|| {
+                            openings
+                                .get(i)
+                                .and_then(|o| o.get("label"))
+                                .and_then(|v| v.as_str())
+                                .map(|l| l.trim().to_string())
+                                .filter(|l| !l.is_empty())
+                        })
+                        .unwrap_or_else(|| "Open time".to_string()),
+                    url: booking_url.clone(),
+                })
+                .collect();
+            Some(BookingView {
+                url: booking_url,
+                slots,
+            })
+        }
+    }
+
+    /// The account's own Privacy Policy and Terms of Service (legal library, account default),
+    /// shown as pop-ups on the card. `None` when the account hasn't written them — the card then
+    /// keeps its plain links.
+    fn legal_texts(
+        &self,
+        card: &StoredCard,
+    ) -> impl std::future::Future<Output = Option<LegalTexts>> + Send {
+        let pool = self.state.pool.clone();
+        let card_id = card.id.clone();
+        async move {
+            let card_uuid = Uuid::parse_str(&card_id).ok()?;
+            let tenant =
+                sqlx::query_scalar::<_, Uuid>("SELECT tenant_id FROM kinetic_cards WHERE id = $1")
+                    .bind(card_uuid)
+                    .fetch_optional(&pool)
+                    .await
+                    .ok()
+                    .flatten()?;
+            let rows = sqlx::query(
+                "SELECT doc_key, body FROM legal_documents \
+                 WHERE tenant_id = $1 AND user_id IS NULL \
+                   AND doc_key IN ('privacy_policy', 'terms_of_service')",
+            )
+            .bind(tenant)
+            .fetch_all(&pool)
+            .await
+            .ok()?;
+            let (mut privacy, mut terms) = (None, None);
+            for r in rows {
+                let key: String = r.try_get("doc_key").unwrap_or_default();
+                let body: String = r.try_get("body").unwrap_or_default();
+                let body = body.trim().to_string();
+                if body.is_empty() {
+                    continue;
+                }
+                match key.as_str() {
+                    "privacy_policy" => privacy = Some(body),
+                    "terms_of_service" => terms = Some(body),
+                    _ => {}
+                }
+            }
+            if privacy.is_none() && terms.is_none() {
+                return None;
+            }
+            Some(LegalTexts { privacy, terms })
+        }
+    }
+
+    /// The Legal settings the editor loads: the account's own Privacy / Terms text.
+    fn account_legal(
+        &self,
+        editor: &Editor,
+    ) -> impl std::future::Future<Output = LegalTexts> + Send {
+        let pool = self.state.pool.clone();
+        let uid = editor.user_id.clone();
+        async move {
+            let Ok(tenant) = tenant_of_user(&pool, &uid).await else {
+                return LegalTexts::default();
+            };
+            let rows = sqlx::query(
+                "SELECT doc_key, body FROM legal_documents \
+                 WHERE tenant_id = $1 AND user_id IS NULL \
+                   AND doc_key IN ('privacy_policy', 'terms_of_service')",
+            )
+            .bind(tenant)
+            .fetch_all(&pool)
+            .await
+            .unwrap_or_default();
+            let mut out = LegalTexts::default();
+            for r in rows {
+                let key: String = r.try_get("doc_key").unwrap_or_default();
+                let body: String = r.try_get("body").unwrap_or_default();
+                let body = body.trim().to_string();
+                if body.is_empty() {
+                    continue;
+                }
+                match key.as_str() {
+                    "privacy_policy" => out.privacy = Some(body),
+                    "terms_of_service" => out.terms = Some(body),
+                    _ => {}
+                }
+            }
+            out
+        }
+    }
+
+    /// Save the editor's Privacy / Terms text into the account's legal library (account default,
+    /// user_id NULL). A cleared field removes that doc so the card falls back to its own text or
+    /// the built-in default.
+    fn save_account_legal(
+        &self,
+        editor: &Editor,
+        texts: &LegalTexts,
+    ) -> impl std::future::Future<Output = Result<(), String>> + Send {
+        let pool = self.state.pool.clone();
+        let uid = editor.user_id.clone();
+        let texts = texts.clone();
+        async move {
+            let tenant = tenant_of_user(&pool, &uid).await?;
+            let updated_by = Uuid::parse_str(&uid).ok();
+            let docs: [(&str, &str, Option<String>); 2] = [
+                ("privacy_policy", "Privacy Policy", texts.privacy),
+                ("terms_of_service", "Terms of Service", texts.terms),
+            ];
+            for (doc_key, title, body) in docs {
+                let clean = body.map(|b| b.trim().to_string()).filter(|b| !b.is_empty());
+                match clean {
+                    Some(b) => {
+                        sqlx::query(
+                            "INSERT INTO legal_documents \
+                                (id, tenant_id, user_id, doc_key, title, body, ack_line, version, \
+                                 updated_by, created_at, updated_at) \
+                             VALUES (gen_random_uuid(), $1, NULL, $2, $3, $4, NULL, 1, $5, now(), now()) \
+                             ON CONFLICT (tenant_id, doc_key) WHERE user_id IS NULL \
+                             DO UPDATE SET title = EXCLUDED.title, body = EXCLUDED.body, \
+                                ack_line = EXCLUDED.ack_line, \
+                                version = legal_documents.version + 1, \
+                                updated_by = EXCLUDED.updated_by, updated_at = now()",
+                        )
+                        .bind(tenant)
+                        .bind(doc_key)
+                        .bind(title)
+                        .bind(&b)
+                        .bind(updated_by)
+                        .execute(&pool)
+                        .await
+                        .map_err(|e| {
+                            tracing::warn!(error = %e, doc_key, "Kinetic 2 legal save failed");
+                            "Could not save your legal text. Try again.".to_string()
+                        })?;
+                    }
+                    None => {
+                        sqlx::query(
+                            "DELETE FROM legal_documents \
+                             WHERE tenant_id = $1 AND user_id IS NULL AND doc_key = $2",
+                        )
+                        .bind(tenant)
+                        .bind(doc_key)
+                        .execute(&pool)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// The account's saved brand palette (the editor's Colours panel).
+    fn brand_palette(
+        &self,
+        editor: &Editor,
+    ) -> impl std::future::Future<Output = Option<Vec<String>>> + Send {
+        let state = self.state.clone();
+        let uid = editor.user_id.clone();
+        async move {
+            let tenant = tenant_of_user(&state.pool, &uid).await.ok()?;
+            Some(crate::handlers::kinetic_handler::brand_palette_for(&state, tenant).await)
+        }
+    }
+
+    /// The account's brand palette for a live card — `None` when this card keeps its theme
+    /// colours (`ignore_palette`) or the account has no palette saved.
+    fn brand_palette_for_card(
+        &self,
+        card: &StoredCard,
+    ) -> impl std::future::Future<Output = Option<Vec<String>>> + Send {
+        let state = self.state.clone();
+        let cid = card.id.clone();
+        let ignore = card.content.ignore_palette;
+        async move {
+            if ignore {
+                return None;
+            }
+            let card_uuid = Uuid::parse_str(&cid).ok()?;
+            let tenant =
+                sqlx::query_scalar::<_, Uuid>("SELECT tenant_id FROM kinetic_cards WHERE id = $1")
+                    .bind(card_uuid)
+                    .fetch_optional(&state.pool)
+                    .await
+                    .ok()
+                    .flatten()?;
+            let palette = crate::handlers::kinetic_handler::brand_palette_for(&state, tenant).await;
+            if palette.is_empty() {
+                None
+            } else {
+                Some(palette)
+            }
+        }
+    }
+
+    /// Save the account's brand palette (the same tenant_settings row the console writes).
+    fn save_brand_palette(
+        &self,
+        editor: &Editor,
+        palette: &[String],
+    ) -> impl std::future::Future<Output = Result<(), String>> + Send {
+        let state = self.state.clone();
+        let uid = editor.user_id.clone();
+        let palette = palette.to_vec();
+        async move {
+            let tenant = tenant_of_user(&state.pool, &uid).await?;
+            let clean: Vec<String> = palette
+                .iter()
+                .map(|h| h.trim().to_string())
+                .filter(|h| crate::color_scheme::valid_hex(h))
+                .collect();
+            crate::handlers::kinetic_handler::save_brand_palette_for(&state, tenant, &clean).await
+        }
+    }
+
+    /// Copy a card into a new slug (same account), keeping its content and colours.
+    fn duplicate_card(
+        &self,
+        editor: &Editor,
+        from: &StoredCard,
+        slug: &str,
+    ) -> impl std::future::Future<Output = Result<StoredCard, String>> + Send {
+        let pool = self.state.pool.clone();
+        let uid = editor.user_id.clone();
+        let from_id = from.id.clone();
+        let slug = slug.trim().to_ascii_lowercase();
+        let content = from.content.clone();
+        let show_powered_by = from.show_powered_by;
+        async move {
+            let tenant = tenant_of_user(&pool, &uid).await?;
+            let from_uuid = Uuid::parse_str(&from_id).map_err(|_| "Card not found".to_string())?;
+            let taken: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM kinetic_cards WHERE lower(slug) = lower($1) \
+                 AND tenant_id = $2)",
+            )
+            .bind(&slug)
+            .bind(tenant)
+            .fetch_one(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+            if taken {
+                return Err("That link name is taken.".to_string());
+            }
+            let new_id = Uuid::new_v4();
+            let res = sqlx::query(
+                "INSERT INTO kinetic_cards \
+                    (id, user_id, tenant_id, slug, title, bio, avatar_url, template_type, \
+                     video_provider, video_id, bg_color, text_color, accent_color, \
+                     button_bg_color, button_text_color, instagram_url, facebook_url, twitter_url, \
+                     youtube_url, linkedin_url, tiktok_url, is_active, layout_blocks, \
+                     meta_description, logo_url, tagline, consent_required, cookie_policy_url, \
+                     age_gate_type, age_gate_message, consent_decline_redirect, theme, scheme, \
+                     base_color, gradient_type, gradient_from, gradient_to, pattern, motion, \
+                     seo_title, seo_description, seo_image, seo_noindex, seo_keywords, \
+                     legal_overrides, header_code, footer_code, body_code, \
+                     cookie_banner_enabled, cookie_banner_privacy_url, reward_campaign_slug, \
+                     reward_campaign_name, content_v2, layout_version, links_to, \
+                     migration_notes, ada_toolbar, ada_badge, glow_a, glow_b, button_2_color, \
+                     border_color, panel_opacity, shadow, ignore_palette) \
+                 SELECT $1, user_id, tenant_id, $2, title, bio, avatar_url, template_type, \
+                     video_provider, video_id, bg_color, text_color, accent_color, \
+                     button_bg_color, button_text_color, instagram_url, facebook_url, twitter_url, \
+                     youtube_url, linkedin_url, tiktok_url, is_active, layout_blocks, \
+                     meta_description, logo_url, tagline, consent_required, cookie_policy_url, \
+                     age_gate_type, age_gate_message, consent_decline_redirect, theme, scheme, \
+                     base_color, gradient_type, gradient_from, gradient_to, pattern, motion, \
+                     seo_title, seo_description, seo_image, seo_noindex, seo_keywords, \
+                     legal_overrides, header_code, footer_code, body_code, \
+                     cookie_banner_enabled, cookie_banner_privacy_url, reward_campaign_slug, \
+                     reward_campaign_name, content_v2, layout_version, links_to, \
+                     migration_notes, ada_toolbar, ada_badge, glow_a, glow_b, button_2_color, \
+                     border_color, panel_opacity, shadow, ignore_palette \
+                 FROM kinetic_cards WHERE id = $3 AND tenant_id = $4",
+            )
+            .bind(new_id)
+            .bind(&slug)
+            .bind(from_uuid)
+            .bind(tenant)
+            .execute(&pool)
+            .await
+            .map_err(|e| {
+                tracing::warn!(error = %e, "Kinetic 2 duplicate insert failed");
+                "Could not duplicate this card. Try again.".to_string()
+            })?;
+            if res.rows_affected() != 1 {
+                return Err("Card not found".to_string());
+            }
+            Ok(StoredCard {
+                id: new_id.to_string(),
+                slug,
+                content,
+                show_powered_by,
+            })
+        }
+    }
+
+    /// Store a picture the editor uploaded into the app's block image store and return its
+    /// public address (the same /api/v1/public/block-image/<id> the v1 editor uses).
+    fn store_image(
+        &self,
+        editor: &Editor,
+        card_id: &str,
+        _kind: ImageKind,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> impl std::future::Future<Output = Result<String, String>> + Send {
+        let pool = self.state.pool.clone();
+        let uid = editor.user_id.clone();
+        let card_id = card_id.to_string();
+        let mime = mime.to_string();
+        async move {
+            let tenant = tenant_of_user(&pool, &uid).await?;
+            let card_uuid = Uuid::parse_str(&card_id).map_err(|_| "Card not found".to_string())?;
+            let owned: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM kinetic_cards WHERE id = $1 AND tenant_id = $2)",
+            )
+            .bind(card_uuid)
+            .bind(tenant)
+            .fetch_one(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+            if !owned {
+                return Err("Card not found".to_string());
+            }
+            let id = Uuid::new_v4();
+            sqlx::query(
+                r#"INSERT INTO kinetic_block_images
+                      (id, variant_w, tenant_id, content_type, bytes, width, height)
+                   VALUES ($1, 0, $2, $3, $4, 0, 0)"#,
+            )
+            .bind(id)
+            .bind(tenant)
+            .bind(&mime)
+            .bind(&bytes)
+            .execute(&pool)
+            .await
+            .map_err(|e| {
+                tracing::warn!(error = %e, "Kinetic 2 image store failed");
+                "Could not save the picture. Try again.".to_string()
+            })?;
+            Ok(format!("/api/v1/public/block-image/{id}"))
+        }
+    }
+
+    /// A v2 card page view: counted in the same analytics tables the v1 card page writes
+    /// (kinetic_card_events / kinetic_card_daily_stats / kinetic_card_locations), so the console's
+    /// card analytics see v2 cards. Also fills the per-card analytics head HTML the sync
+    /// `extra_head_html` hook reads for this render.
+    fn card_viewed(
+        &self,
+        card: &StoredCard,
+        headers: &HeaderMap,
+    ) -> impl std::future::Future<Output = ()> + Send {
+        let pool = self.state.pool.clone();
+        let cid = card.id.clone();
+        let headers = headers.clone();
+        async move {
+            let Ok(card_uuid) = Uuid::parse_str(&cid) else {
+                return;
+            };
+            let tenant =
+                sqlx::query_scalar::<_, Uuid>("SELECT tenant_id FROM kinetic_cards WHERE id = $1")
+                    .bind(card_uuid)
+                    .fetch_optional(&pool)
+                    .await
+                    .ok()
+                    .flatten();
+            let Some(tenant) = tenant else {
+                return;
+            };
+            // Analytics head HTML for this card's account (GA4 / Meta pixel), cached for the
+            // sync hook that runs later in this same render.
+            let site_meta: Option<Value> = sqlx::query_scalar(
+                "SELECT value FROM tenant_settings WHERE tenant_id = $1 AND key = 'site_meta'",
+            )
+            .bind(tenant)
+            .fetch_optional(&pool)
+            .await
+            .ok()
+            .flatten();
+            let head = site_meta
+                .as_ref()
+                .and_then(analytics_head_html)
+                .unwrap_or_default();
+            {
+                let mut cache = head_cache().lock().unwrap_or_else(|e| e.into_inner());
+                if cache.len() > 5000 {
+                    cache.clear();
+                }
+                if head.is_empty() {
+                    cache.remove(&cid);
+                } else {
+                    cache.insert(cid.clone(), head);
+                }
+            }
+            let ua: Option<String> = headers
+                .get(header::USER_AGENT)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.chars().filter(|c| !c.is_control()).take(500).collect())
+                .filter(|s: &String| !s.trim().is_empty());
+            let (browser, os) = crate::handlers::card_analytics_handler::parse_user_agent(
+                ua.as_deref().unwrap_or(""),
+            );
+            let country = crate::handlers::card_analytics_handler::edge_country(&headers);
+            let inserted = sqlx::query(
+                "INSERT INTO kinetic_card_events \
+                    (id, card_id, tenant_id, event_type, user_agent, browser_family, os_family, country) \
+                 VALUES (gen_random_uuid(), $1, $2, 'view', $3, $4, $5, $6)",
+            )
+            .bind(card_uuid)
+            .bind(tenant)
+            .bind(&ua)
+            .bind(&browser)
+            .bind(&os)
+            .bind(&country)
+            .execute(&pool)
+            .await;
+            if inserted.is_err() {
+                return;
+            }
+            let _ = sqlx::query(
+                "INSERT INTO kinetic_card_daily_stats \
+                    (id, card_id, tenant_id, stat_date, views, clicks, shares) \
+                 VALUES (gen_random_uuid(), $1, $2, CURRENT_DATE, 1, 0, 0) \
+                 ON CONFLICT (card_id, stat_date, (COALESCE(utm_source, '')), \
+                              (COALESCE(utm_medium, '')), (COALESCE(utm_campaign, ''))) \
+                 DO UPDATE SET views = kinetic_card_daily_stats.views + 1",
+            )
+            .bind(card_uuid)
+            .bind(tenant)
+            .execute(&pool)
+            .await;
+            if let Some(cc) = country.as_deref() {
+                let _ = sqlx::query(
+                    "INSERT INTO kinetic_card_locations \
+                        (id, card_id, tenant_id, country, region, city, view_count, last_seen) \
+                     VALUES (gen_random_uuid(), $1, $2, $3, NULL, NULL, 1, now()) \
+                     ON CONFLICT (card_id, country, COALESCE(region, ''), COALESCE(city, '')) \
+                     DO UPDATE SET view_count = kinetic_card_locations.view_count + 1, \
+                        last_seen = now()",
+                )
+                .bind(card_uuid)
+                .bind(tenant)
+                .bind(cc)
+                .execute(&pool)
+                .await;
+            }
+        }
+    }
+
+    /// The account's analytics head HTML (GA4 measurement id / Meta pixel id from site_meta),
+    /// filled by `card_viewed` earlier in the same render.
+    fn extra_head_html(&self, card: &StoredCard) -> Option<String> {
+        let cache = head_cache().lock().ok()?;
+        cache.get(&card.id).cloned().filter(|s| !s.is_empty())
+    }
+}
+
+/// Per-card analytics head HTML, filled by the async `card_viewed` hook and read by the sync
+/// `extra_head_html` hook in the same page render.
+fn head_cache() -> &'static std::sync::Mutex<HashMap<String, String>> {
+    static CACHE: OnceLock<std::sync::Mutex<HashMap<String, String>>> = OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// GA4 + Meta pixel tags from the account's `site_meta` (the same tags the v1 card page adds).
+/// Each id is checked to a safe alphabet before it goes into the page.
+fn analytics_head_html(site_meta: &Value) -> Option<String> {
+    let ga = site_meta
+        .get("google_analytics_id")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 40
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        });
+    let fb = site_meta
+        .get("facebook_pixel_id")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s.len() <= 20 && s.chars().all(|c| c.is_ascii_digit()));
+    let mut out = String::new();
+    if let Some(s) = &ga {
+        out.push_str(&format!(
+            "<script async src=\"https://www.googletagmanager.com/gtag/js?id={0}\"></script><script>window.dataLayer=window.dataLayer||[];function gtag(){{dataLayer.push(arguments);}}gtag('js',new Date());gtag('config','{0}');</script>\n",
+            s
+        ));
+    }
+    if let Some(s) = &fb {
+        out.push_str(&format!(
+            "<script>!function(f,b,e,v,n,t,s){{if(f.fbq)return;n=f.fbq=function(){{n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)}};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','{}');fbq('track','PageView');</script><noscript><img height=\"1\" width=\"1\" src=\"https://www.facebook.com/tr?id={}&ev=PageView&noscript=1\"/></noscript>\n",
+            s, s
+        ));
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
     }
 }
 
@@ -977,5 +1717,23 @@ fn lead_token(headers: &HeaderMap, body: &Bytes) -> Option<String> {
             .or_else(|| f.get("turnstile_token"))
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn analytics_head_uses_safe_ids_only() {
+        let v =
+            serde_json::json!({ "google_analytics_id": "G-ABC123", "facebook_pixel_id": "123456" });
+        let h = analytics_head_html(&v).expect("tags for valid ids");
+        assert!(h.contains("gtag/js?id=G-ABC123"));
+        assert!(h.contains("fbq('init','123456')"));
+        // An id that could break out of the script is refused, and nothing is emitted.
+        let bad = serde_json::json!({ "google_analytics_id": "G-1\"><script>alert(1)</script>" });
+        assert!(analytics_head_html(&bad).is_none());
+        assert!(analytics_head_html(&serde_json::json!({})).is_none());
     }
 }

@@ -810,6 +810,69 @@ pub async fn hub_lists(conn: &CoreSwiftConn) -> Result<Value, String> {
     serde_json::from_str::<Value>(&text).map_err(|e| format!("CoreSwift lists: bad JSON: {e}"))
 }
 
+/// `GET {hub}/api/external/calendars` — the tenant's CoreSwift booking calendars (id, name,
+/// slug, booking_url, timezone, duration_min) — the catalogue a Kinetic 2 `booking` block picks
+/// from and resolves its booking page + slugs against.
+pub async fn hub_calendars(conn: &CoreSwiftConn) -> Result<Value, String> {
+    let url = format!("{}/api/external/calendars", conn.base_url);
+    let client =
+        crate::security::ssrf_client::ssrf_safe_client(&url, std::time::Duration::from_secs(10))?;
+    let resp = client
+        .get(url)
+        .header("Authorization", auth_header_value(&conn.api_key))
+        .send()
+        .await
+        .map_err(|e| format!("CoreSwift calendars request failed: {e}"))?;
+
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("CoreSwift calendars returned {status}"));
+    }
+    serde_json::from_str::<Value>(&text).map_err(|e| format!("CoreSwift calendars: bad JSON: {e}"))
+}
+
+/// `GET {hub}/api/public/booking/c/{slug}/availability?w={workspace}&from=&to=` — the next open
+/// times on a public booking calendar (no key needed; the endpoint is public). Used by the
+/// Kinetic 2 `booking` block so a card shows real openings instead of a hidden section.
+pub async fn public_booking_availability(
+    base_url: &str,
+    slug: &str,
+    workspace: &str,
+    from: &str,
+    to: &str,
+) -> Result<Value, String> {
+    let base = base_url.trim_end_matches('/');
+    let slug: String = slug
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let url = format!("{base}/api/public/booking/c/{slug}/availability");
+    let client =
+        crate::security::ssrf_client::ssrf_safe_client(&url, std::time::Duration::from_secs(8))?;
+    let mut req = client.get(url).query(&[("from", from), ("to", to)]);
+    if !workspace.trim().is_empty() {
+        req = req.query(&[("w", workspace.trim())]);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("CoreSwift availability request failed: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("CoreSwift availability returned {status}"));
+    }
+    serde_json::from_str::<Value>(&text)
+        .map_err(|e| format!("CoreSwift availability: bad JSON: {e}"))
+}
+
 /// THE INBOUND PATH: push a captured lead into the CoreSwift hub.
 ///
 /// `Ok(false)` = skipped (not connected, or nothing to identify the lead) — quiet by design.
