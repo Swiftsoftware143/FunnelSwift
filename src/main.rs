@@ -46,6 +46,8 @@ mod exact_decimal;
 mod feature_registry;
 mod features;
 mod feedback;
+// Shared bot traps for the public form doors (honeypot, submit timer, per-IP limit, spam score).
+mod form_guard;
 mod gdpr;
 mod handlers;
 mod image_store;

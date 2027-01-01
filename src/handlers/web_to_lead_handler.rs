@@ -4,7 +4,7 @@ use crate::features;
 use crate::state::AppState;
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     Json,
 };
 use serde::Deserialize;
@@ -461,7 +461,7 @@ const WTL_ENDPOINT: &str = "https://funnelswift.net/api/v1/web-to-lead";
 /// The lead posts ONLY to FunnelSwift's own web-to-lead door — never to a third party.
 const SUBMIT_JS: &str = r#"function submit(form,msg){
   msg.textContent='Sending...';msg.style.color='#475569';
-  var d={public_key:PK};
+  var d={public_key:PK,form_ts:TS};
   if(form.name)d.name=form.name.value;
   if(form.email)d.email=form.email.value;
   if(form.phone)d.phone=form.phone.value;
@@ -542,7 +542,7 @@ fn legal_script(id: &str) -> String {
 /// one page never collide.
 fn wrap_script(public_key: &str, thanks_js: &str, redirect_js: &str, init: &str) -> String {
     format!(
-        "<script>\n(function(){{\nvar PK={pk},EP={ep},THANKS={thanks};\n{submit}\n{init}\n}})();\n</script>",
+        "<script>\n(function(){{\nvar PK={pk},EP={ep},THANKS={thanks},TS=Date.now();\n{submit}\n{init}\n}})();\n</script>",
         pk = serde_json::to_string(public_key).unwrap_or_default(),
         ep = serde_json::to_string(WTL_ENDPOINT).unwrap_or_default(),
         thanks = thanks_js,
@@ -748,7 +748,7 @@ function cleanKey(s){
   return n;
 }
 function collect(root){
-  var d={public_key:PK};var has=false;
+  var d={public_key:PK,form_ts:TS};var has=false;
   var els=root.querySelectorAll('input,select,textarea');
   for(var i=0;i<els.length;i++){
     var el=els[i];var k=fieldKind(el);if(k===null)continue;
@@ -797,7 +797,7 @@ document.addEventListener('click',function(e){
 /// the host page's own form). `PK` and `EP` are inlined exactly as the form snippets do.
 fn reader_snippet(id: &str, public_key: &str) -> String {
     format!(
-        "<script data-fsw-reader=\"{id}\">\n(function(){{var PK={pk},EP={ep};\n{js}\n}})();\n</script>",
+        "<script data-fsw-reader=\"{id}\">\n(function(){{var PK={pk},EP={ep},TS=Date.now();\n{js}\n}})();\n</script>",
         id = id,
         pk = serde_json::to_string(public_key).unwrap_or_default(),
         ep = serde_json::to_string(WTL_ENDPOINT).unwrap_or_default(),
@@ -871,8 +871,14 @@ fn build_embed_code(
 }
 pub async fn handle_web_to_lead(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<Value>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
+    // BOT GUARD (kanban t_78dcb220): per-IP per-door rate limit — 5 submissions an hour. The
+    // embed lives on customers' own sites, so no Turnstile widget here: trap + timer + limit.
+    if let Err(retry_after) = crate::form_guard::allow("web_to_lead", &headers) {
+        return Err(crate::form_guard::limit_error(retry_after));
+    }
     // Resolve the tenant from the config's public_key — never hardcode or trust a body tenant_id.
     let public_key = payload["public_key"].as_str().unwrap_or("");
     // public_key is a uuid column: binding the raw string made Postgres fail with
@@ -899,6 +905,18 @@ pub async fn handle_web_to_lead(
             return Ok((StatusCode::CREATED, Json(json!({ "status": "ok" }))));
         }
     }
+    // SUBMIT TIMER (kanban t_78dcb220): `form_ts` is stamped when the snippet renders. Absent
+    // passes (older snippets); younger than 3 s or older than 2 h answers the ordinary success
+    // shape and stores nothing.
+    if !crate::form_guard::form_ts_ok(
+        crate::form_guard::ts_from_json(payload.get("form_ts")).as_deref(),
+    ) {
+        tracing::info!(
+            public_key = %public_key,
+            "web-to-lead submission DROPPED — the submit timer was missing a human fill time"
+        );
+        return Ok((StatusCode::CREATED, Json(json!({ "status": "ok" }))));
+    }
     // CONTRACT CONSTANT (2026-12-07): harvest the posted body through `security::lead_capture`.
     // A bad email/phone is refused with the fleet's sentence (422) while the visitor is on the
     // page, and every unmapped posted key is kept in `leads.custom_fields` under its own label —
@@ -913,13 +931,9 @@ pub async fn handle_web_to_lead(
         (None, _) => String::new(),
     };
     let lead_email = harvested.email;
-    // DISPOSABLE EMAIL (2026-12-15): a throwaway inbox cannot receive a follow-up, so the capture is
-    // refused with the fleet's sentence. The fleet's own probe domains (maxxspace.com, fldubai.com,
-    // euploading.com) are never blocked — `check_disposable` resolves them via `probe_addr`.
-    if let Some(e) = lead_email.as_deref() {
-        crate::security::lead_capture::check_disposable(e)
-            .map_err(|s| AppError::UnprocessableEntity(s.to_string()))?;
-    }
+    // DISPOSABLE EMAIL (kanban t_78dcb220): a throwaway inbox now lands HELD in the Spam view
+    // (see the spam score below) instead of a 422 — the visitor gets the ordinary success shape
+    // and the owner finds it under Spam. The fleet's own probe domains are never blocked.
     let lead_phone = harvested.phone;
     let lead_company = harvested.business_name;
     let lead_website = harvested.website;
@@ -995,6 +1009,37 @@ pub async fn handle_web_to_lead(
             .unwrap_or_else(|| "web".to_string())
     };
 
+    // SPAM HOLD (kanban t_78dcb220): 2+ links, a throwaway email domain or repeated text saves
+    // the lead FLAGGED for the Spam view — no alert, no webhook, no activity entry, no CoreSwift sync.
+    let spam = {
+        let mut texts: Vec<String> = vec![lead_name.clone()];
+        if let Some(w) = lead_website.as_deref() {
+            texts.push(w.to_string());
+        }
+        if let Some(c) = lead_company.as_deref() {
+            texts.push(c.to_string());
+        }
+        for (k, v) in &lead_custom_fields {
+            if matches!(
+                k.as_str(),
+                "utm_source"
+                    | "utm_medium"
+                    | "utm_campaign"
+                    | "utm_content"
+                    | "utm_term"
+                    | "referrer_url"
+            ) {
+                continue;
+            }
+            if let Some(t) = v.as_str() {
+                texts.push(t.to_string());
+            }
+        }
+        let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+        crate::form_guard::spam_reason(&refs, lead_email.as_deref())
+    };
+    let held = spam.is_some();
+
     let id = Uuid::new_v4();
     // F-B (2026-12-07): the lead and its CRM hand-off commit TOGETHER. The old flow inserted the
     // lead here and POSTed from a detached task, so a process that died between the two left the
@@ -1010,14 +1055,20 @@ pub async fn handle_web_to_lead(
         fields: lead_custom_fields.clone(),
         ..Default::default()
     };
-    let outbox = crate::coreswift::lead_event(&state.pool, tenant_id, &outbox_lead).await;
+    let outbox = if held {
+        crate::coreswift::LeadEvent::Skipped("spam held")
+    } else {
+        crate::coreswift::lead_event(&state.pool, tenant_id, &outbox_lead).await
+    };
     if let crate::coreswift::LeadEvent::Skipped(reason) = &outbox {
-        crate::coreswift::record_sync(&state.pool, Some(id), "skipped", Some(reason)).await;
+        if !held {
+            crate::coreswift::record_sync(&state.pool, Some(id), "skipped", Some(reason)).await;
+        }
     }
     let mut tx = state.pool.begin().await?;
     sqlx::query(
-        "INSERT INTO leads (id, tenant_id, name, email, phone, company, website, source, status, created_by, tags, custom_fields) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'new', $9, $10, $11)",
+        "INSERT INTO leads (id, tenant_id, name, email, phone, company, website, source, status, created_by, tags, custom_fields, spam_held, spam_reason) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'new', $9, $10, $11, $12, $13)",
     )
     .bind(id)
     .bind(tenant_id)
@@ -1049,6 +1100,8 @@ pub async fn handle_web_to_lead(
     .bind(affiliate_user)
     .bind(&tags_json)
     .bind(serde_json::Value::Object(lead_custom_fields))
+    .bind(held)
+    .bind(&spam)
     .execute(&mut *tx)
     .await?;
     // The row and the lead commit together (F-B). A queue failure is logged inside `enqueue_in_tx`
@@ -1066,6 +1119,25 @@ pub async fn handle_web_to_lead(
         .await;
     }
     tx.commit().await?;
+    if held {
+        // HELD (kanban t_78dcb220): stored, flagged, nothing else — no affiliate attribution, no
+        // webhook, no activity entry, no CoreSwift hand-off.
+        tracing::info!(
+            tenant = %tenant_id,
+            reason = spam.as_deref().unwrap_or(""),
+            "web-to-lead submission HELD as spam"
+        );
+        return Ok((
+            StatusCode::CREATED,
+            Json(json!({
+                "id": id.to_string(),
+                "message": "Lead captured",
+                "source": source,
+                "tags": tag_names,
+                "attributed_to_affiliate": false,
+            })),
+        ));
+    }
 
     // THE KEYSTONE STEP: stamping the tag is what CREDITS the affiliate. Without this call the tag
     // would be pure decoration — the lead would carry it and no commission would ever exist.

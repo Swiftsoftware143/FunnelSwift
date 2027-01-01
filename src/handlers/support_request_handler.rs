@@ -27,7 +27,7 @@ use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     Json,
 };
 use serde::Deserialize;
@@ -62,6 +62,15 @@ pub struct PublicCreateBody {
     pub subject: String,
     #[serde(default)]
     pub body: String,
+    /// Bot trap (kanban t_78dcb220): the contact page renders an off-screen `website` input.
+    #[serde(default)]
+    pub website: String,
+    /// Submit timer: ms epoch stamped when the form rendered.
+    #[serde(default)]
+    pub form_ts: Option<serde_json::Value>,
+    /// Turnstile token from the contact page widget (first-party host only).
+    #[serde(default)]
+    pub turnstile_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -264,8 +273,50 @@ async fn acknowledge_customer(
 /// operator is alerted about it. The hourly count above still bounds a flood either way.
 pub async fn create_public(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<PublicCreateBody>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
+    // BOT GUARDS (kanban t_78dcb220), before any database work.
+    // 1. per-IP per-door rate limit: 5 submissions an hour on the public support-request door.
+    if let Err(retry_after) = crate::form_guard::allow("support_request", &headers) {
+        return Err(crate::form_guard::limit_error(retry_after));
+    }
+    // 2. honeypot: a filled hidden field answers the ordinary success shape and stores nothing.
+    if crate::form_guard::trap_filled(Some(body.website.as_str())) {
+        tracing::info!("support-request DROPPED — the hidden bot-trap field was filled");
+        return Ok((
+            StatusCode::CREATED,
+            Json(json!({
+                "id": Uuid::nil(),
+                "status": "open",
+                "message": "Your message is with our team. We will reply to the address you gave.",
+            })),
+        ));
+    }
+    // 3. submit timer: absent passes; younger than 3 s or older than 2 h is a silent success.
+    if !crate::form_guard::form_ts_ok(
+        crate::form_guard::ts_from_json(body.form_ts.as_ref()).as_deref(),
+    ) {
+        tracing::info!("support-request DROPPED — the submit timer was missing a human fill time");
+        return Ok((
+            StatusCode::CREATED,
+            Json(json!({
+                "id": Uuid::nil(),
+                "status": "open",
+                "message": "Your message is with our team. We will reply to the address you gave.",
+            })),
+        ));
+    }
+    // 4. Turnstile: verified when the caller sent a token (the contact page widget is only on
+    //    first-party hosts, where the sitekey is allowed).
+    {
+        let ip = crate::form_guard::client_ip(&headers);
+        if !crate::form_guard::turnstile_ok(body.turnstile_token.as_deref(), &ip).await {
+            return Err(AppError::UnprocessableEntity(
+                crate::form_guard::TURNSTILE_SENTENCE.to_string(),
+            ));
+        }
+    }
     let email = body.email.trim().to_lowercase();
     let at = email.find('@').unwrap_or(0);
     if at == 0
@@ -356,16 +407,41 @@ pub async fn create_public(
         });
     }
 
+    // SPAM HOLD (kanban t_78dcb220): 2+ links, a throwaway email domain or repeated text stores
+    // the message FLAGGED with no operator alert — it sits in the support queue marked as spam.
+    let spam = crate::form_guard::spam_reason(
+        &[name.as_str(), subject.as_str(), message.as_str()],
+        Some(email.as_str()),
+    );
+    let held = spam.is_some();
+
     let row = sqlx::query(
-        "INSERT INTO support_requests (tenant_id, user_id, requested_by, subject, body)
-         VALUES (NULL, NULL, $1, $2, $3)
+        "INSERT INTO support_requests (tenant_id, user_id, requested_by, subject, body, spam_held, spam_reason)
+         VALUES (NULL, NULL, $1, $2, $3, $4, $5)
          RETURNING id, status, created_at::text AS created_at",
     )
     .bind(&email)
     .bind(&subject)
     .bind(&message)
+    .bind(held)
+    .bind(&spam)
     .fetch_one(&state.pool)
     .await?;
+    if held {
+        tracing::info!(
+            reason = spam.as_deref().unwrap_or(""),
+            "support-request HELD as spam — no operator alert"
+        );
+        return Ok((
+            StatusCode::CREATED,
+            Json(json!({
+                "id": row.get::<Uuid, _>("id"),
+                "status": row.get::<String, _>("status"),
+                "created_at": row.get::<String, _>("created_at"),
+                "message": "Your message is with our team. We will reply to the address you gave.",
+            })),
+        ));
+    }
 
     // Tell the OPERATOR (2026-11-09). This is the arm a LOCKED-OUT customer uses, so an unseen
     // message here is a person with no way back in. Best effort: the row is the record.

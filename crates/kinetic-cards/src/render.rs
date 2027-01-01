@@ -1714,6 +1714,10 @@ fn form_inner(h: &mut String, f: &LeadForm, c: &CardContent, o: &RenderOptions, 
         let _ = writeln!(h, "<input type=\"hidden\" name=\"rating\" value=\"{}\" data-kc-rating>", o.review_rating.map(|v| v.to_string()).unwrap_or_default());
     }
     h.push_str("<input class=\"kc-hp\" type=\"text\" name=\"company_website\" tabindex=\"-1\" autocomplete=\"off\" aria-hidden=\"true\">\n");
+    // The shared bot-trap name (kanban t_78dcb220) and the submit timer, stamped by kinetic.js at
+    // page load; absent (no JS) passes, so a real visitor without JS still sends their lead.
+    h.push_str("<input class=\"kc-hp\" type=\"text\" name=\"website\" tabindex=\"-1\" autocomplete=\"off\" aria-hidden=\"true\">\n");
+    h.push_str("<input type=\"hidden\" name=\"form_ts\" value=\"\">\n");
     // The lead keeps the UTM tags the visitor came with.
     for (k, v) in &o.incoming_utm {
         let _ = writeln!(h, "<input type=\"hidden\" name=\"{}\" value=\"{}\">", esc(k), esc(v));

@@ -377,12 +377,26 @@ impl KineticHost for Cards {
             } else {
                 None
             };
+            // SPAM HOLD (kanban t_78dcb220): a scored lead is still saved, flagged for the Spam
+            // view. This save path has no alert, no webhook and no CoreSwift push, so the hold is
+            // only the two columns.
+            let text: Vec<&str> = [
+                lead.name.as_deref(),
+                lead.message.as_deref(),
+                lead.topic.as_deref(),
+                lead.link.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            let held = crate::form_guard::spam_reason(&text, lead.email.as_deref());
             let res = sqlx::query(
                 "INSERT INTO leads (id, tenant_id, name, email, phone, company, source, status, \
                     notes, guests, topic, link, consent_text, rating, utm_source, utm_medium, \
-                    utm_campaign, utm_term, utm_content, custom_fields) \
+                    utm_campaign, utm_term, utm_content, custom_fields, spam_held, spam_reason) \
                  VALUES ($1, (SELECT tenant_id FROM kinetic_cards WHERE id = $2), $3, $4, $5, $6, \
-                    'kinetic_card', 'new', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
+                    'kinetic_card', 'new', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, \
+                    $19, $20)",
             )
             .bind(Uuid::new_v4())
             .bind(card_uuid)
@@ -402,6 +416,8 @@ impl KineticHost for Cards {
             .bind(lead.utm.term)
             .bind(lead.utm.content)
             .bind(custom)
+            .bind(held.is_some())
+            .bind(&held)
             .execute(&pool)
             .await;
             match res {
@@ -792,7 +808,22 @@ pub async fn render_v2(
         Some("walkin") => Some("You're checked in as a walk-in. Welcome!".to_string()),
         _ => None,
     };
-    let html = render_page(&card.content, &opts);
+    let mut html = render_page(&card.content, &opts);
+    // TURNSTILE (kanban t_78dcb220): the widget renders on a first-party host only (the sitekey's
+    // own allowed domains). It sits INSIDE the lead form so its hidden `cf-turnstile-response`
+    // input is posted with the form; a custom-domain card carries none and relies on the honeypot,
+    // the submit timer and the per-IP limit.
+    if crate::form_guard::host_is_first_party(&host_header(headers))
+        && html.contains("data-kc-form")
+    {
+        let widget = crate::form_guard::turnstile_widget_html();
+        let marker = "<button class=\"kc-btn kc-btn--primary\" type=\"submit\">";
+        if !widget.is_empty() {
+            if let Some(pos) = html.find(marker) {
+                html.insert_str(pos, &widget);
+            }
+        }
+    }
     let mut resp = (
         [
             (
@@ -837,6 +868,28 @@ pub async fn lead_route(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    // BOT GUARDS (kanban t_78dcb220), checked BEFORE any database work:
+    // 1. per-IP per-door rate limit — 5 submissions an hour per address on the card lead door.
+    if let Err(retry_after) = crate::form_guard::allow("kinetic_lead", &headers) {
+        return crate::form_guard::limit_error(retry_after).into_response();
+    }
+    // 2. Turnstile — verified when the caller sent a token from a first-party card page. A
+    //    legacy card (no widget) or a custom-domain card sends no token and passes here; the
+    //    honeypot, the submit timer and the limit still guard it.
+    if crate::form_guard::host_is_first_party(&host) {
+        let token = lead_token(&headers, &body);
+        let ip = crate::form_guard::client_ip(&headers);
+        if !crate::form_guard::turnstile_ok(token.as_deref(), &ip).await {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({
+                    "ok": false,
+                    "error": crate::form_guard::TURNSTILE_SENTENCE,
+                })),
+            )
+                .into_response();
+        }
+    }
     let scope = crate::handlers::kinetic_handler::request_scope(&state, &host, &headers).await;
     let row = sqlx::query(
         "SELECT layout_version, content_v2 FROM kinetic_cards \
@@ -889,5 +942,40 @@ pub async fn lead_route(
         )
         .await
         .into_response()
+    }
+}
+
+/// The request's host, from the `Host` header (falls back to the canonical URL's host).
+fn host_header(headers: &HeaderMap) -> String {
+    headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_default()
+}
+
+/// Pull a Turnstile token out of a card lead body — `cf-turnstile-response` (the widget's own
+/// hidden input, posted urlencoded with the v2 form) or `turnstile_token` (legacy JSON callers).
+fn lead_token(headers: &HeaderMap, body: &Bytes) -> Option<String> {
+    let is_json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.contains("json"))
+        .unwrap_or(false);
+    if is_json {
+        let v: Value = serde_json::from_slice(body).ok()?;
+        v.get("turnstile_token")
+            .or_else(|| v.get("cf-turnstile-response"))
+            .and_then(|x| x.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    } else {
+        let f: HashMap<String, String> = serde_urlencoded::from_bytes(body).ok()?;
+        f.get("cf-turnstile-response")
+            .or_else(|| f.get("turnstile_token"))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
     }
 }

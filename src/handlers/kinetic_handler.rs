@@ -5066,6 +5066,18 @@ pub async fn submit_lead(
         );
         return Ok((StatusCode::CREATED, Json(json!({ "status": "ok" }))));
     }
+    // SUBMIT TIMER (kanban t_78dcb220): the rendered form stamps `form_ts` (ms epoch). Absent
+    // passes (legacy embeds); younger than 3 s or older than 2 h is answered with the same 201 a
+    // real visitor gets and stores nothing — a bot told it failed retries with a new payload.
+    if !crate::form_guard::form_ts_ok(
+        crate::form_guard::ts_from_json(body.get("form_ts")).as_deref(),
+    ) {
+        tracing::info!(
+            card = %card_id,
+            "card submission DROPPED — the submit timer was missing a human fill time"
+        );
+        return Ok((StatusCode::CREATED, Json(json!({ "status": "ok" }))));
+    }
 
     // CONTRACT CONSTANT (2026-12-07): harvest the posted body through `security::lead_capture`.
     // A bad email/phone/name is refused with the fleet's sentence (422) while the visitor is still
@@ -5096,13 +5108,10 @@ pub async fn submit_lead(
         ],
     )
     .map_err(|(_, sentence)| AppError::UnprocessableEntity(sentence))?;
-    // DISPOSABLE EMAIL (2026-12-15): same fleet rule as the funnel/web-to-lead doors — a throwaway
-    // inbox cannot receive a follow-up, so the capture is refused with the fleet's sentence. The
-    // fleet's own probe domains (maxxspace.com, fldubai.com, euploading.com) are never blocked.
-    if let Some(e) = email.as_deref() {
-        crate::security::lead_capture::check_disposable(e)
-            .map_err(|s| AppError::UnprocessableEntity(s.to_string()))?;
-    }
+    // DISPOSABLE EMAIL (kanban t_78dcb220): a throwaway inbox now lands HELD in the Spam view
+    // (below) instead of a 422, so the visitor gets the ordinary success shape and the owner sees
+    // it under Spam — never in the lead list, never alerted, never synced. The fleet's own probe
+    // domains (maxxspace.com, fldubai.com, euploading.com) are never blocked by the score.
     let name = match (first_name, last_name) {
         (Some(first), Some(last)) => Some(format!("{first} {last}")),
         (Some(first), None) => Some(first),
@@ -5161,6 +5170,16 @@ pub async fn submit_lead(
     let utm_campaign = card_lead_field(&body, "utm_campaign");
     let referrer_url = card_lead_field(&body, "referrer_url");
 
+    // SPAM HOLD (kanban t_78dcb220): 2+ links, a throwaway email domain or repeated text saves
+    // the lead FLAGGED for the Spam view — no alert, no webhook, no activity entry, no CoreSwift sync.
+    let spam = crate::form_guard::spam_reason(
+        &[
+            name.as_str(),
+            notes.as_deref().unwrap_or(""),
+            website.as_deref().unwrap_or(""),
+        ],
+        email.as_deref(),
+    );
     // The card's own attribution keys join the harvested custom fields at the root.
     custom_fields.insert("card_id".to_string(), json!(card_id.to_string()));
     custom_fields.insert("card_slug".to_string(), json!(slug));
@@ -5189,13 +5208,17 @@ pub async fn submit_lead(
         source: Some("kinetic_card".to_string()),
         ..Default::default()
     };
-    let outbox = crate::coreswift::lead_event(&state.pool, tenant_id, &outbox_lead).await;
+    let outbox = if spam.is_some() {
+        crate::coreswift::LeadEvent::Skipped("spam held")
+    } else {
+        crate::coreswift::lead_event(&state.pool, tenant_id, &outbox_lead).await
+    };
 
     let lead_id = Uuid::new_v4();
     let mut tx = state.pool.begin().await?;
     sqlx::query(
-        r#"INSERT INTO leads (id, tenant_id, name, email, phone, company, website, source, status, notes, custom_fields, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, 'kinetic_card', 'new', $8, $9, $10)"#,
+        r#"INSERT INTO leads (id, tenant_id, name, email, phone, company, website, source, status, notes, custom_fields, created_by, spam_held, spam_reason)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'kinetic_card', 'new', $8, $9, $10, $11, $12)"#,
     )
     .bind(lead_id)
     .bind(tenant_id)
@@ -5207,6 +5230,8 @@ pub async fn submit_lead(
     .bind(&notes)
     .bind(&custom_fields)
     .bind(owner)
+    .bind(spam.is_some())
+    .bind(&spam)
     .execute(&mut *tx)
     .await?;
     if let crate::coreswift::LeadEvent::Body { body, note } = &outbox {
@@ -5222,6 +5247,14 @@ pub async fn submit_lead(
         .await;
     }
     tx.commit().await?;
+    if spam.is_some() {
+        // HELD (kanban t_78dcb220): stored, flagged, and nothing else happens — no consent record,
+        // no webhook, no activity entry, no owner mail, no CoreSwift hand-off.
+        return Ok((
+            StatusCode::CREATED,
+            Json(json!({"id": lead_id.to_string(), "message": "Lead captured", "card": slug})),
+        ));
+    }
     if let crate::coreswift::LeadEvent::Skipped(reason) = &outbox {
         crate::coreswift::record_sync(&state.pool, Some(lead_id), "skipped", Some(reason)).await;
     }

@@ -49,6 +49,12 @@ pub struct Lead {
     pub coreswift_sync_status: Option<String>,
     pub coreswift_sync_detail: Option<String>,
     pub coreswift_synced_at: Option<DateTime<Utc>>,
+    /// Spam hold (kanban t_78dcb220, migration 206): true when the public-form guard scored this
+    /// lead as spam (links / throwaway email / repeated text). Held rows appear in the Spam view
+    /// only and never trigger an alert, a webhook, an activity entry or a CoreSwift sync.
+    #[serde(default)]
+    pub spam_held: bool,
+    pub spam_reason: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

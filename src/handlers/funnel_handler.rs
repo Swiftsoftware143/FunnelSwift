@@ -1249,6 +1249,13 @@ pub async fn render_funnel(
         String::new()
     };
 
+    // TURNSTILE (kanban t_78dcb220): the widget renders on a first-party host only; its hidden
+    // `cf-turnstile-response` input sits inside the form and is read at submit time below.
+    let turnstile_widget = if crate::form_guard::host_is_first_party(&host) {
+        crate::form_guard::turnstile_widget_html()
+    } else {
+        String::new()
+    };
     let form_block = if paused {
         "<p class=\"sub\" id=\"fn-closed\">This form is closed and is no longer accepting responses.</p>"
             .to_string()
@@ -1256,18 +1263,20 @@ pub async fn render_funnel(
         format!(
             "<form id=\"fn-form\" novalidate>\n\
 <div class=\"hp\" aria-hidden=\"true\"><label for=\"fn-website\">Website</label><input id=\"fn-website\" name=\"website\" type=\"text\" tabindex=\"-1\" autocomplete=\"off\"></div>\n\
+<input type=\"hidden\" name=\"form_ts\" id=\"fn-ts\" value=\"\">\n\
 <label for=\"fn-name-input\">Your name</label>\n\
 <input id=\"fn-name-input\" name=\"name\" autocomplete=\"given-name\" maxlength=\"120\" placeholder=\"Alex Doe\">\n\
 <label for=\"fn-email-input\">Email</label>\n\
 <input id=\"fn-email-input\" name=\"email\" type=\"email\" autocomplete=\"email\" maxlength=\"200\" placeholder=\"alex@example.com\" required>\n\
 {product_field}\
 {phone_field}\
-<button id=\"fn-send\" type=\"submit\">{cta_label}</button>\n\
+{turnstile_widget}<button id=\"fn-send\" type=\"submit\">{cta_label}</button>\n\
 <div class=\"err\" id=\"fn-err\"></div>\n\
 </form>",
             cta_label = cta_label,
             phone_field = phone_field,
-            product_field = product_field
+            product_field = product_field,
+            turnstile_widget = turnstile_widget
         )
     };
 
@@ -1311,6 +1320,11 @@ button:disabled{{opacity:.6;cursor:default}}
   var err  = document.getElementById('fn-err');
   var thanks   = {thank_you_js};
   var ctaLabel = {cta_js};
+  // Submit timer (kanban t_78dcb220): stamped when the page renders; younger than 3s or older
+  // than 2h is answered with the same success and stored nowhere.
+  var TS = Date.now();
+  var tsEl = document.getElementById('fn-ts');
+  if (tsEl) tsEl.value = String(TS);
   // UTM + referrer survive the gate (kanban t_78c342b5). The gate reloads the SAME URL, and this
   // reads it at submit time, so a visitor who arrived with ?utm_source=... still attributes the
   // lead after passing a password, consent or age gate.
@@ -1346,7 +1360,7 @@ button:disabled{{opacity:.6;cursor:default}}
     fetch('/funnel/' + encodeURIComponent(slug) + '/submit', {{
       method: 'POST',
       headers: {{ 'Content-Type': 'application/json' }},
-      body: JSON.stringify(Object.assign({{ name: name, email: email, phone: phone, product: product, website: (document.getElementById('fn-website') || {{}}).value || '' }}, attribution))
+      body: JSON.stringify(Object.assign({{ name: name, email: email, phone: phone, product: product, website: (document.getElementById('fn-website') || {{}}).value || '', form_ts: TS, turnstile_token: (function(){{ var t = form.querySelector('input[name="cf-turnstile-response"]'); return t ? t.value : ''; }})() }}, attribution))
     }}).then(function(r){{
       return r.json().then(function(j){{ return {{ ok: r.ok, j: j }}; }});
     }}).then(function(o){{
@@ -1441,6 +1455,23 @@ pub async fn submit_funnel_lead(
     // slug. Before this, two workspaces holding one slug would have written the visitor's details
     // onto whichever funnel the database happened to return first — a cross-workspace write, not
     // just a wrong page.
+    // BOT GUARDS (kanban t_78dcb220), checked BEFORE any database work: per-IP per-door limit
+    // (5 submissions an hour) and Turnstile when a first-party page sent a token.
+    if let Err(retry_after) = crate::form_guard::allow("funnel_lead", &headers) {
+        return Err(crate::form_guard::limit_error(retry_after));
+    }
+    if crate::form_guard::host_is_first_party(&host) {
+        let token = body
+            .get("turnstile_token")
+            .or_else(|| body.get("cf-turnstile-response"))
+            .and_then(|v| v.as_str());
+        let ip = crate::form_guard::client_ip(&headers);
+        if !crate::form_guard::turnstile_ok(token, &ip).await {
+            return Err(AppError::UnprocessableEntity(
+                crate::form_guard::TURNSTILE_SENTENCE.to_string(),
+            ));
+        }
+    }
     let scope = super::kinetic_handler::request_scope(&state, &host, &headers).await;
     let funnel: Option<(Uuid, Uuid, bool, String)> = sqlx::query_as(
         "SELECT id, tenant_id, is_active, COALESCE(name,'') FROM funnels WHERE slug = $1 \
@@ -1502,6 +1533,18 @@ pub async fn submit_funnel_lead(
             return Ok((StatusCode::CREATED, Json(json!({ "status": "ok" }))));
         }
     }
+    // SUBMIT TIMER (kanban t_78dcb220): `form_ts` is stamped when the page renders. Absent passes
+    // (legacy pages); younger than 3 s or older than 2 h answers the ordinary success shape and
+    // stores nothing.
+    if !crate::form_guard::form_ts_ok(
+        crate::form_guard::ts_from_json(body.get("form_ts")).as_deref(),
+    ) {
+        tracing::info!(
+            funnel = %funnel_id,
+            "funnel submission DROPPED — the submit timer was missing a human fill time"
+        );
+        return Ok((StatusCode::CREATED, Json(json!({ "status": "ok" }))));
+    }
 
     // THE EMAIL IS THE POINT OF THE FORM — the page's own field is `required`, so the server must
     // not accept a submission the browser would have refused: a lead with no address cannot be
@@ -1524,12 +1567,11 @@ pub async fn submit_funnel_lead(
             ))
         }
     };
-    // DISPOSABLE EMAIL (2026-12-15): a throwaway inbox cannot receive a follow-up, so the capture is
-    // refused with the fleet's sentence. The fleet's own probe domains (maxxspace.com, fldubai.com,
-    // euploading.com) are never blocked — `check_disposable` resolves them via `probe_addr`.
-    if let Err(sentence) = crate::security::lead_capture::check_disposable(&email) {
-        return Err(AppError::UnprocessableEntity(sentence.to_string()));
-    }
+    // DISPOSABLE EMAIL (kanban t_78dcb220): a throwaway inbox now lands HELD in the Spam view
+    // (see the spam score below) instead of a 422 — the visitor gets the ordinary success shape
+    // and the owner finds it under Spam, never in the lead list. The fleet's own probe domains
+    // (maxxspace.com, fldubai.com, euploading.com) are never blocked — `check_disposable` resolves
+    // them via `probe_addr`.
     let name = match (harvested.first_name, harvested.last_name) {
         (Some(first), Some(last)) => format!("{first} {last}"),
         (Some(first), None) => first,
@@ -1593,6 +1635,38 @@ pub async fn submit_funnel_lead(
     }
     let custom_fields = Value::Object(custom_fields);
 
+    // SPAM HOLD (kanban t_78dcb220): 2+ links, a throwaway email domain or repeated text saves
+    // the lead FLAGGED for the Spam view — no alert, no webhook, no activity entry, no CoreSwift sync.
+    let spam = {
+        let mut texts: Vec<String> = vec![name.clone()];
+        if let Some(w) = website.as_deref() {
+            texts.push(w.to_string());
+        }
+        if let Some(obj) = custom_fields.as_object() {
+            for (k, v) in obj {
+                if matches!(
+                    k.as_str(),
+                    "utm_source"
+                        | "utm_medium"
+                        | "utm_campaign"
+                        | "utm_content"
+                        | "utm_term"
+                        | "referrer_url"
+                        | "funnel_id"
+                        | "funnel_slug"
+                        | "product"
+                ) {
+                    continue;
+                }
+                if let Some(t) = v.as_str() {
+                    texts.push(t.to_string());
+                }
+            }
+        }
+        let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+        crate::form_guard::spam_reason(&refs, email.as_deref())
+    };
+
     // ONE LEAD PER PERSON PER FUNNEL PAGE (2026-11-21). A visitor who presses the button twice, or a
     // browser/network that retries, used to leave TWO identical rows and mail the owner twice —
     // measured live: two submissions one second apart produced two `leads` rows for one address.
@@ -1601,17 +1675,22 @@ pub async fn submit_funnel_lead(
     // second activity entry or a second owner notification: it is the same capture. A DIFFERENT
     // funnel page for the same address is a separate capture and still writes its own row, so
     // per-funnel attribution is unchanged.
-    let existing_lead: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM leads \
-          WHERE tenant_id = $1 AND lower(email) = lower($2) \
-            AND custom_fields->>'funnel_id' = $3 \
-          ORDER BY created_at ASC LIMIT 1",
-    )
-    .bind(tenant_id)
-    .bind(email.as_deref().unwrap_or(""))
-    .bind(funnel_id.to_string())
-    .fetch_optional(&state.pool)
-    .await?;
+    // A held (spam) submission never refreshes a real lead: it is written as its own flagged row.
+    let existing_lead: Option<Uuid> = if spam.is_some() {
+        None
+    } else {
+        sqlx::query_scalar(
+            "SELECT id FROM leads \
+              WHERE tenant_id = $1 AND lower(email) = lower($2) \
+                AND custom_fields->>'funnel_id' = $3 \
+              ORDER BY created_at ASC LIMIT 1",
+        )
+        .bind(tenant_id)
+        .bind(email.as_deref().unwrap_or(""))
+        .bind(funnel_id.to_string())
+        .fetch_optional(&state.pool)
+        .await?
+    };
 
     let outbox_lead = public_funnel_lead(
         name.clone(),
@@ -1621,7 +1700,11 @@ pub async fn submit_funnel_lead(
         picked_tag.clone().into_iter().collect(),
     );
     // F-B: the decision is a READ; the row is written inside each arm's capture transaction below.
-    let outbox = crate::coreswift::lead_event(&state.pool, tenant_id, &outbox_lead).await;
+    let outbox = if spam.is_some() {
+        crate::coreswift::LeadEvent::Skipped("spam held")
+    } else {
+        crate::coreswift::lead_event(&state.pool, tenant_id, &outbox_lead).await
+    };
 
     if let Some(existing_id) = existing_lead {
         if let crate::coreswift::LeadEvent::Skipped(reason) = &outbox {
@@ -1681,7 +1764,9 @@ pub async fn submit_funnel_lead(
     // the owner's own doors keep the upsell. It sits AFTER the repeat check on purpose: a repeat
     // submission refreshes a lead that already counts against the ceiling, so refusing it at the
     // limit would be a refusal to update a record the workspace already owns.
-    crate::features::enforce_public_lead_limit(&state, tenant_id, "max_leads").await?;
+    if spam.is_none() {
+        crate::features::enforce_public_lead_limit(&state, tenant_id, "max_leads").await?;
+    }
 
     let lead_id = Uuid::new_v4();
     // The product pick travels with the lead as a tag, so every later reader (the console, the
@@ -1694,8 +1779,8 @@ pub async fn submit_funnel_lead(
     };
     let mut tx = state.pool.begin().await?;
     sqlx::query(
-        r#"INSERT INTO leads (id, tenant_id, name, email, phone, website, source, status, tags, custom_fields)
-           VALUES ($1, $2, $3, $4, $5, $6, 'funnel', 'new', $7, $8)"#,
+        r#"INSERT INTO leads (id, tenant_id, name, email, phone, website, source, status, tags, custom_fields, spam_held, spam_reason)
+           VALUES ($1, $2, $3, $4, $5, $6, 'funnel', 'new', $7, $8, $9, $10)"#,
     )
     .bind(lead_id)
     .bind(tenant_id)
@@ -1705,6 +1790,8 @@ pub async fn submit_funnel_lead(
     .bind(&website)
     .bind(&tag_json)
     .bind(&custom_fields)
+    .bind(spam.is_some())
+    .bind(&spam)
     .execute(&mut *tx)
     .await?;
     // F-B: the outbox row commits with the lead. A crash between capture and send can no longer
@@ -1722,6 +1809,17 @@ pub async fn submit_funnel_lead(
         .await;
     }
     tx.commit().await?;
+    if spam.is_some() {
+        // HELD (kanban t_78dcb220): stored, flagged, nothing else — no webhook, no activity entry,
+        // no owner mail, no CoreSwift hand-off.
+        tracing::info!(
+            tenant = %tenant_id,
+            funnel = %funnel_id,
+            reason = spam.as_deref().unwrap_or(""),
+            "funnel submission HELD as spam"
+        );
+        return Ok((StatusCode::CREATED, Json(json!({ "status": "ok" }))));
+    }
     if let crate::coreswift::LeadEvent::Skipped(reason) = &outbox {
         crate::coreswift::record_sync(&state.pool, Some(lead_id), "skipped", Some(reason)).await;
     }

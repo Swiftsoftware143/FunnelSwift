@@ -656,8 +656,17 @@ pub async fn lead_handler<H: KineticHost>(State(k): State<Kinetic<H>>, Path(slug
         }
     };
     let Some(form) = card.content.form.clone() else { return fail("This card has no form.") };
-    // Bots fill the hidden field. Pretend it worked.
-    if f.get("company_website").map(|v| !v.trim().is_empty()).unwrap_or(false) {
+    // Bots fill the hidden fields. Pretend it worked (kanban t_78dcb220: `website` is the shared
+    // trap name; `company_website` is the older one the v2 card has always carried — both are
+    // hidden from people, and a filled value answers the ORDINARY success shape and stores nothing).
+    let trapped = f
+        .get("company_website")
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false)
+        || f.get("website").map(|v| !v.trim().is_empty()).unwrap_or(false);
+    // The submit timer: absent -> legacy embed, passes; present -> must be a human-plausible age.
+    let timer_bad = !form_ts_ok(f.get("form_ts").map(String::as_str));
+    if trapped || timer_bad {
         return if json_reply { Json(json!({ "ok": true })).into_response() } else { Redirect::to(&format!("{back}?sent=1#kc-form")).into_response() };
     }
     let val = |k: &str, max: usize| f.get(k).map(|v| validate::collapse_ws(v)).filter(|v| !v.is_empty()).map(|v| v.chars().take(max).collect::<String>());
@@ -1243,4 +1252,21 @@ async fn save_h<H: KineticHost>(State(k): State<Kinetic<H>>, Path(id): Path<Stri
         Ok(()) => Json(json!({ "ok": true, "content": checked.content, "warnings": checked.warnings })).into_response(),
         Err(msg) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "error": msg }))).into_response(),
     }
+}
+
+/// The submit timer (kanban t_78dcb220): the rendered form stamps `form_ts` (ms epoch). Absent or
+/// empty passes (legacy embeds); present must be a plausible human fill age: 3 s to 2 h.
+fn form_ts_ok(raw: Option<&str>) -> bool {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let Ok(ts) = s.parse::<i64>() else {
+        return false;
+    };
+    let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return true;
+    };
+    let now_ms = now.as_millis() as i64;
+    let age = now_ms.saturating_sub(ts);
+    age >= 3_000 && age <= 2 * 60 * 60 * 1000
 }

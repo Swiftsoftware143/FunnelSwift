@@ -6,6 +6,14 @@
 (function () {
   "use strict";
   var d = document;
+  // Submit timer (kanban t_78dcb220): stamp the hidden form_ts when the page renders, so the
+  // server can tell a person from a script that posts instantly.
+  function stampForms() {
+    var f = d.querySelectorAll("form [name=form_ts]");
+    var now = String(Date.now());
+    for (var i = 0; i < f.length; i++) if (!f[i].value) f[i].value = now;
+  }
+  if (d.readyState === "loading") d.addEventListener("DOMContentLoaded", stampForms); else stampForms();
 
   function openForm(id) {
     var el = d.getElementById(id);

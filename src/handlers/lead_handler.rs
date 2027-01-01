@@ -68,6 +68,9 @@ pub struct LeadQuery {
     /// LEAD BANK (kanban t_c9efd489): a tag NAME (the "interest"). Only leads carrying that name in
     /// `leads.tags` are returned.
     pub tag: Option<String>,
+    /// SPAM VIEW (kanban t_78dcb220): `spam=1` lists only held spam rows; absent (or 0) lists
+    /// only real leads. A held lead is never mixed into the ordinary list.
+    pub spam: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -154,9 +157,15 @@ pub async fn list_leads(
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
 
+    let spam_held = matches!(
+        query.spam.as_deref().map(str::trim),
+        Some("1") | Some("true") | Some("yes")
+    );
+
     let total = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM leads
          WHERE tenant_id = $1
+           AND spam_held = $8
            AND ($2::text IS NULL
                 OR name ILIKE $2 ESCAPE '#' OR email ILIKE $2 ESCAPE '#'
                 OR company ILIKE $2 ESCAPE '#'
@@ -174,12 +183,14 @@ pub async fn list_leads(
     .bind(&funnel_id)
     .bind(affiliate)
     .bind(&tag)
+    .bind(spam_held)
     .fetch_one(&state.pool)
     .await?;
 
     let leads = sqlx::query_as::<_, Lead>(
         "SELECT * FROM leads
          WHERE tenant_id = $1
+           AND spam_held = $8
            AND ($2::text IS NULL
                 OR name ILIKE $2 ESCAPE '#' OR email ILIKE $2 ESCAPE '#'
                 OR company ILIKE $2 ESCAPE '#'
@@ -190,7 +201,7 @@ pub async fn list_leads(
            AND ($6::boolean IS NULL OR is_affiliate = $6)
            AND ($7::text IS NULL OR COALESCE(tags, '[]'::jsonb) ? $7::text)
          ORDER BY created_at DESC, id DESC
-         LIMIT $8 OFFSET $9",
+         LIMIT $9 OFFSET $10",
     )
     .bind(tenant_id)
     .bind(&search)
@@ -199,6 +210,7 @@ pub async fn list_leads(
     .bind(&funnel_id)
     .bind(affiliate)
     .bind(&tag)
+    .bind(spam_held)
     .bind(per_page)
     .bind(offset)
     .fetch_all(&state.pool)

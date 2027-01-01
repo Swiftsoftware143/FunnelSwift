@@ -475,6 +475,9 @@ fn lead_form_html(
          aria-hidden=\"true\" style=\"position:absolute;left:-9999px;top:auto;width:1px;height:1px;\
          overflow:hidden;\">"
     };
+    // Submit timer (kanban t_78dcb220): the page script stamps `form_ts` (ms epoch) when it binds
+    // the form. Empty/absent (no JS) passes, so a visitor without scripts can still send a lead.
+    let timer = "<input type=\"hidden\" name=\"form_ts\" value=\"\">";
     // The marketing-consent checkbox (kanban t_7addc695). A SEPARATE ask from any terms: it is its
     // own optional input, unchecked by default, and the exact wording it shows is the exact wording
     // `submit_lead` records as a consent record — so the record can never disagree with the ask.
@@ -486,7 +489,7 @@ fn lead_form_html(
     let form_html = format!(
         "<form class=\"kblock kform\" id=\"kc-lead-form-{index}\" {FORM_ATTR}=\"{}\" \
          action=\"{}\" method=\"post\" novalidate>\
-         {trap}<h3 class=\"kform-title\">{title}</h3>{fields_html}{consent}\
+         {trap}{timer}<h3 class=\"kform-title\">{title}</h3>{fields_html}{consent}\
          <button type=\"submit\" class=\"kbtn\">{submit_label}</button>\
          <p class=\"kform-msg\" data-kc-msg role=\"status\" aria-live=\"polite\"></p></form>",
         html_escape(action),
@@ -2492,6 +2495,8 @@ fn email_capture_html(block: &Value, action: &str, index: usize) -> Option<Strin
          aria-hidden=\"true\" style=\"position:absolute;left:-9999px;top:auto;width:1px;height:1px;\
          overflow:hidden;\">",
     );
+    // Submit timer (kanban t_78dcb220): the page script stamps it when it binds the form.
+    out.push_str("<input type=\"hidden\" name=\"form_ts\" value=\"\">");
     if let Some(h) = headline {
         out.push_str(&format!(
             "<h3 class=\"kform-title\">{}</h3>",
@@ -3256,7 +3261,7 @@ display:flex;flex-direction:column;gap:20px;text-align:left}}\
 /// `201` → the response's own message as the confirmation, anything else → its `error` text.
 fn form_script() -> String {
     format!(
-        "\n<script>\n(function(){{var F=document.querySelectorAll('form[{FORM_ATTR}]');if(!F.length)return;function bind(f){{var m=f.querySelector('[data-kc-msg]');var b=f.querySelector('button[type=submit]');var lbl=b?b.textContent:'';function say(t,k){{if(!m)return;m.textContent=t;m.className='kform-msg '+(k?'kok':'kerr');}}f.addEventListener('submit',function(e){{e.preventDefault();var d={{}},q=new URLSearchParams(location.search);new FormData(f).forEach(function(v,k){{d[k]=(typeof v==='string')?v:'';}});['utm_source','utm_medium','utm_campaign'].forEach(function(k){{var v=q.get(k);if(v)d[k]=v;}});if(document.referrer)d.referrer_url=document.referrer;if(b){{b.disabled=true;b.textContent='Sending...';}}function done(){{if(b){{b.disabled=false;b.textContent=lbl;}}}}fetch(f.getAttribute('{FORM_ATTR}'),{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(d)}}).then(function(r){{return r.text().then(function(t){{var j={{}};try{{j=JSON.parse(t);}}catch(_){{}}if(r.status===201){{say((j&&j.message)?('\\u2713 '+j.message):'\\u2713 Sent',1);f.reset();}}else{{say((j&&j.error)?j.error:('Request failed ('+r.status+')'),0);}}done();}});}}).catch(function(){{say('Network error. Please try again.',0);done();}});}});}}for(var i=0;i<F.length;i++)bind(F[i]);}})();\n</script>"
+        "\n<script>\n(function(){{var F=document.querySelectorAll('form[{FORM_ATTR}]');if(!F.length)return;function bind(f){{var m=f.querySelector('[data-kc-msg]');var b=f.querySelector('button[type=submit]');var lbl=b?b.textContent:'';var ts=f.querySelector('[name=form_ts]');if(ts&&!ts.value)ts.value=String(Date.now());function say(t,k){{if(!m)return;m.textContent=t;m.className='kform-msg '+(k?'kok':'kerr');}}f.addEventListener('submit',function(e){{e.preventDefault();var d={{}},q=new URLSearchParams(location.search);new FormData(f).forEach(function(v,k){{d[k]=(typeof v==='string')?v:'';}});['utm_source','utm_medium','utm_campaign'].forEach(function(k){{var v=q.get(k);if(v)d[k]=v;}});if(document.referrer)d.referrer_url=document.referrer;if(b){{b.disabled=true;b.textContent='Sending...';}}function done(){{if(b){{b.disabled=false;b.textContent=lbl;}}}}fetch(f.getAttribute('{FORM_ATTR}'),{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(d)}}).then(function(r){{return r.text().then(function(t){{var j={{}};try{{j=JSON.parse(t);}}catch(_){{}}if(r.status===201){{say((j&&j.message)?('\\u2713 '+j.message):'\\u2713 Sent',1);f.reset();}}else{{say((j&&j.error)?j.error:('Request failed ('+r.status+')'),0);}}done();}});}}).catch(function(){{say('Network error. Please try again.',0);done();}});}});}}for(var i=0;i<F.length;i++)bind(F[i]);}})();\n</script>"
     )
 }
 
