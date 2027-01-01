@@ -209,6 +209,21 @@ Change your plan. Plans are managed by admins with configurable features and lim
 
 Your suppression list — addresses that must not be mailed.
 
+**Shared consent checks (shadow)** sit at the bottom of the same screen. Before a message is
+queued and again just before it goes out, FunnelSwift asks the shared do-not-contact service
+whether this person may be contacted on that channel for that reason. The newest answers show the
+address, the channel and reason, which check it was (before queueing / just before sending) and
+what came back:
+
+- **Allowed** — the person's permission is on record.
+- **Logged only (shadow)** — no permission is on record yet; the answer is recorded and the
+  message still went out (shadow stage).
+- **Stopped** — a person who opted out, a hard bounce or a spam complaint always stops the
+  message, even in shadow; a check that cannot be made stops it too (nothing leaves unchecked).
+
+To record an opt-out or a correction, add the address under **Stop mailing an address** on the
+same screen; the very next check for that address follows the list. **Allow again** lifts it.
+
 ### Compliance
 
 Account compliance.

@@ -123,7 +123,7 @@ mod tests {
         assert_eq!(names, expected, "the exposed tool set changed");
         assert_eq!(
             names.len(),
-            71,
+            72,
             "twenty-four reads plus forty-five writes (§9 core + §10 parity families + the six \
              screens t_e85ae2aa closed, plus the two-book commission ledger t_ef7052c9, plus the \
              three legal library tools t_f593586c, plus the home-page setting 2026-12-30)"
@@ -293,7 +293,7 @@ mod tests {
     async fn the_door_builds_and_refuses_a_bad_registry() {
         // A real build validates names, descriptions, schemas, annotations and the config.
         let door = super::super::mcp::build_door(test_state()).expect("the door builds");
-        assert_eq!(door.registry().len(), 71);
+        assert_eq!(door.registry().len(), 72);
         assert_eq!(door.config().path, "/mcp");
         assert_eq!(door.config().server_name, "funnelswift");
     }

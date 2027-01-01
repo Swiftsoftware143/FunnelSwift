@@ -48,7 +48,7 @@ pub async fn deliver(
 ) -> SendResult {
     match channel {
         "email" => email(pool, tenant, template, subject, payload, playbook_name).await,
-        "sms" => sms(pool, tenant, subject, payload, playbook_name).await,
+        "sms" => sms(pool, tenant, template, subject, payload, playbook_name).await,
         other => SendResult::Skipped {
             reason: format!("the channel \"{other}\" has no sender in this app"),
         },
@@ -103,7 +103,9 @@ async fn email(
         vars.insert(k.as_str(), v.as_str());
     }
 
-    match crate::email::send_template_email_for_tenant_outcome(
+    // The queue-point check ran at enrolment (inbox::enrol); this path runs the send-point check
+    // inside the email dispatcher, so the message is checked exactly twice (kanban t_d6c7cf6b).
+    match crate::email::send_template_email_for_tenant_at_send_time(
         pool, tenant, tenant, to, template, &vars, None,
     )
     .await
@@ -126,6 +128,7 @@ async fn email(
 async fn sms(
     pool: &PgPool,
     tenant: Uuid,
+    template: &str,
     subject: &Value,
     payload: &Value,
     playbook_name: &str,
@@ -142,6 +145,33 @@ async fn sms(
             reason: "the event carried no phone number for this person".into(),
         };
     };
+
+    // ConsentLayer send-point check (kanban t_d6c7cf6b): immediately before the SMS is posted.
+    // The queue-point check ran when the step was enrolled; shadow stage stops only on a
+    // suppression (must_block) or a check that could not be made (fail closed).
+    let key = crate::consent_check::correlation_key(tenant, template, to);
+    let check = crate::consent_check::CheckRequest {
+        tenant_id: tenant,
+        channel: "sms",
+        purpose: crate::consent_check::purpose_for_template(template),
+        identifier_kind: "phone",
+        identifier: to,
+        template_type: Some(template),
+        campaign_ref: Some(playbook_name),
+        correlation_key: &key,
+        point: crate::consent_check::Point::Send,
+    };
+    if let Some(reason) = crate::consent_check::gate(pool, &check).await {
+        tracing::info!(
+            to = %to,
+            template = %template,
+            reason = %reason,
+            "send withheld — ConsentLayer send-point check (sms)"
+        );
+        return SendResult::Skipped {
+            reason: format!("not sent (consent_layer): {reason}"),
+        };
+    }
 
     let body = format!(
         "{}: {}",

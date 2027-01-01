@@ -21,9 +21,10 @@ function DNMCLASS(c){
 function LDNM(){
   return Promise.all([
     api("/api/v1/settings/suppressions").then(function(d){return {ok:true,d:d};},function(e){return {ok:false,e:e};}),
-    api("/api/v1/settings/do-not-mail/webhook").then(function(d){return {ok:true,d:d};},function(e){return {ok:false,e:e};})
+    api("/api/v1/settings/do-not-mail/webhook").then(function(d){return {ok:true,d:d};},function(e){return {ok:false,e:e};}),
+    api("/api/v1/settings/consent-checks").then(function(d){return {ok:true,d:d};},function(e){return {ok:false,e:e};})
   ]).then(function(res){
-    var list=res[0], hook=res[1];
+    var list=res[0], hook=res[1], checks=res[2];
     var a=(list.ok&&list.d&&list.d.suppressions)||[];
     var h='<div class="cc"><h3>Do Not Mail</h3>';
     h+='<p style="color:#64748b;font-size:13px;max-width:80ch;margin:6px 0 14px">Addresses on this list are never mailed by this workspace &mdash; a person who unsubscribed, a mailbox that hard-bounced, or someone who asked you by phone. Anything the mail provider reports back (hard bounces, complaints, provider-level unsubscribes) is added here automatically once the delivery-events address below is registered with the provider.</p>';
@@ -80,6 +81,31 @@ function LDNM(){
         h+='<p style="color:#94a3b8;font-size:11px;margin:0">The exact address the mail service posts to is shown to the workspace owner only. Reports reach this list either way &mdash; nothing here needs setting up.</p>';
       }
     }
+    h+='<div class="card" style="margin-top:14px"><h3>Shared consent checks (shadow)</h3>';
+    h+='<p style="color:#64748b;font-size:13px;max-width:80ch;margin:6px 0 10px">Before a message is queued, and again just before it goes out, FunnelSwift asks the shared do-not-contact service whether this person may be contacted on this channel for this reason. These checks are in <strong>shadow</strong>: the answers are listed here and do not stop a message yet &mdash; except an opt-out, hard bounce or complaint, which always stops it, and a check that cannot be made, which stops the message too so nothing leaves unchecked.</p>';
+    if(!checks.ok){
+      h+='<p style="color:#b91c1c;font-size:13px;margin:0">The check history could not be read just now. Reload this screen to try again &mdash; nothing has been changed.</p>';
+    }else{
+      var ck=(checks.d&&checks.d.checks)||[];
+      if(!ck.length){
+        h+='<p style="color:#64748b;padding:4px 0 2px;font-size:13px">No message has been checked yet for this workspace.</p>';
+      }else{
+        h+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left;color:#64748b;font-size:11px;text-transform:uppercase;letter-spacing:.04em"><th style="padding:8px 6px">When</th><th style="padding:8px 6px">Address</th><th style="padding:8px 6px">Check</th><th style="padding:8px 6px">Result</th></tr></thead><tbody>';
+        ck.slice(0,25).forEach(function(r){
+          var res=r.blocked?"Stopped &mdash; not sent":(r.outcome==="allowed"?"Allowed":(r.outcome==="denied"?"Logged only (shadow)":"Stopped &mdash; check failed"));
+          var col=r.blocked?"#b91c1c":(r.outcome==="allowed"?"#166534":"#64748b");
+          h+='<tr style="border-top:1px solid #e2e8f0">';
+          h+='<td style="padding:8px 6px;color:#94a3b8;white-space:nowrap">'+X(TSFMT(r.created_at,0))+'</td>';
+          h+='<td style="padding:8px 6px;word-break:break-all">'+X(r.identifier||"")+'</td>';
+          h+='<td style="padding:8px 6px;color:#475569">'+X((r.channel||"")+(r.purpose?" / "+r.purpose:"")+" \u2014 "+(r.point==="queue"?"before queueing":"just before sending"))+'</td>';
+          h+='<td style="padding:8px 6px;color:'+col+'">'+res+(r.reason?' <span style="color:#94a3b8">('+X(r.reason)+')</span>':'')+'</td>';
+          h+='</tr>';
+        });
+        h+='</tbody></table></div>';
+      }
+    }
+    h+='<p style="color:#94a3b8;font-size:11px;margin:10px 0 0">To record an opt-out or correct a mistake, add the address under <strong>Stop mailing an address</strong> above (or press <strong>Allow again</strong>): the very next check for that address follows the list.</p>';
+    h+='</div>';
     h+='</div></div>';
     document.getElementById("ct").innerHTML=h;
     if(DNM_NOTE){DNMSAY(DNM_NOTE,true);DNM_NOTE="";}

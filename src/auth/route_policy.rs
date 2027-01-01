@@ -849,7 +849,10 @@ mod tests {
             // 2026-12-31 (landing pages, templates and prospect demos): +15 mounted routes. 14 are
             // PRIVATE API routes (5 `/landing-pages`, 2 `/page-templates`, 7 `/admin/...`), and one is
             // SERVED: `GET /funnel/_demo/:token`, whose unguessable token is the credential.
-            (334, 334, 300, 34, 3, 263, 34),
+            // 2027-01-01 (kanban t_d6c7cf6b, ConsentLayer sender checks): +1 mounted API route,
+            // PRIVATE — `GET /api/v1/settings/consent-checks` (the workspace's own shadow check
+            // log, read on the Do not mail screen). Session-scoped like the do-not-mail list.
+            (335, 335, 301, 34, 3, 264, 34),
             "the census in the module docs no longer matches the router"
         );
     }

@@ -415,6 +415,13 @@ pub fn create_router(
             "/api/v1/settings/suppressions/:id",
             delete(crate::compliance::remove_suppression),
         )
+        // The shared consent service's shadow checks (kanban t_d6c7cf6b): every message this
+        // workspace would send is checked twice — before queueing and again just before sending.
+        // The screen reads the newest answers here; session-scoped to the caller's own tenant.
+        .route(
+            "/api/v1/settings/consent-checks",
+            get(crate::consent_check::list_checks),
+        )
         // The mail-provider DELIVERY-EVENTS endpoint's URL (2026-11-22). The provider posts events
         // (hard bounces, complaints, list unsubscribes) to the public route below; this is the
         // authenticated door the operator reads the URL from, to paste into the provider once.

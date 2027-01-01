@@ -196,6 +196,7 @@
       <a href="#branding-badge" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🏷️</span> Branding Badge</a>
       <a href="#email-branding" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🎨</span> Email Branding</a>
       <a href="#do-not-mail" class="nav-item" onclick="closeMobile()"><span class="nav-icon">📭</span> Do not mail</a>
+      <a href="#consent-checks" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🛡️</span> Consent checks</a>
       <a href="#email-provider" class="nav-item" onclick="closeMobile()"><span class="nav-icon">✉️</span> Email Provider</a>
       <a href="#sharing-app" class="nav-item" onclick="closeMobile()"><span class="nav-icon">📲</span> Sharing the App</a>
       <a href="#web-to-lead" class="section-title" onclick="closeMobile()">Web-to-Lead &amp; API</a>
@@ -743,6 +744,26 @@
       <p><strong>What is never stopped:</strong> account mail — sign-in details, password resets,
         receipts and support replies. A blocked address can still get back into its account, which is why
         the list covers notices and nothing else.</p>
+      <h2 id="consent-checks">🛡️ Shared consent checks (shadow)</h2>
+      <p>Before a message is queued and again just before it goes out, FunnelSwift asks the shared
+        do-not-contact service whether this person may be contacted on that channel for that reason.
+        The newest answers are shown at the bottom of the <strong>Do not mail</strong> screen — the
+        address, the channel and reason it was checked (a sign-in or receipt mail, a notice about
+        your workspace, or a playbook follow-up), which of the two checks it was, and what came
+        back.</p>
+      <ul>
+        <li><strong>Allowed</strong> — the person's permission is on record; the message went out.</li>
+        <li><strong>Logged only (shadow)</strong> — no permission is on record yet. The check is in
+          shadow for now: the answer is recorded and the message still went out, so you can review
+          who it would have stopped before anything is enforced.</li>
+        <li><strong>Stopped</strong> — a person who opted out, a hard bounce or a spam complaint
+          always stops the message, even in shadow. If the check cannot be made at all, the message
+          is not sent either: nothing leaves without a check.</li>
+        <li><strong>Recording an opt-out or a correction</strong> — add the address under
+          <strong>Stop mailing an address</strong> on the same screen (choose "Everything, including
+          marketing" for a full stop, or "Notices about their workspace" for notices only). The very
+          next check for that address stops. <strong>Allow again</strong> lifts it.</li>
+      </ul>
       <h2 id="email-provider">✉️ Email Provider</h2>
       <p>By default every email FunnelSwift sends <em>for your workspace</em> leaves through FunnelSwift's
         own mail service. If you would rather it left through <strong>your own account</strong> — your

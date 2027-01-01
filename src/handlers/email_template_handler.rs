@@ -701,6 +701,32 @@ pub async fn test_email_config(
         None,
     );
 
+    // ConsentLayer (kanban t_d6c7cf6b): the two checks — before queueing and again just before
+    // sending — apply to this sender too; nothing leaves without a check (fail closed).
+    for point in [
+        crate::consent_check::Point::Queue,
+        crate::consent_check::Point::Send,
+    ] {
+        if let Some(reason) =
+            crate::consent_check::gate_email(&state.pool, None, &to, "email_test", point).await
+        {
+            crate::email::record_withheld(
+                &state.pool,
+                "system email test",
+                &to,
+                &format!("ConsentLayer: {reason}"),
+            )
+            .await;
+            return Ok(Json(serde_json::json!({
+                "success": false,
+                "withheld": true,
+                "provider": cfg.provider,
+                "to": to,
+                "detail": format!("withheld by the ConsentLayer check ({}): {reason}", point.as_str())
+            })));
+        }
+    }
+
     let outcome = crate::email_provider::deliver(
         &cfg,
         &to,

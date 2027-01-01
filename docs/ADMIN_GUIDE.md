@@ -42,6 +42,20 @@ A workspace with no plan on record is **not** unlimited. Every limit and feature
 
 The workspace's suppression list (`GET/POST /api/v1/settings/suppressions`).
 
+**Shared consent checks (shadow).** Every sender asks the fleet's shared consent service
+(ConsentLayer, consent.mcontrol.fyi) twice per message — once before queueing (playbook
+enrolment; the email funnel's entry) and again immediately before the provider call — via
+`POST /v1/contact-checks` (source `src/consent_check.rs`). The check runs under one
+`system_integration` credential for source system `funnelswift`, minted for the consent tenant
+mapped to the app's own workspace (`external_ref` `funnelswift:11db3aeb-a1e0-4ab4-8acf-8caec5b37518`);
+the URL and credential live in the environment (`CONSENT_LAYER_URL`, `CONSENT_LAYER_TOKEN`), never in
+code. Every channel is in **shadow** (approval "2027-01-01 shadow-only"): `allowed:true` sends,
+`allowed:false` with `must_block:false` is logged and the message continues, `must_block:true`
+(a suppression) STOPS the message even in shadow, and any error/timeout FAILS CLOSED (message
+withheld, no retry). Answers are logged in `consent_check_log` (migration 207) and read on the
+Do not mail screen, at `GET /api/v1/settings/consent-checks` and as the `list_consent_checks` MCP
+tool. Private Email (the customer's own mailbox) is the customer's own mail and is not checked.
+
 ### Leads
 
 Leads land from manual entry, card forms, web-to-lead, CSV import and CoreSwift sync. Lead stages are the workspace's own New → Contacted → Qualified → Converted → Lost. To work a tenant's leads as the operator, open that account and impersonate it (see **Accounts → Login As** below).

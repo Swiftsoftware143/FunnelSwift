@@ -109,6 +109,7 @@
       <a href="#template-gating" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">🔒</span> Template Gating</a>
       <a href="#branding" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">🏷️</span> Branding Toggle</a>
       <a href="#email-branding" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">🎨</span> Email Branding</a>
+      <a href="#consent-checks" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">🛡️</span> Consent Checks</a>
       <a href="#team" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">👥</span> Team</a>
       <a href="#my-account" class="section-title" onclick="closeMobile()">Account</a>
       <a href="#my-account" class="nav-item" onclick="closeMobile()"><span style="font-size:16px">👤</span> My Account</a>
@@ -445,6 +446,44 @@
         only grow if the platform operator added the person by hand.</p>
       </div>
 
+      <h2 id="consent-checks">🛡️ Shared consent checks (shadow)</h2>
+      <p>Every FunnelSwift sender asks the fleet's shared consent service (ConsentLayer at
+        consent.mcontrol.fyi) twice for each message it would send: once before the message is
+        queued and again immediately before it is handed to the provider. Playbook steps are checked
+        before the step is queued and again at send time; every email (sign-in details, password
+        resets, lead and plan notices, playbook emails) and the playbook SMS step go through the
+        same two checks, as do the two "send test email" buttons.</p>
+      <ul>
+        <li><strong>Tenant and credential</strong> — the app's own workspace is mapped to a
+          ConsentLayer tenant whose external reference is
+          <code>funnelswift:11db3aeb-a1e0-4ab4-8acf-8caec5b37518</code>. One
+          <code>system_integration</code> credential for source system <code>funnelswift</code>
+          carries the checks; it lives in the FunnelSwift environment
+          (<code>CONSENT_LAYER_URL</code>, <code>CONSENT_LAYER_TOKEN</code>), never in code. Until
+          each workspace gets its own credential, every workspace's checks are recorded under that
+          one mapped tenant.</li>
+        <li><strong>Rollout stage: shadow</strong> — every channel on the ConsentLayer tenant is set
+          to <code>shadow</code> with the approval reference "2027-01-01 shadow-only (David:
+          shadow/read-only first)". There is no switch in FunnelSwift that changes this: the
+          enforcement mode is the ConsentLayer channel setting. What each answer means today:
+          <code>allowed: true</code> sends; <code>allowed: false</code> with
+          <code>must_block: false</code> is logged and the message continues; <code>allowed:
+          false</code> with <code>must_block: true</code> (an opt-out, hard bounce or complaint)
+          STOPS the message even in shadow; a check that cannot be made (service unreachable,
+          timeout, unreadable answer) FAILS CLOSED — the message is withheld and nothing is
+          retried.</li>
+        <li><strong>Where to see it</strong> — the workspace's own answers are on the
+          <strong>Do not mail</strong> screen under "Shared consent checks (shadow)", at
+          <code>GET /api/v1/settings/consent-checks</code>, and as the
+          <code>list_consent_checks</code> MCP tool. Each row records the point (<code>queue</code>
+          or <code>send</code>), the channel and purpose, the outcome (<code>allowed</code> /
+          <code>denied</code> / <code>error</code>), whether it was blocked, and the decision
+          id.</li>
+        <li><strong>Not covered</strong> — a customer's own Private Email mailbox sends through the
+          customer's own mail provider and is the customer's own correspondence, not FunnelSwift
+          mail; it is not checked. Form capture (sign-up, kinetic cards, lead forms) is untouched
+          by the check — the checks run only when a message is queued or sent.</li>
+      </ul>
       <h2 id="my-account">👤 My Account — the operator's own profile</h2>
       <div class="card">
         <h3>What it holds</h3>

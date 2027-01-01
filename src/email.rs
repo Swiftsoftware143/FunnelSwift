@@ -140,6 +140,7 @@ pub enum SendOutcome {
 /// was actually handed over.
 /// Graceful degradation: unconfigured logs a warning and skips (never panics, never
 /// silently uses a server-wide env credential).
+#[allow(clippy::too_many_arguments)]
 async fn dispatch_for_tenant_outcome(
     pool: &PgPool,
     tenant_id: Option<Uuid>,
@@ -148,6 +149,7 @@ async fn dispatch_for_tenant_outcome(
     body: Option<&str>,
     html: Option<&str>,
     reply_to: Option<&str>,
+    template_type: &str,
 ) -> Result<SendOutcome, String> {
     let Some(cfg) = crate::email_provider::resolve(pool, tenant_id).await else {
         tracing::warn!(
@@ -173,6 +175,32 @@ async fn dispatch_for_tenant_outcome(
                 .to_string(),
         );
     };
+
+    // ConsentLayer send-point check (kanban t_d6c7cf6b): asked immediately before the message is
+    // handed to the provider. Shadow stage: `must_block: true` (a suppression) stops the message,
+    // and a check that could not be made stops it too (fail closed); a bare shadow denial is
+    // logged and the send continues.
+    if let Some(reason) = crate::consent_check::gate_email(
+        pool,
+        tenant_id,
+        to,
+        template_type,
+        crate::consent_check::Point::Send,
+    )
+    .await
+    {
+        tracing::info!(
+            to = %to,
+            template = %template_type,
+            reason = %reason,
+            "send withheld — ConsentLayer send-point check"
+        );
+        record_withheld(pool, subject, to, &format!("ConsentLayer: {reason}")).await;
+        return Ok(SendOutcome::Withheld {
+            code: "consent_layer",
+            reason,
+        });
+    }
 
     let outcome =
         crate::email_provider::deliver(&cfg, to, subject, body.unwrap_or(""), html, reply_to).await;
@@ -218,10 +246,41 @@ async fn dispatch_for_tenant(
     subject: &str,
     body: Option<&str>,
     html: Option<&str>,
+    template_type: &str,
 ) -> Result<(), String> {
-    dispatch_for_tenant_outcome(pool, tenant_id, to, subject, body, html, None)
-        .await
-        .map(|_| ())
+    // ConsentLayer queue-point check (kanban t_d6c7cf6b): this wrapper is the entry of every
+    // direct sender that has no queue of its own, so the message is checked here before it is
+    // prepared for the provider and again at the dispatch door (dispatch_for_tenant_outcome).
+    if let Some(reason) = crate::consent_check::gate_email(
+        pool,
+        tenant_id,
+        to,
+        template_type,
+        crate::consent_check::Point::Queue,
+    )
+    .await
+    {
+        tracing::info!(
+            to = %to,
+            template = %template_type,
+            reason = %reason,
+            "send withheld — ConsentLayer queue-point check"
+        );
+        record_withheld(pool, subject, to, &format!("ConsentLayer: {reason}")).await;
+        return Err(format!("withheld by the ConsentLayer check: {reason}"));
+    }
+    dispatch_for_tenant_outcome(
+        pool,
+        tenant_id,
+        to,
+        subject,
+        body,
+        html,
+        None,
+        template_type,
+    )
+    .await
+    .map(|_| ())
 }
 
 /// The operator's view of the LAST transactional send this installation attempted.
@@ -509,6 +568,83 @@ pub async fn send_template_email_for_tenant_outcome(
     vars: &std::collections::HashMap<&str, &str>,
     reply_to: Option<&str>,
 ) -> Result<SendOutcome, String> {
+    send_template_email_for_tenant_inner(
+        pool,
+        tenant_id,
+        aid,
+        to,
+        template_type,
+        vars,
+        reply_to,
+        true,
+    )
+    .await
+}
+
+/// The send for a message whose queue-point check already ran when it was QUEUED (a playbook
+/// step): only the send-point check inside `dispatch_for_tenant_outcome` runs here, so the
+/// message is still checked twice — queue at enrolment, send just before the provider
+/// (kanban t_d6c7cf6b).
+pub async fn send_template_email_for_tenant_at_send_time(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    aid: Uuid,
+    to: &str,
+    template_type: &str,
+    vars: &std::collections::HashMap<&str, &str>,
+    reply_to: Option<&str>,
+) -> Result<SendOutcome, String> {
+    send_template_email_for_tenant_inner(
+        pool,
+        tenant_id,
+        aid,
+        to,
+        template_type,
+        vars,
+        reply_to,
+        false,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_template_email_for_tenant_inner(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    aid: Uuid,
+    to: &str,
+    template_type: &str,
+    vars: &std::collections::HashMap<&str, &str>,
+    reply_to: Option<&str>,
+    queue_checked: bool,
+) -> Result<SendOutcome, String> {
+    // ConsentLayer queue-point check (kanban t_d6c7cf6b): before the message is rendered and
+    // queued for the provider. Shadow stage: only a suppression (must_block) or a check that
+    // could not be made stops it; a bare shadow denial is logged and the message continues.
+    if queue_checked {
+        if let Some(reason) = crate::consent_check::gate_email(
+            pool,
+            Some(tenant_id),
+            to,
+            template_type,
+            crate::consent_check::Point::Queue,
+        )
+        .await
+        {
+            tracing::info!(
+                to = %to,
+                template = %template_type,
+                reason = %reason,
+                "send withheld — ConsentLayer queue-point check"
+            );
+            record_withheld(pool, template_type, to, &format!("ConsentLayer: {reason}")).await;
+            return Ok(SendOutcome::Withheld {
+                code: "consent_layer",
+                reason,
+            });
+        }
+    }
+
     let mail_class = crate::compliance::class_of(template_type);
     let (final_subject, mut final_body, mut final_html) =
         render_template(pool, aid, template_type, vars).await;
@@ -565,6 +701,7 @@ pub async fn send_template_email_for_tenant_outcome(
         final_body.as_deref(),
         final_html.as_deref(),
         reply_to,
+        template_type,
     )
     .await
 }
@@ -588,6 +725,7 @@ pub async fn send_template_email(
         &final_subject,
         final_body.as_deref(),
         final_html.as_deref(),
+        template_type,
     )
     .await
 }
@@ -1098,6 +1236,7 @@ pub async fn send_portfolio_provision_email(
         &subject,
         Some(&text),
         Some(&html),
+        "portfolio_provision",
     )
     .await
 }
@@ -1486,7 +1625,16 @@ pub async fn send_account_closed_operator_alert(
         crate::templates::html_escape(&who),
         crate::templates::html_escape(&cancelled_on),
     );
-    dispatch_for_tenant(pool, None, to, &subject, Some(&text), Some(&html)).await
+    dispatch_for_tenant(
+        pool,
+        None,
+        to,
+        &subject,
+        Some(&text),
+        Some(&html),
+        "account_closed_operator_alert",
+    )
+    .await
 }
 
 /// Is the requester a platform admin? (2026-11-18)
@@ -1648,7 +1796,16 @@ pub async fn send_plan_request_operator_alert(
     };
     let (subject, text, html) =
         plan_request_operator_alert_copy(&workspace, plan_name, requester_email, note, request_id);
-    dispatch_for_tenant(pool, None, to, &subject, Some(&text), Some(&html)).await
+    dispatch_for_tenant(
+        pool,
+        None,
+        to,
+        &subject,
+        Some(&text),
+        Some(&html),
+        "plan_request_operator_alert",
+    )
+    .await
 }
 
 /// Tell the OPERATOR that a new workspace just signed up (2026-11-09).
@@ -1755,7 +1912,16 @@ pub async fn send_signup_operator_alert(
         crate::templates::html_escape(plan_name),
         crate::templates::html_escape(source),
     );
-    dispatch_for_tenant(pool, None, to, &subject, Some(&text), Some(&html)).await
+    dispatch_for_tenant(
+        pool,
+        None,
+        to,
+        &subject,
+        Some(&text),
+        Some(&html),
+        "signup_operator_alert",
+    )
+    .await
 }
 
 /// Tell the OPERATOR that a customer's first password never reached them (2026-11-15).
@@ -1831,7 +1997,16 @@ pub async fn send_undelivered_credential_operator_alert(
         crate::templates::html_escape(&who),
         crate::templates::html_escape(signed_up),
     );
-    dispatch_for_tenant(pool, None, to, &subject, Some(&text), Some(&html)).await?;
+    dispatch_for_tenant(
+        pool,
+        None,
+        to,
+        &subject,
+        Some(&text),
+        Some(&html),
+        "undelivered_credential_operator_alert",
+    )
+    .await?;
     // What the send ACTUALLY did. The withheld arm records its row with a " (withheld)" suffix, so
     // the read-back matches on the user id rather than the exact subject.
     let status: Option<String> = sqlx::query_scalar(
@@ -1929,7 +2104,16 @@ pub async fn send_affiliate_application_alert(
          <a href=\"{}\">{}</a></p>",
         workspace, who, affiliate_email, workspace, source, link, link,
     );
-    dispatch_for_tenant(pool, None, to, &subject, Some(&text), Some(&html)).await
+    dispatch_for_tenant(
+        pool,
+        None,
+        to,
+        &subject,
+        Some(&text),
+        Some(&html),
+        "affiliate_application_alert",
+    )
+    .await
 }
 
 /// Tell the OPERATOR that a customer wrote to support (2026-11-09).
@@ -2026,7 +2210,16 @@ pub async fn send_support_request_operator_alert(
         crate::templates::html_escape(from_email),
         crate::templates::html_escape(message),
     );
-    dispatch_for_tenant(pool, None, to, &subject, Some(&text), Some(&html)).await
+    dispatch_for_tenant(
+        pool,
+        None,
+        to,
+        &subject,
+        Some(&text),
+        Some(&html),
+        "support_request_operator_alert",
+    )
+    .await
 }
 
 /// Tell a workspace owner that a visitor just filled in one of their public funnels (2026-11-01).

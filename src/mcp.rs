@@ -1899,6 +1899,23 @@ fn spec_remove_team_member() -> ToolSpec {
 
 // ── Do Not Mail (the console's suppressions screen) ──────────────────────────────────────────
 
+fn spec_list_consent_checks() -> ToolSpec {
+    ToolSpec::read(
+        "list_consent_checks",
+        "List this workspace's shared-consent-service (ConsentLayer) check answers \
+         (`GET /api/v1/settings/consent-checks`): { checks: [{id, point, channel, purpose, \
+         identifier, template_type, campaign_ref, outcome, allowed, decision_id, code, reason, \
+         enforcement_mode, must_block, blocked, error, created_at}] }, newest first, up to 500. \
+         Each message is checked twice — point `queue` (before queueing) and point `send` \
+         (immediately before sending). Shadow stage: outcome `denied` with must_block false was \
+         logged and the message continued; `blocked: true` means the message was stopped (a \
+         suppression or a check that could not be made). Read-only; addresses are personal data.",
+    )
+    .title("Consent checks")
+    .min_role(Role::ReadOnly)
+    .schema(json!({ "type": "object", "properties": {}, "additionalProperties": false }))
+}
+
 fn spec_list_suppressions() -> ToolSpec {
     ToolSpec::read(
         "list_suppressions",
@@ -4181,6 +4198,21 @@ pub fn registry(state: AppState) -> Registry {
     };
 
     let st = state.clone();
+    let list_consent_checks = move |ctx: mcp_door::Ctx, args: Value| -> mcp_door::tool::BoxFut {
+        let st = st.clone();
+        Box::pin(async move {
+            refuse_unknown_args(
+                "list_consent_checks",
+                &args,
+                &spec_list_consent_checks().input_schema,
+            )?;
+            let actor = key_actor(&st, &ctx).await?;
+            let resp = crate::consent_check::list_checks(actor.auth, State(st.clone())).await;
+            response_json(resp).await
+        })
+    };
+
+    let st = state.clone();
     let list_suppressions = move |ctx: mcp_door::Ctx, args: Value| -> mcp_door::tool::BoxFut {
         let st = st.clone();
         Box::pin(async move {
@@ -4600,6 +4632,7 @@ pub fn registry(state: AppState) -> Registry {
         .with_fn(spec_invite_team_member(), invite_team_member)
         .with_fn(spec_update_team_member(), update_team_member)
         .with_fn(spec_remove_team_member(), remove_team_member)
+        .with_fn(spec_list_consent_checks(), list_consent_checks)
         .with_fn(spec_list_suppressions(), list_suppressions)
         .with_fn(spec_add_suppression(), add_suppression)
         .with_fn(spec_remove_suppression(), remove_suppression)
@@ -4617,7 +4650,7 @@ pub fn registry(state: AppState) -> Registry {
 
 /// The tool names, in registration order. The console's MCP screen must print exactly these, and
 /// `src/mcp_guard.rs` fails the build's tests when the two drift.
-pub const TOOL_NAMES: [&str; 71] = [
+pub const TOOL_NAMES: [&str; 72] = [
     "list_funnels",
     "list_pages",
     "get_page",
@@ -4677,6 +4710,7 @@ pub const TOOL_NAMES: [&str; 71] = [
     "invite_team_member",
     "update_team_member",
     "remove_team_member",
+    "list_consent_checks",
     "list_suppressions",
     "add_suppression",
     "remove_suppression",

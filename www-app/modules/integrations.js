@@ -770,6 +770,7 @@ var MCP_SPECS=[
   ["invite_team_member","add a teammate — their password is minted and emailed"],
   ["update_team_member","change a teammate's role; their open sessions end"],
   ["remove_team_member","take a teammate's access away — a deactivation, not a delete"],
+  ["list_consent_checks","shared consent service check answers — queue and send points, allowed or stopped"],
   ["list_suppressions","the do-not-mail list — who asked to stop receiving mail"],
   ["add_suppression","record a do-not-mail entry for an address"],
   ["remove_suppression","undo one do-not-mail entry"],

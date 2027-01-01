@@ -485,6 +485,43 @@ async fn enrol(
     event_row_id: Uuid,
     variant: Option<&str>,
 ) -> AppResult<bool> {
+    // ConsentLayer queue-point check (kanban t_d6c7cf6b): ask BEFORE any send step is queued, so
+    // a hard suppression (must_block) or a check that could not be made (fail closed) never
+    // creates the step at all. A shadow denial is logged and the step is queued as usual. The
+    // HTTP call happens before the transaction opens — no lock is held across the round trip.
+    let mut blocked_steps: Vec<usize> = Vec::new();
+    for s in &parsed.sends {
+        let (kind, ident) = match s.channel.as_str() {
+            "email" => (
+                "email",
+                subject.get("email").and_then(Value::as_str).map(str::trim),
+            ),
+            "sms" => (
+                "phone",
+                subject.get("phone").and_then(Value::as_str).map(str::trim),
+            ),
+            _ => continue,
+        };
+        let Some(ident) = ident.filter(|v| !v.is_empty()) else {
+            continue;
+        };
+        let key = crate::consent_check::correlation_key(tenant, &s.template, ident);
+        let req = crate::consent_check::CheckRequest {
+            tenant_id: tenant,
+            channel: &s.channel,
+            purpose: crate::consent_check::purpose_for_template(&s.template),
+            identifier_kind: kind,
+            identifier: ident,
+            template_type: Some(&s.template),
+            campaign_ref: Some(&parsed.name),
+            correlation_key: &key,
+            point: crate::consent_check::Point::Queue,
+        };
+        if crate::consent_check::gate(pool, &req).await.is_some() {
+            blocked_steps.push(s.index);
+        }
+    }
+
     let mut tx = pool.begin().await?;
     let run_id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO playbook_runs
@@ -509,6 +546,11 @@ async fn enrol(
     };
 
     for s in &parsed.sends {
+        // The queue-point consent check stopped this step (must_block or fail closed): it is
+        // never queued, and the decision is already in consent_check_log.
+        if blocked_steps.contains(&s.index) {
+            continue;
+        }
         let step_variant = s.variant.clone().or_else(|| variant.map(str::to_string));
         sqlx::query(
             "INSERT INTO playbook_steps

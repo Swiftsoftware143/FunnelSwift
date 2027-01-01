@@ -34,6 +34,7 @@ mod commission_cap;
 // Email compliance: the do-not-mail list + the public one-click opt-out (kanban B214).
 mod compliance;
 mod compliance_events;
+mod consent_check;
 mod coreswift;
 mod credential_watch;
 mod db;
