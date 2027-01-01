@@ -13,6 +13,9 @@ Your workspace's home screen. It shows today's leads and activity at a glance.
 - **Add lead** — manual entry with name, email, phone, company, source and tags.
 - **Edit lead** — change fields, add optional fields, update tags.
 - **Lead stages** — New → Contacted → Qualified → Converted → Lost (see *Lead Stages* below).
+- **Spam view** — press **Spam** beside the search box to see submissions held as spam (two or more links, a throwaway inbox, or repeated text). Held entries are saved there instead of your leads, never alert you, never fire a webhook and never sync to CoreSwift. Delete the ones you don't want from that view.
+
+**Form protection** — every public form (Kinetic card forms, funnel pages, web-to-lead snippets and the contact form) carries a hidden trap field and a submit timer: a form filled by a script is answered with the normal thank-you and never stored. Each connection may send five form submissions an hour. Card and funnel pages on funnelswift.net or kntcrd.com also show a small Cloudflare human check.
 
 ### Analytics
 

@@ -46,6 +46,8 @@ The workspace's suppression list (`GET/POST /api/v1/settings/suppressions`).
 
 Leads land from manual entry, card forms, web-to-lead, CSV import and CoreSwift sync. Lead stages are the workspace's own New → Contacted → Qualified → Converted → Lost. To work a tenant's leads as the operator, open that account and impersonate it (see **Accounts → Login As** below).
 
+**Spam view and bot protection.** Public forms are guarded automatically — a hidden trap field, a submit timer (a form filled in under three seconds is ignored), five submissions an hour per connection, and Cloudflare Turnstile on funnelswift.net, app.funnelswift.net, kntcrd.com and swiftsoftware.net. A submission scored as spam is stored flagged and appears on the Leads screen under **Spam**; it never alerts the owner, never fires a webhook, never shows in Recent Activity and never syncs to CoreSwift. The Turnstile keys are the `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` environment variables.
+
 ### Tags
 
 The workspace's own tags. Regular tags are tenant-scoped; the shared, admin-owned ones are **System Tags** (see **SUPER ADMIN → System Tags**).
