@@ -70,6 +70,14 @@ Your capture funnels.
 
 Kinetic cards are your digital business cards, bio-links, landing pages and micro pages.
 
+**Kinetic 2 editor (templates).** The sidebar's **Kinetic 2 editor** (under Kinetic Cards) builds a card from a template instead of from layout blocks.
+
+- **Start from a template** — pick a card type (Business Card, Bio Link, Micro Page, Starter, Blank Canvas, Events, Forms & Booking, Offers & Reviews), pick a template and give the card a name. The editor opens with a live preview beside it, drawn by the same renderer your visitors see.
+- **Edit** — Heading (name, job title, company, one line, about, photo), Main button (label, kind, address), Look (theme, one brand colour, another template of the same card type) and Sections (click a row to edit it, arrows or drag to move it, × to remove it, "+ Add a button or section" to add from the picker: call, text, email, website, booking, a reward, another card and more).
+- **Save, draft, publish** — Save checks the card and puts it live at `kntcrd.com/YOUR-USERNAME/YOUR-CARD-SLUG`; Save draft keeps work without changing the live card; Publish sends the draft live; Change address sets the slug. A card that fails a check is not saved and lists its problems.
+- **Card data (JSON)** — every field of the card as data (block content included) with Apply JSON.
+- Classic layout-block cards on **My Cards** keep their own editor; a Kinetic 2 card has no Blocks tab.
+
 **Custom code (header / footer / body).** On a paid plan, you can drop your own code into each card — a chatbot, an accessibility (ADA) widget, or any other HTML or JavaScript embed.
 
 - **Three slots per card** — open a card and choose the **Custom code** tab, then paste into **Header code**, **Body code** and **Footer code**. Header and footer sit at the top and bottom of the card; body code sits around your content. The card's own content stays exactly as it is — custom code is added around it, never in place of it.

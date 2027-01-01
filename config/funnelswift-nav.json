@@ -7,7 +7,8 @@
       { "id": "inbox", "label": "Inbox", "href": "/app/inbox", "icon": "inbox", "badge": "inbox_unread" } ] },
     { "id": "kinetic", "label": "Kinetic Cards", "items": [
       { "id": "new-card", "label": "Create card", "href": "/app/create", "icon": "plus", "style": "button" },
-      { "id": "cards", "label": "My Cards", "href": "/app/cards", "icon": "card" } ] },
+      { "id": "cards", "label": "My Cards", "href": "/app/cards", "icon": "card" },
+      { "id": "kinetic2", "label": "Kinetic 2 editor", "href": "/app/kinetic2", "icon": "layers" } ] },
     { "id": "capture", "label": "Lead Capture", "items": [
       { "id": "pages", "label": "Landing Pages", "href": "/app/pages", "icon": "layers" },
       { "id": "funnels", "label": "Funnels", "href": "/app/funnels", "icon": "funnel" },

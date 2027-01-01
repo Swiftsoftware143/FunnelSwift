@@ -1698,6 +1698,14 @@ pub fn create_router(
             "/api/v1/kinetic/cards",
             get(kinetic_handler::list_cards).post(kinetic_handler::create_card),
         )
+        // Kinetic 2 (crates/kinetic-cards) card creation from a catalogue template: the console's
+        // Kinetic 2 template picker calls this (body: template + title). The rest of the v2
+        // editor API (PUT /api/kinetic/cards/:id/content, draft, publish, slug) is merged from
+        // the crate at the end of this router (crate::kinetic_v2::router).
+        .route(
+            "/api/kinetic/cards",
+            post(crate::kinetic_v2::create_v2_card),
+        )
         // The card editor's block preview: the SAME renderer the public page uses, on the editor's
         // unsaved blocks (kanban t_114b706b). Authenticated — it sits in this group.
         .route(

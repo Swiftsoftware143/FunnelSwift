@@ -852,7 +852,11 @@ mod tests {
             // 2027-01-01 (kanban t_d6c7cf6b, ConsentLayer sender checks): +1 mounted API route,
             // PRIVATE — `GET /api/v1/settings/consent-checks` (the workspace's own shadow check
             // log, read on the Do not mail screen). Session-scoped like the do-not-mail list.
-            (335, 335, 301, 34, 3, 264, 34),
+            // 2027-01-01 (kanban t_c491ba07, Kinetic 2 template editor): +1 mounted API route,
+            // PRIVATE — `POST /api/kinetic/cards` (create a Kinetic 2 card from a catalogue
+            // template; the console's template picker on /app#kinetic2 calls it). Session/API-key
+            // scoped: the handler reads the same editor the crate's own /api/kinetic routes do.
+            (336, 336, 302, 34, 3, 265, 34),
             "the census in the module docs no longer matches the router"
         );
     }

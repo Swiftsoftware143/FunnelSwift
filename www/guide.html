@@ -187,6 +187,7 @@
       <a href="#kinetic-overview" class="section-title" onclick="closeMobile()">Kinetic Cards</a>
       <a href="#kinetic-overview" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🃏</span> Overview</a>
       <a href="#kinetic-templates" class="nav-item" onclick="closeMobile()"><span class="nav-icon">📐</span> Templates</a>
+      <a href="#kinetic2" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🧩</span> Kinetic 2 editor</a>
       <a href="#kinetic-motion" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🎞️</span> Motion</a>
       <a href="#share-preview" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🖼️</span> Share preview</a>
       <a href="#kinetic-minifunnel" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🎯</span> Micro Page</a>
@@ -419,6 +420,18 @@
         <li><strong>Set Your Slug</strong><p>Give your card a unique slug (e.g. "my-link"). It is served at <code>https://kntcrd.com/YOUR-USERNAME/my-link</code> (your username is claimed at signup and can be changed under Your username &amp; link).</p></li>
         <li><strong>Save &amp; Share</strong><p>Save the card. Share the URL, print a QR code, or embed it anywhere. The card is live immediately.</p></li>
       </ol>
+
+      <h3 id="kinetic2">Kinetic 2 editor &mdash; build a card from a template</h3>
+      <p><strong>Kinetic 2 editor</strong> is the second card builder, in the sidebar under <strong>Kinetic Cards</strong>. A Kinetic 2 card starts from a template: choose a card type (Business Card, Bio Link, Micro Page, Starter, Blank Canvas, Events, Forms &amp; Booking, Offers &amp; Reviews), pick one of the templates, give the card a name, and the editor opens with a live preview beside it. The preview is drawn by the same renderer your visitors see, so it updates as you type.</p>
+      <ul>
+        <li><strong>Heading</strong> &mdash; name, job title, company, one line, an about paragraph, and a photo (paste a URL or upload one; it is cropped square).</li>
+        <li><strong>Main button</strong> &mdash; the label, what it does (web link, call, text, WhatsApp, email, booking, form, download, an app store, another of your cards, a calendar file or an IncentiveSwift reward) and its address.</li>
+        <li><strong>Look</strong> &mdash; the theme, one brand colour, and another template of the same card type.</li>
+        <li><strong>Sections</strong> &mdash; the order of the card, top to bottom. Click a row to change it, use the arrows (or drag) to move it, <strong>&times;</strong> removes it, and <strong>+ Add a button or section</strong> opens the picker (call, text, email, website, booking, a reward, another card and more).</li>
+        <li><strong>Card data (JSON)</strong> &mdash; every field of the card as data, block content included, with <strong>Apply JSON</strong> and <strong>Reload from card</strong>.</li>
+      </ul>
+      <p><strong>Save</strong> checks the card and puts it live at <code>kntcrd.com/YOUR-USERNAME/YOUR-CARD-SLUG</code> &mdash; <strong>Change address</strong> sets the card's own slug. <strong>Save draft</strong> keeps the work without changing the live card, and <strong>Publish</strong> sends the draft live. A card that fails a check is not saved: the problems are listed above the editor, each with the field it belongs to.</p>
+      <p>Classic cards built from layout blocks on <strong>My Cards</strong> still work and keep their own editor &mdash; the two builders sit side by side. A Kinetic 2 card is laid out by its template, so it has no Blocks tab: its block content comes from the template and from the Card data (JSON) panel.</p>
 
       <h3 id="share-preview">Share image &amp; link previews</h3>
       <p>When someone pastes your card link into Facebook, X, iMessage, WhatsApp, LinkedIn or a text message, the app shows a small preview: a picture, a title and a line of text. The picture comes from the first thing your card has, in this order:</p>

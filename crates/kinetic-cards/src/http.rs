@@ -377,7 +377,7 @@ impl<H: KineticHost> Kinetic<H> {
         }
     }
 
-    async fn ctx_for(&self, e: &Editor, this_card: Option<&str>) -> Ctx {
+    pub async fn ctx_for(&self, e: &Editor, this_card: Option<&str>) -> Ctx {
         Ctx {
             premium_themes: e.premium_themes,
             default_calling_code: e.calling_code.clone(),

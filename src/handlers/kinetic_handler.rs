@@ -817,7 +817,7 @@ pub async fn list_cards(
         .parse()
         .map_err(|_| AppError::BadRequest("Invalid tenant".into()))?;
     let rows = sqlx::query(
-        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, cookie_banner_enabled, cookie_banner_privacy_url, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, header_code, footer_code, body_code, reward_campaign_slug, reward_campaign_name, created_at, updated_at, ada_toolbar, ada_badge, ada_scan, glow_a, glow_b, button_2_color, border_color, panel_opacity, shadow, ignore_palette FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
+        "SELECT id, tenant_id, user_id, title, slug, bio, bg_color, accent_color, text_color, button_bg_color, button_text_color, scheme, base_color, gradient_type, gradient_from, gradient_to, pattern, motion, template_type, tagline, meta_description, seo_title, seo_description, seo_image, seo_noindex, seo_keywords, avatar_url, layout_blocks, theme, video_provider, video_id, is_active, consent_required, age_gate_type, age_gate_message, consent_decline_redirect, cookie_banner_enabled, cookie_banner_privacy_url, linkedin_url, twitter_url, instagram_url, tiktok_url, youtube_url, facebook_url, header_code, footer_code, body_code, reward_campaign_slug, reward_campaign_name, created_at, updated_at, ada_toolbar, ada_badge, ada_scan, glow_a, glow_b, button_2_color, border_color, panel_opacity, shadow, ignore_palette, layout_version FROM kinetic_cards WHERE tenant_id = $1 ORDER BY created_at DESC"
     ).bind(tenant_id).fetch_all(&state.pool).await?;
     use sqlx::Row;
     // The username model (David, 2026-12-30): every card's public address is
@@ -918,6 +918,11 @@ pub async fn list_cards(
         "panel_opacity": r.try_get::<Option<i16>, _>("panel_opacity").unwrap_or(None),
         "shadow": r.try_get::<Option<i16>, _>("shadow").unwrap_or(None),
         "ignore_palette": r.try_get::<Option<bool>, _>("ignore_palette").unwrap_or(None).unwrap_or(false),
+        // Kinetic 2 (kanban t_c491ba07): which generation this card is. `layout_version >= 2`
+        // means it carries `content_v2` and is edited on the Kinetic 2 template editor screen
+        // (/app#kinetic2); 1 means the classic layout_blocks card on My Cards.
+        "layout_version": r.try_get::<Option<i16>, _>("layout_version").unwrap_or(None).unwrap_or(1),
+        "is_v2": r.try_get::<Option<i16>, _>("layout_version").unwrap_or(None).unwrap_or(1) >= 2,
         "created_at": r
             .try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")
             .map(|t| t.to_rfc3339())
@@ -940,7 +945,7 @@ pub async fn list_cards(
 /// verbatim, leaving the page reachable only by a percent-encoded URL). ONE normaliser, applied by
 /// BOTH the create and the update arm, so an address is never stored in a shape the route cannot
 /// serve.
-fn normalise_card_slug(raw: &str) -> String {
+pub(crate) fn normalise_card_slug(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
         let c = ch.to_ascii_lowercase();

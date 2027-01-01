@@ -55,6 +55,12 @@ fn config() -> Config {
         public_origin: None,
         incentive_signup_url: "https://app.incentiveswift.com/signup.html".to_string(),
         integration_center_url: "/integrations".to_string(),
+        // The crate's editor assets (kinetic-editor.js/.css, kinetic-preview.js/.wasm, kinetic.css/js)
+        // are served from the API surface, not /k/_kc: the console runs on app.funnelswift.net,
+        // where nginx redirects every /k/* address to kntcrd.com (kanban t_c491ba07). /api/kinetic
+        // is proxied to this service on both hosts, so the Kinetic 2 editor loads the crate's own
+        // assets same-origin.
+        assets_base: "/api/kinetic/assets".to_string(),
         ..Default::default()
     }
 }
@@ -70,6 +76,221 @@ pub fn router(state: AppState) -> axum::Router {
     let k = Kinetic::new(host, config());
     let _ = KINETIC.set(k.clone());
     editor_router(k.clone()).with_state(k)
+}
+
+// ── Create a Kinetic 2 card from a catalogue template ──────────────────────────────────────────
+
+/// The `kinetic_cards.template_type` value written for a Kinetic 2 card, in the canonical
+/// underscore space of `src/card_types.rs` (the classic card's type, kept for the list, the badge
+/// and the plan gate; the v2 card itself renders from `content_v2` and its own `template`).
+fn v2_template_type(
+    t: kinetic_cards::catalog::CardType,
+    layout: kinetic_cards::catalog::Layout,
+) -> &'static str {
+    use kinetic_cards::catalog::{CardType, Layout};
+    match t {
+        CardType::BusinessCard => "business_card",
+        CardType::BioLink => "bio_link",
+        CardType::MicroPage => crate::card_types::MICRO_PAGE,
+        CardType::Starter | CardType::BlankCanvas => match layout {
+            Layout::BusinessCard => "business_card",
+            Layout::BioLink => "bio_link",
+            Layout::MicroPage | Layout::Offer => crate::card_types::MICRO_PAGE,
+            Layout::FormPage => "default",
+        },
+        CardType::Events | CardType::FormsBooking | CardType::OffersReviews => "default",
+    }
+}
+
+/// `POST /api/kinetic/cards` — the console's Kinetic 2 template picker (kanban t_c491ba07).
+///
+/// Body: `{ "template": "<catalogue id>", "title"?: "...", "slug"?: "..." }`. A brand-new
+/// `kinetic_cards` row is written at `layout_version = 2` with the template's own sample content
+/// (the posted title replaces the sample's `header.name`), checked by the crate's validator — the
+/// same check `PUT /api/kinetic/cards/{id}/content` runs — so the card renders on its public link
+/// as soon as the workspace has a username. The plan's `max_cards` limit and the micro-page flag
+/// gate it exactly as the classic create does. The template picker and the editor screens that
+/// call this live in `www-app/modules/kinetic2.js` (`/app#kinetic2`).
+pub async fn create_v2_card(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Response, crate::error::AppError> {
+    use crate::error::AppError;
+    let host = Cards {
+        state: state.clone(),
+    };
+    let editor = <Cards as kinetic_cards::http::KineticHost>::editor(&host, &headers)
+        .await
+        .ok_or_else(|| AppError::Auth("Sign in first".into()))?;
+    let tenant = tenant_of_user(&state.pool, &editor.user_id)
+        .await
+        .map_err(|_| AppError::Auth("Sign in first".into()))?;
+
+    let template_id = body
+        .get("template")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let Some(tpl) = kinetic_cards::catalog::template(template_id) else {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({
+                "ok": false,
+                "problems": [{ "path": "template", "code": "unknown_template", "message": "Pick a template from the card library." }]
+            })),
+        )
+            .into_response());
+    };
+
+    // Start from the template's own sample; the posted title becomes the card's name.
+    let mut content_val =
+        serde_json::to_value(&tpl.sample).map_err(|e| AppError::Internal(e.to_string()))?;
+    let posted_title: String = body
+        .get("title")
+        .and_then(|v| v.as_str())
+        .map(|s| s.chars().filter(|c| !c.is_control()).collect::<String>())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    if !posted_title.is_empty() {
+        content_val["header"]["name"] = Value::String(posted_title);
+    }
+    let title: String = content_val["header"]["name"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if title.is_empty() {
+        return Err(AppError::BadRequest("A card needs a title.".into()));
+    }
+
+    // Same two gates as `handlers::kinetic_handler::create_card`: the card count limit and the
+    // plan flag a Micro Page needs.
+    let stored_type = v2_template_type(tpl.card_type, tpl.layout);
+    if stored_type == crate::card_types::MICRO_PAGE {
+        crate::features::enforce_feature_flag(&state, tenant, "has_mini_funnels", "Micro Pages")
+            .await?;
+    }
+    crate::features::enforce_feature_limit(&state, tenant, "max_cards", "Cards").await?;
+
+    // The crate's own checker — the same one PUT content runs — before a row is written.
+    let ctx = kinetic().ctx_for(&editor, None).await;
+    let checked = match kinetic_cards::validate::validate_json(&content_val, &ctx) {
+        Ok(ok) => ok,
+        Err(problems) => {
+            return Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({ "ok": false, "problems": problems })),
+            )
+                .into_response())
+        }
+    };
+    let content_json =
+        serde_json::to_value(&checked.content).map_err(|e| AppError::Internal(e.to_string()))?;
+
+    // Address: the posted slug, else the title, normalised the same way the classic create does.
+    let id = Uuid::new_v4();
+    let user_uuid =
+        Uuid::parse_str(&editor.user_id).map_err(|_| AppError::Auth("Sign in first".into()))?;
+    let id8: String = id.simple().to_string().chars().take(8).collect();
+    let requested = body
+        .get("slug")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| title.clone());
+    let base = crate::handlers::kinetic_handler::normalise_card_slug(&requested);
+    let base = if base.len() < 3 {
+        format!("card-{id8}")
+    } else {
+        base.chars()
+            .take(41)
+            .collect::<String>()
+            .trim_end_matches('-')
+            .to_string()
+    };
+    let mut slug = base.clone();
+    for attempt in 2..=25u32 {
+        let taken: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM kinetic_cards WHERE tenant_id = $1 AND slug = $2")
+                .bind(tenant)
+                .bind(&slug)
+                .fetch_optional(&state.pool)
+                .await?;
+        if taken.is_none() {
+            break;
+        }
+        let stem: String = base.chars().take(41).collect();
+        let stem = stem.trim_end_matches('-');
+        slug = format!(
+            "{stem}-{}",
+            if attempt == 25 {
+                id8.as_str().to_string()
+            } else {
+                attempt.to_string()
+            }
+        )
+        .chars()
+        .take(50)
+        .collect();
+    }
+
+    // A workspace with a username publishes at once; without one the classic create keeps the
+    // card inactive too (it has no address to be reachable at).
+    let username = crate::handlers::kinetic_handler::live_subdomain(&state, tenant).await;
+    let publish_ready = username.is_some();
+    let inserted = sqlx::query(
+        "INSERT INTO kinetic_cards (id, tenant_id, user_id, title, slug, template_type, content_v2, layout_version, is_active) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 2, $8)",
+    )
+    .bind(id)
+    .bind(tenant)
+    .bind(user_uuid)
+    .bind(&title)
+    .bind(&slug)
+    .bind(stored_type)
+    .bind(&content_json)
+    .bind(publish_ready)
+    .execute(&state.pool)
+    .await;
+    if let Err(e) = inserted {
+        if let sqlx::Error::Database(db) = &e {
+            if db.code().as_deref() == Some("23505") {
+                return Ok((
+                    StatusCode::CONFLICT,
+                    Json(serde_json::json!({
+                        "ok": false,
+                        "problems": [{ "path": "slug", "code": "slug_taken", "message": "That address is already used in this workspace. Pick another." }]
+                    })),
+                )
+                    .into_response());
+            }
+        }
+        return Err(e.into());
+    }
+
+    let url = match (&username, publish_ready) {
+        (Some(u), true) => format!("https://kntcrd.com/{u}/{slug}"),
+        _ => String::new(),
+    };
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({
+            "ok": true,
+            "id": id.to_string(),
+            "slug": slug,
+            "url": url,
+            "title": title,
+            "template": tpl.id,
+            "layout_version": 2,
+            "published": publish_ready,
+            "notice": if publish_ready { Value::Null } else {
+                Value::String("Choose your username (Your username & link) to publish this card on kntcrd.com.".into())
+            },
+            "warnings": checked.warnings,
+        })),
+    )
+        .into_response())
 }
 
 // ── Session decode ────────────────────────────────────────────────────────────────────────────
@@ -265,18 +486,30 @@ impl KineticHost for Cards {
         let uid = editor.user_id.clone();
         let card_id = card_id.to_string();
         let content = serde_json::to_value(content).unwrap_or(Value::Null);
+        let title: String = content
+            .get("header")
+            .and_then(|h| h.get("name"))
+            .and_then(|n| n.as_str())
+            .unwrap_or("")
+            .chars()
+            .take(100)
+            .collect();
         let links = serde_json::to_value(links_to).unwrap_or_else(|_| Value::Array(vec![]));
         async move {
             let tenant = tenant_of_user(&pool, &uid).await?;
             let id = Uuid::parse_str(&card_id).map_err(|_| "invalid card id".to_string())?;
+            // `title` mirrors the saved header name so the console lists (GET /api/v1/kinetic/cards,
+            // the admin table) read the same name the card shows.
             let res = sqlx::query(
                 "UPDATE kinetic_cards SET content_v2 = $1, links_to = $2, layout_version = 2, \
-                 updated_at = now() WHERE id = $3 AND tenant_id = $4",
+                 title = COALESCE(NULLIF($5, ''), title), updated_at = now() \
+                 WHERE id = $3 AND tenant_id = $4",
             )
             .bind(content)
             .bind(links)
             .bind(id)
             .bind(tenant)
+            .bind(&title)
             .execute(&pool)
             .await
             .map_err(|e| e.to_string())?;
