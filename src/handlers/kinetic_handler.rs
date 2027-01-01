@@ -2183,6 +2183,7 @@ pub async fn preview_blocks(
             card_name: "",
             card_avatar: "",
             company: "",
+            turnstile_widget: "",
         },
     );
     Ok(Json(json!({
@@ -4314,6 +4315,17 @@ async fn render_card_inner(
             slug
         )
     };
+    // TURNSTILE (kanban t_567b4c37): a FIRST-PARTY legacy card page (funnelswift.net,
+    // app.funnelswift.net, kntcrd.com, swiftsoftware.net) carries the Turnstile widget INSIDE its
+    // lead form, so the widget's hidden `cf-turnstile-response` input is posted with the form and
+    // the card script sends it as `turnstile_token` (`kinetic_v2::lead_route` verifies it). A
+    // custom-domain card is not on the sitekey's domain list, so it renders NO widget and relies
+    // on the honeypot, the submit timer and the per-IP limit.
+    let turnstile_widget = if crate::form_guard::host_is_first_party(&host) {
+        crate::form_guard::turnstile_widget_html()
+    } else {
+        String::new()
+    };
     let blocks = crate::card_blocks::render(
         &layout_blocks,
         &card_buttons,
@@ -4325,6 +4337,7 @@ async fn render_card_inner(
             card_name: &card_name,
             card_avatar: avatar_raw.as_deref().unwrap_or(""),
             company: &card_company,
+            turnstile_widget: &turnstile_widget,
             // The "Save contact" button downloads from the page's OWN address, exactly as the lead
             // form posts to it (nested card addresses keep their own sub-paths).
             vcard_href: &format!("{public_base}/vcard"),

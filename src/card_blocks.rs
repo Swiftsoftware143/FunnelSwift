@@ -103,6 +103,10 @@ pub struct BlockOptions<'a> {
     /// The company name, read from the avatar block's catchphrase (the caption dropped from under
     /// the circle) so the role line can carry "Title · Company" instead (David, 2026-12-28).
     pub company: &'a str,
+    /// The Turnstile widget markup (kanban t_567b4c37) for a first-party page, placed INSIDE the
+    /// lead form so the widget's hidden `cf-turnstile-response` input is posted with it. EMPTY on
+    /// a custom-domain card, a host that is not the sitekey's, or when no sitekey is configured.
+    pub turnstile_widget: &'a str,
 }
 
 /// The sentence a refused write gets, verbatim (David, 2026-12-11). The editor shows the API's own
@@ -382,15 +386,13 @@ fn lead_fields(block: &Value) -> Vec<Value> {
     }
 }
 
-fn lead_form_html(
-    block: &Value,
-    action: &str,
-    index: usize,
-    business_card: bool,
-    accent: &str,
-    bg: &str,
-    text: &str,
-) -> String {
+fn lead_form_html(block: &Value, opts: &BlockOptions<'_>, index: usize) -> String {
+    let action = opts.lead_action;
+    let business_card = opts.business_card;
+    let accent = opts.accent;
+    let bg = opts.bg;
+    let text = opts.text;
+    let turnstile_widget = opts.turnstile_widget;
     let title = esc(s(block, "form_title"));
     let submit_label = match s(block, "button_text").or_else(|| s(block, "button")) {
         Some(b) => b.to_string(),
@@ -490,7 +492,7 @@ fn lead_form_html(
         "<form class=\"kblock kform\" id=\"kc-lead-form-{index}\" {FORM_ATTR}=\"{}\" \
          action=\"{}\" method=\"post\" novalidate>\
          {trap}{timer}<h3 class=\"kform-title\">{title}</h3>{fields_html}{consent}\
-         <button type=\"submit\" class=\"kbtn\">{submit_label}</button>\
+         {turnstile_widget}<button type=\"submit\" class=\"kbtn\">{submit_label}</button>\
          <p class=\"kform-msg\" data-kc-msg role=\"status\" aria-live=\"polite\"></p></form>",
         html_escape(action),
         html_escape(action),
@@ -3106,15 +3108,7 @@ fn single_block(block: &Value, opts: &BlockOptions<'_>, form_index: &mut usize) 
         "features" | "feature_grid" => features_html(block),
         "lead_form" | "form" => {
             *form_index += 1;
-            lead_form_html(
-                block,
-                opts.lead_action,
-                *form_index,
-                opts.business_card,
-                opts.accent,
-                opts.bg,
-                opts.text,
-            )
+            lead_form_html(block, opts, *form_index)
         }
         "business_card" => business_card_html(block, opts),
         "bio_link" | "bio" | "links" => bio_link_html(block),
@@ -3261,7 +3255,7 @@ display:flex;flex-direction:column;gap:20px;text-align:left}}\
 /// `201` → the response's own message as the confirmation, anything else → its `error` text.
 fn form_script() -> String {
     format!(
-        "\n<script>\n(function(){{var F=document.querySelectorAll('form[{FORM_ATTR}]');if(!F.length)return;function bind(f){{var m=f.querySelector('[data-kc-msg]');var b=f.querySelector('button[type=submit]');var lbl=b?b.textContent:'';var ts=f.querySelector('[name=form_ts]');if(ts&&!ts.value)ts.value=String(Date.now());function say(t,k){{if(!m)return;m.textContent=t;m.className='kform-msg '+(k?'kok':'kerr');}}f.addEventListener('submit',function(e){{e.preventDefault();var d={{}},q=new URLSearchParams(location.search);new FormData(f).forEach(function(v,k){{d[k]=(typeof v==='string')?v:'';}});['utm_source','utm_medium','utm_campaign'].forEach(function(k){{var v=q.get(k);if(v)d[k]=v;}});if(document.referrer)d.referrer_url=document.referrer;if(b){{b.disabled=true;b.textContent='Sending...';}}function done(){{if(b){{b.disabled=false;b.textContent=lbl;}}}}fetch(f.getAttribute('{FORM_ATTR}'),{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(d)}}).then(function(r){{return r.text().then(function(t){{var j={{}};try{{j=JSON.parse(t);}}catch(_){{}}if(r.status===201){{say((j&&j.message)?('\\u2713 '+j.message):'\\u2713 Sent',1);f.reset();}}else{{say((j&&j.error)?j.error:('Request failed ('+r.status+')'),0);}}done();}});}}).catch(function(){{say('Network error. Please try again.',0);done();}});}});}}for(var i=0;i<F.length;i++)bind(F[i]);}})();\n</script>"
+        "\n<script>\n(function(){{var F=document.querySelectorAll('form[{FORM_ATTR}]');if(!F.length)return;function bind(f){{var m=f.querySelector('[data-kc-msg]');var b=f.querySelector('button[type=submit]');var lbl=b?b.textContent:'';var ts=f.querySelector('[name=form_ts]');if(ts&&!ts.value)ts.value=String(Date.now());function say(t,k){{if(!m)return;m.textContent=t;m.className='kform-msg '+(k?'kok':'kerr');}}f.addEventListener('submit',function(e){{e.preventDefault();var d={{}},q=new URLSearchParams(location.search);new FormData(f).forEach(function(v,k){{d[k]=(typeof v==='string')?v:'';}});var tt=f.querySelector('input[name=\"cf-turnstile-response\"]');if(tt&&tt.value){{d.turnstile_token=tt.value;}}delete d['cf-turnstile-response'];['utm_source','utm_medium','utm_campaign'].forEach(function(k){{var v=q.get(k);if(v)d[k]=v;}});if(document.referrer)d.referrer_url=document.referrer;if(b){{b.disabled=true;b.textContent='Sending...';}}function done(){{if(b){{b.disabled=false;b.textContent=lbl;}}}}fetch(f.getAttribute('{FORM_ATTR}'),{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(d)}}).then(function(r){{return r.text().then(function(t){{var j={{}};try{{j=JSON.parse(t);}}catch(_){{}}if(r.status===201){{say((j&&j.message)?('\\u2713 '+j.message):'\\u2713 Sent',1);f.reset();}}else{{say((j&&j.error)?j.error:('Request failed ('+r.status+')'),0);}}done();}});}}).catch(function(){{say('Network error. Please try again.',0);done();}});}});}}for(var i=0;i<F.length;i++)bind(F[i]);}})();\n</script>"
     )
 }
 
@@ -3415,6 +3409,7 @@ mod tests {
             card_name: "",
             card_avatar: "",
             company: "",
+            turnstile_widget: "",
         }
     }
 
@@ -3851,6 +3846,45 @@ mod tests {
         assert!(f.css.starts_with(".kblocks{"));
         assert!(f.css.ends_with('\n'));
     }
+
+    /// kanban t_567b4c37: a FIRST-PARTY legacy lead form carries the Turnstile widget INSIDE the
+    /// form (so its hidden `cf-turnstile-response` input posts with it) and the card script sends
+    /// that value as `turnstile_token`. A card rendered with no widget (custom domain) has neither.
+    #[test]
+    fn a_first_party_lead_form_carries_the_turnstile_widget_inside_the_form() {
+        let widget = "<div class=\"cf-turnstile\" data-sitekey=\"test-key\"></div>\n<script src=\"https://challenges.cloudflare.com/turnstile/v0/api.js\" async defer></script>\n";
+        let mut o = opts();
+        o.turnstile_widget = widget;
+        let r = render(&json!([{"type":"lead_form"}]), &[], &o);
+        let form_pos = r.section.find("<form").expect("a form renders");
+        let widget_pos = r
+            .section
+            .find("cf-turnstile")
+            .expect("widget div is present");
+        let btn_pos = r.section.find("type=\"submit\"").expect("submit button");
+        assert!(
+            form_pos < widget_pos && widget_pos < btn_pos,
+            "widget must sit INSIDE the form, before the submit button: {}",
+            r.section
+        );
+        assert!(
+            r.section.contains("data-sitekey=\"test-key\""),
+            "{}",
+            r.section
+        );
+        assert!(
+            r.section
+                .contains("https://challenges.cloudflare.com/turnstile/v0/api.js"),
+            "widget script present: {}",
+            r.section
+        );
+        assert!(r.script.contains("cf-turnstile-response"), "{}", r.script);
+        assert!(r.script.contains("turnstile_token"), "{}", r.script);
+        // No widget passed (custom domain / no sitekey): no widget markup, no widget script.
+        let plain = render(&json!([{"type":"lead_form"}]), &[], &opts());
+        assert!(!plain.section.contains("cf-turnstile"), "{}", plain.section);
+        assert!(!plain.section.contains("challenges.cloudflare.com"));
+    }
 }
 
 #[cfg(test)]
@@ -3920,6 +3954,7 @@ mod t_fc4d9e05_link_blocks_render {
             card_name: "",
             card_avatar: "",
             company: "",
+            turnstile_widget: "",
         }
     }
 
