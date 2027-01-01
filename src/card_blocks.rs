@@ -1739,7 +1739,7 @@ pub const BLOCK_PALETTE: &[PaletteEntry] = &[
         ty: "calendar_link",
         label: "Calendar link",
         group: "Contact",
-        description: "A button that opens your booking calendar.",
+        description: "A button that opens your booking calendar. Set the calendar link (Calendly, Cal.com, Google); with no link it is not shown.",
     },
     PaletteEntry {
         ty: "qr",
@@ -2865,11 +2865,22 @@ fn progress_html(block: &Value) -> Option<String> {
     Some(out)
 }
 
-/// `calendar_link` — an "Add to <platform> calendar" placeholder button.
+/// `calendar_link` — an "Add to <platform> calendar" button that OPENS the owner's calendar.
+///
+/// It used to emit a bare `<button type="button">` with no href and no handler (kanban t_f354491d):
+/// a palette element a visitor could tap forever. It now reads the block's `url` (or `href`/`link`)
+/// and draws a real `<a class="kbtn kbtn-block">`; with no usable link it draws NOTHING — the same
+/// rule `image` and `qr` follow when their source is missing.
 fn calendar_link_html(block: &Value) -> Option<String> {
-    let platform = first(block, &["platform", "label"]).unwrap_or("calendar");
+    let url = first(block, &["url", "href", "link"])?;
+    let href = safe_url(url)?;
+    let platform = first(block, &["platform", "label", "text", "button_text"])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .unwrap_or("calendar");
     Some(format!(
-        "<section class=\"kblock\"><button type=\"button\" class=\"kbtn kbtn-block\">📅 Add to {}</button></section>",
+        "<section class=\"kblock\"><a class=\"kbtn kbtn-block\" href=\"{}\" rel=\"noopener\">📅 Add to {}</a></section>",
+        html_escape(&href),
         html_escape(platform)
     ))
 }
@@ -4276,5 +4287,84 @@ mod share_image_tests {
             share_image(&json!([{"type": "bio_link", "link": "x"}])),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod t_f354491d_calendar_link {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_calendar_link_with_a_url_is_a_real_link_not_a_dead_button() {
+        let b = json!({"type":"calendar_link","label":"Google","url":"https://cal.com/jane"});
+        let html = calendar_link_html(&b).expect("must render");
+        assert!(
+            html.contains(
+                "<a class=\"kbtn kbtn-block\" href=\"https://cal.com/jane\" rel=\"noopener\">"
+            ),
+            "{html}"
+        );
+        assert!(html.contains("📅 Add to Google"), "{html}");
+        assert!(!html.contains("<button"), "{html}");
+    }
+
+    #[test]
+    fn href_and_link_keys_work_and_a_bare_host_is_promoted() {
+        for key in ["href", "link", "url"] {
+            let b = json!({"type":"calendar_link","platform":"calendar", key: "cal.com/jane"});
+            let html = calendar_link_html(&b).expect("must render");
+            assert!(
+                html.contains("href=\"https://cal.com/jane\""),
+                "{key}: {html}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_calendar_link_with_no_url_or_a_refused_url_draws_nothing() {
+        assert_eq!(
+            calendar_link_html(&json!({"type":"calendar_link","label":"Google"})),
+            None
+        );
+        assert_eq!(
+            calendar_link_html(&json!({"type":"calendar_link","url":"   "})),
+            None
+        );
+        assert_eq!(
+            calendar_link_html(&json!({"type":"calendar_link","url":"javascript:alert(1)"})),
+            None
+        );
+        // And through the whole renderer: the page carries no dead button.
+        let r = render(
+            &json!([{"type":"calendar_link","label":"Google"}]),
+            &[],
+            &BlockOptions {
+                accent: "#8b5cf6",
+                bg: "#0a0a0b",
+                text: "#ffffff",
+                lead_action: "/k/x/lead",
+                vcard_href: "",
+                business_card: false,
+                card_name: "",
+                card_avatar: "",
+                company: "",
+                turnstile_widget: "",
+            },
+        );
+        assert!(r.section.is_empty(), "{}", r.section);
+        assert!(!r.rendered.contains(&"calendar_link".to_string()));
+    }
+
+    #[test]
+    fn a_calendar_link_with_no_label_still_names_the_button_and_escapes_the_label() {
+        let html = calendar_link_html(&json!({"url":"https://cal.com/jane"})).unwrap();
+        assert!(html.contains("📅 Add to calendar"), "{html}");
+        let esc = calendar_link_html(
+            &json!({"url":"https://cal.com/jane","label":"<img src=x onerror=alert(1)>"}),
+        )
+        .unwrap();
+        assert!(!esc.contains("<img"), "{esc}");
+        assert!(esc.contains("&lt;img"), "{esc}");
     }
 }

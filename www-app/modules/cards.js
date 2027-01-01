@@ -587,7 +587,8 @@ function MFC(data){
     avatar:[["catchphrase","Caption"],["image_url","Image URL (optional)"]],
     image:[["image_url","Image URL"],["caption","Caption"],["alt_text","Alt text"]],
     video:[["video_url","MP4 video URL"]],
-    qr:[["url","QR image URL"]]
+    qr:[["url","QR image URL"]],
+    calendar_link:[["label","Label (shown as 'Add to …')"],["url","Calendar link (URL)"]]
   };
   var MC_LISTS={
     features:["items",[["title","Title"],["description","Description"]]],
@@ -653,6 +654,7 @@ function MFC(data){
     if(t==="link_list") seed.items=[{label:"",url:"",icon:""}];
     if(t==="features") seed.items=[{title:"",description:""}];
     if(t==="image"){ seed.image_url=""; seed.alt_text=""; seed.caption=""; }
+    if(t==="calendar_link"){ seed.label=""; seed.url=""; }
     return seed;
   }
   function mcCanon(b){var t=(b&&b.type)||"";return MC_SCHEMA[t]?t:(MC_SCHEMA[MC_ALIAS[t]]?MC_ALIAS[t]:(MC_PALETTE_MAP[t]?t:""));}
@@ -682,6 +684,12 @@ function MFC(data){
     if(can==="link"){
       var one=rowIssue({url:b.url||b.href});
       if(one) return "This link will NOT appear on your page: "+one+".";
+    }
+    if(can==="calendar_link"){
+      var cu=String(b.url||b.href||b.link||"").trim();
+      if(!cu) return "This calendar button has no link yet, so it will not appear on your page.";
+      var ci=rowIssue({url:cu});
+      if(ci) return "This calendar button will NOT appear on your page: "+ci+".";
     }
     if(can==="link_list"||can==="buttons"||can==="socials"||can==="features"){
       var arrK=(MC_LISTS[can]||["items"])[0];
