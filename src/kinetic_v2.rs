@@ -494,7 +494,10 @@ impl KineticHost for Cards {
             .chars()
             .take(100)
             .collect();
-        let links = serde_json::to_value(links_to).unwrap_or_else(|_| Value::Array(vec![]));
+        // `kinetic_cards.links_to` is TEXT[] (the cards this one links to, for the link graph);
+        // binding a JSON value here made every PUT /api/kinetic/cards/{id}/content fail with
+        // "column links_to is of type text[] but expression is of type jsonb" (kanban t_c491ba07).
+        let links: Vec<String> = links_to.to_vec();
         async move {
             let tenant = tenant_of_user(&pool, &uid).await?;
             let id = Uuid::parse_str(&card_id).map_err(|_| "invalid card id".to_string())?;
