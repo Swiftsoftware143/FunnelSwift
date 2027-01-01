@@ -228,7 +228,7 @@ function srcLabel(s){
    real total (measured: total=120, 20 rows rendered), and the search box only filtered the rows that
    were already loaded. The API has carried page/per_page/search the whole time, so the fix is to
    drive them from here instead of re-inventing a filter in the browser. */
-var LD_PAGE=1, LD_PER=50, LD_SEARCH="";
+var LD_PAGE=1, LD_PER=50, LD_SEARCH="", LD_SPAM=false;
 function LD_go(p){ LD_PAGE=p; LD(); }
 function LD_srch(){
   var s=document.querySelector("#ld-filters input");
@@ -242,7 +242,8 @@ function LD(){
      server silently answered page 1). */
   var ldu="/api/v1/leads?page="+LD_PAGE+"&per_page="+LD_PER
     +(LD_FUNNEL?"&funnel_id="+encodeURIComponent(LD_FUNNEL):"")
-    +(LD_SEARCH?"&search="+encodeURIComponent(LD_SEARCH):"");
+    +(LD_SEARCH?"&search="+encodeURIComponent(LD_SEARCH):"")
+    +((typeof LD_SPAM!=="undefined"&&LD_SPAM)?"&spam=1":"");
   api(ldu).then(function(d){
     var a=(d&&d.data)?d.data:(Array.isArray(d)?d:[]);
     var total=d&&d.total?d.total:a.length;
@@ -254,7 +255,7 @@ function LD(){
       return;
     }
     
-    $("ct").innerHTML='<div class="cc"><h3>Leads ('+total+') <span id="ld-add-span"></span><span id="ld-stats"></span></h3><div id="ld-filters" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;align-items:center"></div><div id="ld-list"></div></div>';
+    $("ct").innerHTML='<div class="cc"><h3>'+(LD_SPAM?"Spam — held submissions (":"Leads (")+total+') <span id="ld-add-span"></span><span id="ld-stats"></span></h3><div id="ld-filters" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;align-items:center"></div><div id="ld-list"></div></div>';
     
     // Status badge summary  
     var counts={};
@@ -297,6 +298,15 @@ function LD(){
     sf.appendChild(sb);
     /* Clear resets BOTH the server term and the page, or the next render would re-send the old term. */
     sf.appendChild(El("button",{"class":"btn btn-sm btn-o",onclick:function(){sb.value="";LD_SEARCH="";LD_PAGE=1;LD();}},"Clear"));
+    /* SPAM VIEW (kanban t_78dcb220): held submissions are stored flagged and never mix into the
+       ordinary lead list. This toggles between the two lists. */
+    var ldSpamBtn=El("button",{"class":"btn btn-sm btn-o"}, LD_SPAM?"Back to real leads":"Spam");
+    ldSpamBtn.id="ld-spam-toggle";
+    ldSpamBtn.onclick=function(){ LD_SPAM=!LD_SPAM; LD_PAGE=1; LD(); };
+    sf.appendChild(ldSpamBtn);
+    if(LD_SPAM && sf){
+      sf.appendChild(El("span",{style:"font-size:12px;color:#64748b"},"Held as spam — never alerted, never synced to your CRM. Delete them here."));
+    }
     /* 2026-10-31: GET /api/v1/leads/export had NO caller in this console. The operator's console got
        the button; the customer's did not, while this screen's own inline guide lists "Export" among
        what the Leads table does. So a customer who bought a plan FOR its import/export entitlement
