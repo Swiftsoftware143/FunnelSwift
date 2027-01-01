@@ -1739,7 +1739,7 @@ pub const BLOCK_PALETTE: &[PaletteEntry] = &[
         ty: "calendar_link",
         label: "Calendar link",
         group: "Contact",
-        description: "A button that opens your booking calendar. Set the calendar link (Calendly, Cal.com, Google); with no link it is not shown.",
+        description: "A button that opens your booking calendar. Set the calendar link; with no link it is not shown.",
     },
     PaletteEntry {
         ty: "qr",
