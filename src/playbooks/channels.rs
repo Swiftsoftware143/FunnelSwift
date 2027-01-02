@@ -205,11 +205,13 @@ async fn sms(
             // The provider accepted the SMS: report the completed send against the Send-point
             // decision (kanban t_620febe1). A withheld or failed send is never reported.
             crate::consent_check::spawn_send_report(
+                pool.clone(),
                 tenant,
                 send_gate.decision_id,
                 None,
                 format!("funnelswift:sms:{}", Uuid::new_v4()),
-            );
+            )
+            .await;
             SendResult::Sent {
                 provider_ref: Some(format!("sms:{}", r.status().as_u16())),
             }

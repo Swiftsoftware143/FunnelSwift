@@ -27,14 +27,26 @@
 //! the credential of the workspace that owns the message, so a check is decided and recorded under
 //! THAT workspace's tenant and nowhere else.
 //!
-//! A workspace with no entry in the map uses the SYSTEM tenant's credential
+//! **The DB map (kanban t_4859e894).** The env map is read once per process and cannot change
+//! while the container runs, so a workspace created AFTER the map was written has no entry. For
+//! those, [`credential_for`] reads the `consent_layer_tenants` table (migration 208): ONE row per
+//! workspace (tenant_id == the workspace's tenant id, consent_tenant_id, credential_id, token
+//! SEALED with `secret_box` under the workspace's own scope). The out-of-band job
+//! `/opt/swift/bin/fs-consent-tenant-provision.py` (cron every 5 minutes) creates the consent
+//! tenant `funnelswift:<workspace uuid>`, stages the 8 channels in shadow, mints the
+//! `system_integration` credential and INSERTs the row, so a new workspace needs no env edit, no
+//! redeploy and no manual step. Resolution order: env map (own entry) → `consent_layer_tenants`
+//! (own row, token opened under the workspace's own scope) → SYSTEM tenant credential with the
+//! WARN below → fail closed.
+//!
+//! A workspace in neither map uses the SYSTEM tenant's credential
 //! (`00000000-0000-0000-0000-000000000001`, FunnelSwift's own non-customer scope) and logs a
 //! WARN: never another customer's credential. Fail-closed on a missing entry would stop every
-//! message a newly created workspace sends (including first-time lead alerts) until an operator
-//! edits the environment, and the map is read from the container environment (only at create), so
-//! the fallback keeps mail flowing while the WARN makes the gap visible. The local one-token
-//! `CONSENT_LAYER_TOKEN` is RETIRED — it was the SwiftSoftware workspace's credential doing every
-//! workspace's checks; nothing reads it any more.
+//! message a newly created workspace sends (including first-time lead alerts) until the
+//! provisioning job's next run (at most one 5-minute interval), so the fallback keeps mail
+//! flowing while the WARN makes the gap visible. The local one-token `CONSENT_LAYER_TOKEN` is
+//! RETIRED — it was the SwiftSoftware workspace's credential doing every workspace's checks;
+//! nothing reads it any more.
 
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -252,11 +264,83 @@ fn resolve_credential(
     }
 }
 
-/// The caller's workspace credential, from `CONSENT_LAYER_TENANTS` (see [`resolve_credential`] for
-/// the missing-entry fallback).
-pub fn credential_for(tenant_id: Uuid) -> Option<TenantCredential> {
-    let raw = std::env::var(ENV_TENANTS).ok()?;
+/// One workspace's own credential stored in `consent_layer_tenants` (written by the provisioning
+/// job for workspaces the env map cannot name — kanban t_4859e894). `None` when the workspace has
+/// no active row, or the stored token cannot be opened.
+async fn credential_from_db(pool: &PgPool, tenant_id: Uuid) -> Option<TenantCredential> {
+    let row: Option<(String, String, String)> = match crate::db::tenant_scope(
+        tenant_id,
+        sqlx::query_as(
+            "SELECT consent_tenant_id, credential_id, token_enc \
+               FROM consent_layer_tenants \
+              WHERE tenant_id = $1 AND status = 'active'",
+        )
+        .bind(tenant_id)
+        .fetch_optional(pool),
+    )
+    .await
+    {
+        Ok(row) => row,
+        Err(e) => {
+            tracing::warn!(
+                tenant_id = %tenant_id,
+                error = %e,
+                "consent_layer_tenants read failed — treating this workspace as unprovisioned"
+            );
+            return None;
+        }
+    };
+    let (consent_tenant_id, credential_id, token_enc) = row?;
+    credential_from_stored(tenant_id, &consent_tenant_id, &credential_id, &token_enc)
+}
+
+/// Open ONE `consent_layer_tenants` row into a usable credential. The token column is sealed under
+/// the workspace's own tenant scope (`secret_box::open`); an empty or unopenable value is no
+/// credential (the caller falls back to the system tenant with a WARN, never another workspace).
+fn credential_from_stored(
+    tenant_id: Uuid,
+    consent_tenant_id: &str,
+    credential_id: &str,
+    token_enc: &str,
+) -> Option<TenantCredential> {
+    let token = crate::secret_box::open(tenant_id, token_enc)
+        .trim()
+        .to_string();
+    if token.is_empty() {
+        tracing::warn!(
+            tenant = %tenant_id,
+            credential_id = %credential_id,
+            "consent_layer_tenants row has no openable token — using the system tenant fallback"
+        );
+        return None;
+    }
+    Some(TenantCredential {
+        token,
+        consent_tenant_id: consent_tenant_id.trim().to_string(),
+        credential_id: credential_id.trim().to_string(),
+    })
+}
+
+/// The caller's workspace credential.
+///
+/// Resolution order:
+/// 1. the workspace's OWN entry in the env map `CONSENT_LAYER_TENANTS`;
+/// 2. its OWN row in `consent_layer_tenants` — the DB map the out-of-band provisioning job writes
+///    for a new workspace, so a signup needs no env edit and no restart (t_4859e894);
+/// 3. the SYSTEM tenant's credential (`funnelswift:0000…0001`, FunnelSwift's own non-customer
+///    scope), logged at WARN naming the workspace — the window before provisioning;
+/// 4. fail closed (`None`).
+///
+/// It never uses another workspace's credential.
+pub async fn credential_for(pool: &PgPool, tenant_id: Uuid) -> Option<TenantCredential> {
+    let raw = std::env::var(ENV_TENANTS).unwrap_or_default();
     let map = parse_tenants(&raw);
+    if let Some(own) = map.get(&tenant_id) {
+        return Some(own.clone());
+    }
+    if let Some(cred) = credential_from_db(pool, tenant_id).await {
+        return Some(cred);
+    }
     resolve_credential(&map, tenant_id, crate::system_tenant::system_tenant_id())
 }
 
@@ -303,11 +387,11 @@ fn error_decision(error: String) -> CheckDecision {
 
 /// ONE POST, NO RETRY LOOP — a denial is a decision, a retry is a new decision. Errors are never
 /// recorded as allowed.
-pub async fn run_check(req: &CheckRequest<'_>) -> CheckDecision {
+pub async fn run_check(pool: &PgPool, req: &CheckRequest<'_>) -> CheckDecision {
     let Some(base) = service_url() else {
         return error_decision(format!("consent layer not configured ({ENV_URL} unset)"));
     };
-    let Some(token) = credential_for(req.tenant_id) else {
+    let Some(token) = credential_for(pool, req.tenant_id).await else {
         return error_decision(format!(
             "consent layer not configured ({ENV_TENANTS} has no credential for workspace {})",
             req.tenant_id
@@ -450,7 +534,7 @@ pub async fn gate_email(
 /// when the decision stops the send (see [`blocks`]). A failed log insert is a `tracing::warn!`
 /// and never changes the send.
 pub async fn gate(pool: &PgPool, req: &CheckRequest<'_>) -> GateOutcome {
-    let decision = run_check(req).await;
+    let decision = run_check(pool, req).await;
     let blocked = blocks(&decision);
 
     crate::db::service_scope(log_decision(pool, req, &decision, blocked)).await;
@@ -570,7 +654,8 @@ pub fn suppression_idempotency_key(
 /// After a local opt-out row is COMMITTED: push it to ConsentLayer in the background, one event
 /// per purpose the class covers. Never in the request path — the person's opt-out has already
 /// succeeded, and a failed push is logged (`tracing::warn!`) without failing it.
-pub fn spawn_suppression_push(
+pub async fn spawn_suppression_push(
+    pool: PgPool,
     tenant_id: Uuid,
     address: &str,
     mail_class: &str,
@@ -596,10 +681,10 @@ pub fn spawn_suppression_push(
     // The workspace's OWN credential: the do-not-mail list is per workspace, so the pushed
     // suppression belongs to that workspace's consent tenant. A workspace with no map entry uses
     // the system tenant credential with a WARN (never another customer's credential).
-    let Some(cred) = credential_for(tenant_id) else {
+    let Some(cred) = credential_for(&pool, tenant_id).await else {
         tracing::warn!(
             tenant = %tenant_id,
-            "consent layer suppression push skipped — {ENV_TENANTS} has no credential for this workspace"
+            "consent layer suppression push skipped — no credential for this workspace ({ENV_TENANTS} / consent_layer_tenants)"
         );
         return;
     };
@@ -640,7 +725,8 @@ pub fn spawn_suppression_push(
 /// After the provider ACCEPTED a message (2xx): report the completed send against the decision
 /// the Send-point check answered (`POST /v1/send-reports`, kanban t_620febe1). Best-effort and
 /// off the send path — a failed report never fails, delays or retries the send.
-pub fn spawn_send_report(
+pub async fn spawn_send_report(
+    pool: PgPool,
     tenant_id: Uuid,
     decision_id: Option<Uuid>,
     provider_ref: Option<String>,
@@ -658,11 +744,11 @@ pub fn spawn_send_report(
     }
     // The send was decided under the workspace's own credential; the completed-send report goes
     // back with that same credential.
-    let Some(cred) = credential_for(tenant_id) else {
+    let Some(cred) = credential_for(&pool, tenant_id).await else {
         tracing::warn!(
             decision_id = %decision_id,
             tenant = %tenant_id,
-            "consent layer send report skipped — {ENV_TENANTS} has no credential for this workspace"
+            "consent layer send report skipped — no credential for this workspace ({ENV_TENANTS} / consent_layer_tenants)"
         );
         return;
     };
@@ -1023,6 +1109,28 @@ mod tests {
         let got = resolve_credential(&map, unmapped, sys).expect("system fallback resolves");
         assert_eq!(got.token, "tok-sys", "never another customer's credential");
         assert_ne!(got.token, "tok-a");
+    }
+
+    #[test]
+    fn a_consent_layer_tenants_row_opens_only_for_its_own_workspace() {
+        // A DB row (the provisioning job's map entry, t_4859e894) carries the token sealed under
+        // the workspace's own tenant scope: it opens here, and a token sealed for ANOTHER
+        // workspace never does (no credential beats a wrong one).
+        let secret = "test-secret-for-consent-check-0123456789abcdef";
+        std::env::set_var("JWT_SECRET", secret);
+        std::env::remove_var("ADASWIFT_SECRET");
+        let tenant = Uuid::from_u128(4242);
+        let other = Uuid::from_u128(4243);
+        let sealed = crate::secret_box::seal(tenant, "tok-own").expect("seal");
+        let cred = credential_from_stored(tenant, "ct-1", "cred-1", &sealed).expect("open");
+        assert_eq!(cred.token, "tok-own");
+        assert_eq!(cred.consent_tenant_id, "ct-1");
+        assert_eq!(cred.credential_id, "cred-1");
+
+        let foreign = crate::secret_box::seal(other, "tok-other").expect("seal");
+        assert!(credential_from_stored(tenant, "ct-1", "cred-1", &foreign).is_none());
+        assert!(credential_from_stored(tenant, "ct-1", "cred-1", "").is_none());
+        std::env::remove_var("JWT_SECRET");
     }
 
     #[test]

@@ -222,7 +222,8 @@ Your suppression list — addresses that must not be mailed.
 **Shared consent checks (shadow)** sit at the bottom of the same screen. Before a message is
 queued and again just before it goes out, FunnelSwift asks the shared do-not-contact service
 whether this person may be contacted on that channel for that reason. Each workspace is checked
-under its own consent record, so one workspace's opt-out list never affects another. The newest
+under its own consent record, so one workspace's opt-out list never affects another. A new
+workspace gets its own consent record automatically — no setup step. The newest
 answers show the address, the channel and reason, which check it was (before queueing / just
 before sending) and what came back:
 

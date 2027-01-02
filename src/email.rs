@@ -233,11 +233,13 @@ async fn dispatch_for_tenant_outcome(
             // only on the provider-accepted arm: a withheld or failed send is never reported.
             // One stable key per accepted send; the report is background and best-effort.
             crate::consent_check::spawn_send_report(
+                pool.clone(),
                 tenant_id.unwrap_or_else(crate::system_tenant::system_tenant_id),
                 send_decision_id,
                 None,
                 format!("funnelswift:email:{}", Uuid::new_v4()),
-            );
+            )
+            .await;
             Ok(SendOutcome::Queued)
         }
         (Err(e), _) => {

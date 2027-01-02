@@ -46,15 +46,21 @@ The workspace's suppression list (`GET/POST /api/v1/settings/suppressions`).
 (ConsentLayer, consent.mcontrol.fyi) twice per message — once before queueing (playbook
 enrolment; the email funnel's entry) and again immediately before the provider call — via
 `POST /v1/contact-checks` (source `src/consent_check.rs`). **One credential per workspace**
-(kanban t_69fa658b): each FunnelSwift tenant has its own consent tenant
+(kanban t_69fa658b, t_4859e894): each FunnelSwift tenant has its own consent tenant
 (`external_ref` `funnelswift:<workspace uuid>`) and a `system_integration` credential for source
-system `funnelswift`; all of them live in the environment as `CONSENT_LAYER_TENANTS` (a JSON object
-keyed by workspace uuid → token / consent tenant id / credential id) with `CONSENT_LAYER_URL`, never
-in code — `credential_for(tenant_id)` picks the workspace's own credential, so checks, opt-out pushes
-and completed-send reports for workspace X are recorded under X's consent tenant only. The old
-single `CONSENT_LAYER_TOKEN` is retired. A workspace with no entry in the map uses the System
-tenant's credential (`funnelswift:00000000-0000-0000-0000-000000000001`) and logs a warning — never
-another customer's credential; an empty or unreadable map fails closed. Every channel is in
+system `funnelswift`. The workspaces that existed when the map was written live in the environment
+as `CONSENT_LAYER_TENANTS` (a JSON object keyed by workspace uuid → token / consent tenant id /
+credential id) with `CONSENT_LAYER_URL`, never in code. **A workspace created since needs no manual
+step:** a scheduled job (`/opt/swift/bin/fs-consent-tenant-provision.py`, every 5 minutes) creates
+its consent tenant `funnelswift:<workspace uuid>`, stages the 8 channels in shadow, mints its
+credential and writes the sealed token into the `consent_layer_tenants` table (migration 208) —
+`credential_for(pool, tenant_id)` reads the env map first, that table second (token opened under
+the workspace's own scope), then the System tenant fallback below. Checks, opt-out pushes and
+completed-send reports for workspace X are recorded under X's consent tenant only. The old single
+`CONSENT_LAYER_TOKEN` is retired. A workspace in neither map (the few minutes before its first
+provisioning run) uses the System tenant's credential
+(`funnelswift:00000000-0000-0000-0000-000000000001`) and logs a warning — never another customer's
+credential; with no System entry either it fails closed. Every channel is in
 **shadow** (approval "2027-01-01 shadow-only"): `allowed:true` sends,
 `allowed:false` with `must_block:false` is logged and the message continues, `must_block:true`
 (a suppression) STOPS the message even in shadow, and any error/timeout FAILS CLOSED (message

@@ -233,13 +233,15 @@ pub async fn suppress(
     .fetch_one(db)
     .await?;
     crate::consent_check::spawn_suppression_push(
+        db.clone(),
         tenant_id,
         &normalised,
         mail_class,
         source,
         row.0,
         row.1,
-    );
+    )
+    .await;
     Ok(())
 }
 
