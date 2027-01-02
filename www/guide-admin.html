@@ -454,14 +454,22 @@
         resets, lead and plan notices, playbook emails) and the playbook SMS step go through the
         same two checks, as do the two "send test email" buttons.</p>
       <ul>
-        <li><strong>Tenant and credential</strong> — the app's own workspace is mapped to a
-          ConsentLayer tenant whose external reference is
-          <code>funnelswift:11db3aeb-a1e0-4ab4-8acf-8caec5b37518</code>. One
-          <code>system_integration</code> credential for source system <code>funnelswift</code>
-          carries the checks; it lives in the FunnelSwift environment
-          (<code>CONSENT_LAYER_URL</code>, <code>CONSENT_LAYER_TOKEN</code>), never in code. Until
-          each workspace gets its own credential, every workspace's checks are recorded under that
-          one mapped tenant.</li>
+        <li><strong>Tenant and credential — one per workspace</strong> — each workspace is mapped to
+          its own ConsentLayer tenant, external reference <code>funnelswift:&lt;workspace
+          id&gt;</code> (for example <code>funnelswift:11db3aeb-a1e0-4ab4-8acf-8caec5b37518</code>
+          for SwiftSoftware's workspace, <code>funnelswift:00000000-0000-0000-0000-000000000001</code>
+          for the System tenant), and the app speaks with <strong>that workspace's own</strong>
+          <code>system_integration</code> credential for source system <code>funnelswift</code>.
+          The map of credentials lives in the FunnelSwift environment
+          (<code>CONSENT_LAYER_URL</code>, <code>CONSENT_LAYER_TENANTS</code> — a JSON object keyed
+          by workspace id), never in code, so a check, an opt-out push or a completed-send report
+          for workspace X is decided and recorded under X's consent tenant and nowhere else.
+          The old single <code>CONSENT_LAYER_TOKEN</code> credential is retired. A workspace with
+          no entry in the map (for example one created after the map was written) uses the
+          <strong>System tenant</strong> credential
+          (<code>funnelswift:00000000-0000-0000-0000-000000000001</code>, FunnelSwift's own
+          non-customer scope) and logs a warning — never another customer's credential. An empty
+          or unreadable map fails closed: no message is sent unchecked.</li>
         <li><strong>Rollout stage: shadow</strong> — every channel on the ConsentLayer tenant is set
           to <code>shadow</code> with the approval reference "2027-01-01 shadow-only (David:
           shadow/read-only first)". There is no switch in FunnelSwift that changes this: the

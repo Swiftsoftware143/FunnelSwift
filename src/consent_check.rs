@@ -19,16 +19,30 @@
 //!   answer is re-checked at the second point (playbook steps that wait are decided again at
 //!   send time).
 //!
-//! The credential is a `system_integration` ConsentLayer credential for source system
-//! `funnelswift`; it lives in the FunnelSwift environment (`CONSENT_LAYER_URL`,
-//! `CONSENT_LAYER_TOKEN`), never in code. Every check from every sender is recorded against the
-//! mapped consent tenant until per-workspace mapping (one credential per workspace) lands.
+//! **One credential per workspace (kanban t_69fa658b).** The credentials are `system_integration`
+//! ConsentLayer credentials for source system `funnelswift`, one per FunnelSwift tenant (its
+//! consent tenant is `funnelswift:<workspace uuid>`). They live in the FunnelSwift environment as
+//! `CONSENT_LAYER_TENANTS` — a JSON object keyed by workspace (tenant) uuid, each value
+//! `{"token", "consent_tenant_id", "credential_id"}` — never in code. [`credential_for`] picks
+//! the credential of the workspace that owns the message, so a check is decided and recorded under
+//! THAT workspace's tenant and nowhere else.
+//!
+//! A workspace with no entry in the map uses the SYSTEM tenant's credential
+//! (`00000000-0000-0000-0000-000000000001`, FunnelSwift's own non-customer scope) and logs a
+//! WARN: never another customer's credential. Fail-closed on a missing entry would stop every
+//! message a newly created workspace sends (including first-time lead alerts) until an operator
+//! edits the environment, and the map is read from the container environment (only at create), so
+//! the fallback keeps mail flowing while the WARN makes the gap visible. The local one-token
+//! `CONSENT_LAYER_TOKEN` is RETIRED — it was the SwiftSoftware workspace's credential doing every
+//! workspace's checks; nothing reads it any more.
 
 use sqlx::PgPool;
 use uuid::Uuid;
 
 pub const ENV_URL: &str = "CONSENT_LAYER_URL";
-pub const ENV_TOKEN: &str = "CONSENT_LAYER_TOKEN";
+/// The per-workspace credential map (JSON object keyed by workspace/tenant uuid). Same shape
+/// Agent Hub and WorkflowSwift use.
+pub const ENV_TENANTS: &str = "CONSENT_LAYER_TENANTS";
 pub const ENV_TIMEOUT_MS: &str = "CONSENT_LAYER_TIMEOUT_MS";
 
 /// The service answers within a second or two; a sender waiting longer than this has already
@@ -146,14 +160,104 @@ pub fn service_url() -> Option<String> {
     }
 }
 
-pub fn credential() -> Option<String> {
-    let raw = std::env::var(ENV_TOKEN).ok()?;
-    let trimmed = raw.trim().to_string();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed)
+/// One workspace's ConsentLayer credential, from `CONSENT_LAYER_TENANTS`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TenantCredential {
+    pub token: String,
+    pub consent_tenant_id: String,
+    pub credential_id: String,
+}
+
+/// Parse `CONSENT_LAYER_TENANTS`: a JSON object keyed by FunnelSwift workspace (tenant) uuid, each
+/// value `{"token", "consent_tenant_id", "credential_id"}`. An entry without a non-empty token is
+/// dropped (it names no credential); unreadable JSON is an empty map plus a WARN — no workspace
+/// then silently borrows another workspace's credential.
+fn parse_tenants(raw: &str) -> std::collections::HashMap<Uuid, TenantCredential> {
+    let mut out = std::collections::HashMap::new();
+    if raw.trim().is_empty() {
+        return out;
     }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
+        tracing::warn!("{ENV_TENANTS} is not valid JSON — no workspace credential can be selected");
+        return out;
+    };
+    let Some(obj) = value.as_object() else {
+        tracing::warn!(
+            "{ENV_TENANTS} is not a JSON object — no workspace credential can be selected"
+        );
+        return out;
+    };
+    for (key, entry) in obj {
+        let Ok(workspace) = Uuid::parse_str(key.trim()) else {
+            tracing::warn!(key = %key, "{ENV_TENANTS} key is not a workspace uuid — entry ignored");
+            continue;
+        };
+        let token = entry
+            .get("token")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if token.is_empty() {
+            tracing::warn!(workspace = %workspace, "{ENV_TENANTS} entry has no token — entry ignored");
+            continue;
+        }
+        let text = |field: &str| {
+            entry
+                .get(field)
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string()
+        };
+        out.insert(
+            workspace,
+            TenantCredential {
+                token: token.to_string(),
+                consent_tenant_id: text("consent_tenant_id"),
+                credential_id: text("credential_id"),
+            },
+        );
+    }
+    out
+}
+
+/// Pick the credential for `tenant_id`: the workspace's OWN entry; a workspace with no entry uses
+/// the SYSTEM tenant's credential (`funnelswift:0000…0001`, FunnelSwift's own non-customer scope)
+/// with a WARN. Never another customer's credential. `None` only when neither can be resolved
+/// (unset/unreadable map) — the sender then fails closed.
+fn resolve_credential(
+    map: &std::collections::HashMap<Uuid, TenantCredential>,
+    tenant_id: Uuid,
+    system_tenant: Uuid,
+) -> Option<TenantCredential> {
+    if let Some(cred) = map.get(&tenant_id) {
+        return Some(cred.clone());
+    }
+    match map.get(&system_tenant) {
+        Some(fallback) => {
+            tracing::warn!(
+                tenant = %tenant_id,
+                consent_tenant = %fallback.consent_tenant_id,
+                "{ENV_TENANTS} has no entry for this workspace — using the system tenant credential"
+            );
+            Some(fallback.clone())
+        }
+        None => {
+            tracing::warn!(
+                tenant = %tenant_id,
+                "{ENV_TENANTS} has no entry for this workspace and no system tenant credential"
+            );
+            None
+        }
+    }
+}
+
+/// The caller's workspace credential, from `CONSENT_LAYER_TENANTS` (see [`resolve_credential`] for
+/// the missing-entry fallback).
+pub fn credential_for(tenant_id: Uuid) -> Option<TenantCredential> {
+    let raw = std::env::var(ENV_TENANTS).ok()?;
+    let map = parse_tenants(&raw);
+    resolve_credential(&map, tenant_id, crate::system_tenant::system_tenant_id())
 }
 
 fn timeout_ms() -> u64 {
@@ -203,8 +307,11 @@ pub async fn run_check(req: &CheckRequest<'_>) -> CheckDecision {
     let Some(base) = service_url() else {
         return error_decision(format!("consent layer not configured ({ENV_URL} unset)"));
     };
-    let Some(token) = credential() else {
-        return error_decision(format!("consent layer not configured ({ENV_TOKEN} unset)"));
+    let Some(token) = credential_for(req.tenant_id) else {
+        return error_decision(format!(
+            "consent layer not configured ({ENV_TENANTS} has no credential for workspace {})",
+            req.tenant_id
+        ));
     };
 
     let client = match reqwest::Client::builder()
@@ -229,7 +336,7 @@ pub async fn run_check(req: &CheckRequest<'_>) -> CheckDecision {
 
     let resp = match client
         .post(format!("{base}/v1/contact-checks"))
-        .bearer_auth(&token)
+        .bearer_auth(&token.token)
         .json(&body)
         .send()
         .await
@@ -479,13 +586,24 @@ pub fn spawn_suppression_push(
     if purposes.is_empty() {
         return;
     }
-    if service_url().is_none() || credential().is_none() {
+    if service_url().is_none() {
         tracing::warn!(
             tenant = %tenant_id,
-            "consent layer suppression push skipped — {ENV_URL} / {ENV_TOKEN} not configured"
+            "consent layer suppression push skipped — {ENV_URL} not configured"
         );
         return;
     }
+    // The workspace's OWN credential: the do-not-mail list is per workspace, so the pushed
+    // suppression belongs to that workspace's consent tenant. A workspace with no map entry uses
+    // the system tenant credential with a WARN (never another customer's credential).
+    let Some(cred) = credential_for(tenant_id) else {
+        tracing::warn!(
+            tenant = %tenant_id,
+            "consent layer suppression push skipped — {ENV_TENANTS} has no credential for this workspace"
+        );
+        return;
+    };
+    let token = cred.token;
     let address = address.trim().to_ascii_lowercase();
     for purpose in purposes {
         let body = serde_json::json!({
@@ -505,8 +623,16 @@ pub fn spawn_suppression_push(
             }
         });
         let key = suppression_idempotency_key(tenant_id, &address, mail_class, purpose, row_id);
+        let token = token.clone();
         tokio::spawn(async move {
-            post_consent_event("/v1/suppression-events", body, "suppression push", &key).await;
+            post_consent_event(
+                "/v1/suppression-events",
+                body,
+                "suppression push",
+                &key,
+                &token,
+            )
+            .await;
         });
     }
 }
@@ -515,6 +641,7 @@ pub fn spawn_suppression_push(
 /// the Send-point check answered (`POST /v1/send-reports`, kanban t_620febe1). Best-effort and
 /// off the send path — a failed report never fails, delays or retries the send.
 pub fn spawn_send_report(
+    tenant_id: Uuid,
     decision_id: Option<Uuid>,
     provider_ref: Option<String>,
     idempotency_key: String,
@@ -522,13 +649,24 @@ pub fn spawn_send_report(
     let Some(decision_id) = decision_id else {
         return;
     };
-    if service_url().is_none() || credential().is_none() {
+    if service_url().is_none() {
         tracing::warn!(
             decision_id = %decision_id,
-            "consent layer send report skipped — {ENV_URL} / {ENV_TOKEN} not configured"
+            "consent layer send report skipped — {ENV_URL} not configured"
         );
         return;
     }
+    // The send was decided under the workspace's own credential; the completed-send report goes
+    // back with that same credential.
+    let Some(cred) = credential_for(tenant_id) else {
+        tracing::warn!(
+            decision_id = %decision_id,
+            tenant = %tenant_id,
+            "consent layer send report skipped — {ENV_TENANTS} has no credential for this workspace"
+        );
+        return;
+    };
+    let token = cred.token;
     let mut body = serde_json::json!({
         "decision_id": decision_id,
         "idempotency_key": idempotency_key,
@@ -537,7 +675,14 @@ pub fn spawn_send_report(
         body["provider_ref"] = serde_json::json!(reference.chars().take(200).collect::<String>());
     }
     tokio::spawn(async move {
-        post_consent_event("/v1/send-reports", body, "send report", &idempotency_key).await;
+        post_consent_event(
+            "/v1/send-reports",
+            body,
+            "send report",
+            &idempotency_key,
+            &token,
+        )
+        .await;
     });
 }
 
@@ -550,6 +695,7 @@ async fn post_consent_event(
     body: serde_json::Value,
     label: &str,
     idempotency_key: &str,
+    token: &str,
 ) {
     let Some(base) = service_url() else {
         tracing::warn!(
@@ -558,13 +704,14 @@ async fn post_consent_event(
         );
         return;
     };
-    let Some(token) = credential() else {
+    let token = token.trim().to_string();
+    if token.is_empty() {
         tracing::warn!(
             kind = label,
-            "consent layer push skipped — {ENV_TOKEN} not configured"
+            "consent layer push skipped — no workspace credential ({ENV_TENANTS})"
         );
         return;
-    };
+    }
     let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_millis(PUSH_TIMEOUT_MS))
         .build()
@@ -811,6 +958,82 @@ mod tests {
         assert!(!is_provider_feed_source("one-click"));
         assert!(!is_provider_feed_source("operator"));
         assert!(!is_provider_feed_source("consent-withdraw-link"));
+    }
+
+    fn tenant_cred(token: &str, consent_tenant: &str, credential: &str) -> TenantCredential {
+        TenantCredential {
+            token: token.to_string(),
+            consent_tenant_id: consent_tenant.to_string(),
+            credential_id: credential.to_string(),
+        }
+    }
+
+    #[test]
+    fn the_credential_map_is_keyed_by_workspace_and_parsed_per_entry() {
+        let a = Uuid::from_u128(101);
+        let b = Uuid::from_u128(102);
+        let raw = format!(
+            r#"{{"{a}":{{"token":"tok-a","consent_tenant_id":"ct-a","credential_id":"cr-a"}},
+                 "{b}":{{"token":"tok-b","consent_tenant_id":"ct-b","credential_id":"cr-b"}},
+                 "not-a-uuid":{{"token":"tok-x"}},
+                 "{}":{{"token":""}}}}"#,
+            Uuid::from_u128(103)
+        );
+        let map = parse_tenants(&raw);
+        assert_eq!(
+            map.len(),
+            2,
+            "invalid keys and token-less entries are dropped"
+        );
+        assert_eq!(map.get(&a), Some(&tenant_cred("tok-a", "ct-a", "cr-a")));
+        assert_eq!(map.get(&b), Some(&tenant_cred("tok-b", "ct-b", "cr-b")));
+    }
+
+    #[test]
+    fn a_workspace_uses_its_own_credential_and_never_another_customers() {
+        let a = Uuid::from_u128(201);
+        let b = Uuid::from_u128(202);
+        let sys = Uuid::from_u128(1);
+        let mut map = std::collections::HashMap::new();
+        map.insert(a, tenant_cred("tok-a", "ct-a", "cr-a"));
+        map.insert(b, tenant_cred("tok-b", "ct-b", "cr-b"));
+        map.insert(sys, tenant_cred("tok-sys", "ct-sys", "cr-sys"));
+        assert_eq!(
+            resolve_credential(&map, a, sys).map(|c| c.token),
+            Some("tok-a".to_string())
+        );
+        assert_eq!(
+            resolve_credential(&map, b, sys).map(|c| c.token),
+            Some("tok-b".to_string())
+        );
+        assert_eq!(
+            resolve_credential(&map, sys, sys).map(|c| c.token),
+            Some("tok-sys".to_string())
+        );
+    }
+
+    #[test]
+    fn a_workspace_with_no_entry_falls_back_to_the_system_tenant_only() {
+        let a = Uuid::from_u128(301);
+        let unmapped = Uuid::from_u128(399);
+        let sys = Uuid::from_u128(1);
+        let mut map = std::collections::HashMap::new();
+        map.insert(a, tenant_cred("tok-a", "ct-a", "cr-a"));
+        map.insert(sys, tenant_cred("tok-sys", "ct-sys", "cr-sys"));
+        let got = resolve_credential(&map, unmapped, sys).expect("system fallback resolves");
+        assert_eq!(got.token, "tok-sys", "never another customer's credential");
+        assert_ne!(got.token, "tok-a");
+    }
+
+    #[test]
+    fn an_empty_or_unreadable_map_resolves_no_credential() {
+        let a = Uuid::from_u128(401);
+        let sys = Uuid::from_u128(1);
+        assert!(parse_tenants("").is_empty());
+        assert!(parse_tenants("not json").is_empty());
+        assert!(parse_tenants("[1,2,3]").is_empty());
+        assert!(resolve_credential(&parse_tenants(""), a, sys).is_none());
+        assert!(resolve_credential(&parse_tenants("{\"oops\""), a, sys).is_none());
     }
 
     #[test]

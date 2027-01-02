@@ -856,7 +856,12 @@ mod tests {
             // PRIVATE — `POST /api/kinetic/cards` (create a Kinetic 2 card from a catalogue
             // template; the console's template picker on /app#kinetic2 calls it). Session/API-key
             // scoped: the handler reads the same editor the crate's own /api/kinetic routes do.
-            (336, 336, 302, 34, 3, 265, 34),
+            // 2027-01-02 (kanban t_379d76d6 leftover, found while running the gate for t_69fa658b):
+            // −1 mounted API route, PRIVATE — `GET|PUT /api/v1/admin/site` (the inert stub) was
+            // deleted. That commit did not move this pin, so the suite was red at HEAD:
+            // 335 mounts, 335 unique, 301 on the API surface, 34 public, 3 internal, 264 private,
+            // 34 served.
+            (335, 335, 301, 34, 3, 264, 34),
             "the census in the module docs no longer matches the router"
         );
     }

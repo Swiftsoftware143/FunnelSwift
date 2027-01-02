@@ -45,11 +45,17 @@ The workspace's suppression list (`GET/POST /api/v1/settings/suppressions`).
 **Shared consent checks (shadow).** Every sender asks the fleet's shared consent service
 (ConsentLayer, consent.mcontrol.fyi) twice per message — once before queueing (playbook
 enrolment; the email funnel's entry) and again immediately before the provider call — via
-`POST /v1/contact-checks` (source `src/consent_check.rs`). The check runs under one
-`system_integration` credential for source system `funnelswift`, minted for the consent tenant
-mapped to the app's own workspace (`external_ref` `funnelswift:11db3aeb-a1e0-4ab4-8acf-8caec5b37518`);
-the URL and credential live in the environment (`CONSENT_LAYER_URL`, `CONSENT_LAYER_TOKEN`), never in
-code. Every channel is in **shadow** (approval "2027-01-01 shadow-only"): `allowed:true` sends,
+`POST /v1/contact-checks` (source `src/consent_check.rs`). **One credential per workspace**
+(kanban t_69fa658b): each FunnelSwift tenant has its own consent tenant
+(`external_ref` `funnelswift:<workspace uuid>`) and a `system_integration` credential for source
+system `funnelswift`; all of them live in the environment as `CONSENT_LAYER_TENANTS` (a JSON object
+keyed by workspace uuid → token / consent tenant id / credential id) with `CONSENT_LAYER_URL`, never
+in code — `credential_for(tenant_id)` picks the workspace's own credential, so checks, opt-out pushes
+and completed-send reports for workspace X are recorded under X's consent tenant only. The old
+single `CONSENT_LAYER_TOKEN` is retired. A workspace with no entry in the map uses the System
+tenant's credential (`funnelswift:00000000-0000-0000-0000-000000000001`) and logs a warning — never
+another customer's credential; an empty or unreadable map fails closed. Every channel is in
+**shadow** (approval "2027-01-01 shadow-only"): `allowed:true` sends,
 `allowed:false` with `must_block:false` is logged and the message continues, `must_block:true`
 (a suppression) STOPS the message even in shadow, and any error/timeout FAILS CLOSED (message
 withheld, no retry). Answers are logged in `consent_check_log` (migration 207) and read on the
