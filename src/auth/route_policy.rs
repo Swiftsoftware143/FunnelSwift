@@ -947,7 +947,6 @@ mod tests {
             "/api/v1/admin/plans",
             "/api/v1/admin/tenants",
             "/api/v1/admin/email-config",
-            "/api/v1/admin/site",
             // internal, but reached with the shared key and not anonymously
             "/api/v1/internal/portfolio-sync",
             "/api/v1/internal/affiliate/upgrade-event",

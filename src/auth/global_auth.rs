@@ -461,7 +461,6 @@ mod tests {
             assert!(admin_surface_denied("/api/v1/admin/email-templates", role));
             assert!(admin_surface_denied("/api/v1/admin/sites", role));
             assert!(admin_surface_denied("/api/v1/admin/plans", role));
-            assert!(admin_surface_denied("/api/v1/admin/site", role));
         }
         // ...while the platform operator still gets through, on every one of those routes.
         for path in [
@@ -469,7 +468,6 @@ mod tests {
             "/api/v1/admin/email-templates/types",
             "/api/v1/admin/sites/funnelswift",
             "/api/v1/admin/plans",
-            "/api/v1/admin/site",
         ] {
             assert!(is_admin_surface(path));
             assert!(!admin_surface_denied(path, "admin"));

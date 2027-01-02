@@ -25,9 +25,9 @@ use crate::handlers::{
     media_library, mobile_notify_handler, ocr, plan_handler, plan_request_handler,
     platform_settings_handler, playbook_handler, portfolio_handler, product_category_handler,
     provider_keys_handler, public_signup_handler, qr_handler, reward_handler, seo_handler,
-    settings_handler, site_handler, site_settings_handler, support_request_handler,
-    tag_group_handler, tag_handler, tag_rule_handler, template_gating_handler, tenant_handler,
-    theme_endpoint, web_to_lead_handler, webhook_handler,
+    settings_handler, site_settings_handler, support_request_handler, tag_group_handler,
+    tag_handler, tag_rule_handler, template_gating_handler, tenant_handler, theme_endpoint,
+    web_to_lead_handler, webhook_handler,
 };
 use crate::landing;
 use crate::personal_api_keys;
@@ -1215,11 +1215,6 @@ pub fn create_router(
             get(seo_handler::get_seo_settings).put(seo_handler::update_seo_settings),
         )
         .route("/api/v1/seo/inject", get(seo_handler::seo_inject_tags))
-        // Site Config — consolidated (admin only)
-        .route(
-            "/api/v1/admin/site",
-            get(site_handler::get_site).put(site_handler::update_site),
-        )
         // Site settings management (admin only)
         .route(
             "/api/v1/admin/sites",

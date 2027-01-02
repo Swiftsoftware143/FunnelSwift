@@ -83,7 +83,6 @@ pub mod reward_handler;
 // whose only live field (`api_key`) for the IncentiveSwift hand-off moved to `provider_keys`.
 pub mod seo_handler;
 pub mod settings_handler;
-pub mod site_handler;
 pub mod site_settings_handler;
 pub mod support_request_handler;
 pub mod tag_group_handler;

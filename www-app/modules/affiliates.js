@@ -164,10 +164,18 @@ function LMA(){
       h+='<div class="card" style="margin-top:14px"><h3>Your commissions &mdash; two ledgers</h3>'
         +'<p style="opacity:.8;font-size:13px">Commissions on our own software and commissions on verified partner offers are kept in separate books, because they settle differently.</p>'
         +'<div id="aff-books" class="loading">Loading...</div></div>';
+      // MONEY RECONCILIATION (kanban t_379d76d6): the affiliate's own line in the operator's
+      // BY AFFILIATE report. The route (/api/v1/affiliate/report) had no caller after the
+      // standalone portal retired; it is the affiliate half of the report (their own row only,
+      // forced server-side from the session — no id is ever sent).
+      h+='<div class="card" style="margin-top:14px"><h3>Money reconciliation</h3>'
+        +'<p style="opacity:.8;font-size:13px">Every commission on your account checked against the ledger: what you earned, what has been paid to you, what was reversed, and what is still owed.</p>'
+        +'<div id="aff-recon" class="loading">Loading...</div></div>';
       h+=affGuideLink();
       c.innerHTML=h;
       affEarn();
       affBooks();
+      affRecon();
       affLinks();
       affConnect();
       // The deselect route had no caller: a promoted product could only be dropped by unticking
@@ -301,6 +309,49 @@ function affEarn(){
   }).catch(function(e){
     box=$("aff-earn"); if(!box||!box.parentNode) return;
     box.className=""; box.innerHTML='<p id="aff-earn-err" style="color:#b45309">Could not load your earnings: '+X((e&&e.message)||"unknown")+'</p>';
+  });
+}
+
+/* === MONEY RECONCILIATION (kanban t_379d76d6) ===
+   THE reader for GET /api/v1/affiliate/report. The handler returns the signed-in affiliate's OWN
+   line in the operator's BY AFFILIATE report (the server resolves the affiliate from the session
+   and forces the filter, so another affiliate's row can never be asked for). The totals carry
+   earned (the ledger sum), paid, reversed and outstanding side by side plus a `reconciled` flag
+   that turns red only when the grouped commission columns disagree with the raw ledger sum. */
+function affRecon(){
+  var box=$("aff-recon"); if(!box) return;
+  api("/api/v1/affiliate/report").then(function(d){
+    d=d||{};
+    // An async callback must not paint a container a tab switch removed.
+    box=$("aff-recon"); if(!box||!box.parentNode) return;
+    box.className="";
+    if(!d.is_affiliate){
+      box.innerHTML='<p style="opacity:.75">'+X(d.message||"Join the programme to see your reconciled totals.")+'</p>';
+      return;
+    }
+    var t=d.totals||{};
+    var money=function(v){
+      var n=Number(v); if(isNaN(n)) n=0;
+      return "$"+n.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+    };
+    var ok=(t.reconciled!==false);
+    var h='<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px">'
+      +'<div style="flex:1;min-width:110px"><div style="font-size:12px;opacity:.7">Earned (ledger total)</div><div style="font-size:20px;font-weight:700">'+X(money(t.ledger))+'</div></div>'
+      +'<div style="flex:1;min-width:110px"><div style="font-size:12px;opacity:.7">Paid to you</div><div style="font-size:20px;font-weight:700">'+X(money(t.paid))+'</div></div>'
+      +'<div style="flex:1;min-width:110px"><div style="font-size:12px;opacity:.7">Reversed</div><div style="font-size:20px;font-weight:700">'+X(money(t.reversed))+'</div></div>'
+      +'<div style="flex:1;min-width:110px"><div style="font-size:12px;opacity:.7">Still owed to you</div><div style="font-size:20px;font-weight:700">'+X(money(t.outstanding))+'</div></div>'
+      +'</div>'
+      +'<p style="font-size:12px;opacity:.75;margin-bottom:8px">Earned (ledger total) = cleared commissions + held commissions + reversed commissions. Still owed = earned + held &minus; paid to you. '
+      +(ok
+        ?'<span class="badge bb">balanced</span> Checked against your commission rows &mdash; the totals agree.'
+        :'<span class="badge" style="background:#b45309;color:#fff">needs a look</span> These totals do not agree with your commission rows. Nothing is lost &mdash; tell us and we will take a look.')
+      +'</p>'
+      +'<p style="font-size:12px;opacity:.7;margin:0">'+X(String(t.accounts||0))+' paying account(s) &middot; '+X(String(t.leads||0))+' referred lead(s) &middot; '+X(String(t.purchases||0))+' purchase(s) behind them.</p>';
+    box.innerHTML=h;
+  }).catch(function(e){
+    box=$("aff-recon"); if(!box||!box.parentNode) return;
+    box.className="";
+    box.innerHTML='<p style="color:#b45309;margin:0">Could not load your reconciled totals: '+X((e&&e.message)||"unknown")+'</p>';
   });
 }
 

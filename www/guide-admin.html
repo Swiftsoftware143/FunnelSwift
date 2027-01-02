@@ -703,6 +703,13 @@
         so a period that is run again is recognised as the same payment rather than a second one. A
         returned payment is recorded as a new state on the same row with Stripe's own reason, and a
         refund reverses the commission with a dated debit entry.</p>
+        <p><strong>What the affiliate sees:</strong> on <strong>My Affiliate → Money reconciliation</strong>
+        an affiliate sees their own line of the affiliate report — earned (ledger total), paid to you,
+        reversed and still owed side by side, with a <strong>balanced</strong> badge when the totals
+        agree with their commission rows (and a <strong>needs a look</strong> badge if they ever do not).
+        The server takes the affiliate from their sign-in, so a screen can only ever show that
+        affiliate's own row; the <strong>Affiliate Reports</strong> screen in the admin console carries
+        the same check for every affiliate.</p>
       </div>
 
       <div class="card">
