@@ -68,7 +68,7 @@ function K2Style() {
     ".k2-fld span{display:block;font-size:12px;color:#475569;margin-bottom:3px}" +
     ".k2-in{width:100%;padding:8px 9px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;box-sizing:border-box;font-family:inherit}" +
     ".k2-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}" +
-    ".k2-prev{width:100%;height:760px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc}" +
+    ".k2-prev{display:block;width:100%;max-width:430px;margin:0 auto;height:760px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc}" +
     ".k2-prob{border:1px solid #fecaca;background:#fef2f2;color:#991b1b;border-radius:8px;padding:8px 10px;font-size:12px;margin-bottom:6px}" +
     ".k2-warn{border:1px solid #fde68a;background:#fffbeb;color:#92400e;border-radius:8px;padding:8px 10px;font-size:12px;margin-top:8px}" +
     ".k2-msg{font-size:13px;margin:6px 0}" +
@@ -777,7 +777,13 @@ function K2ApplyReply(r, fromJson) {
 function K2PaintPreview(html) {
   var f = $("k2-prev");
   if (!f) return;
-  f.setAttribute("srcdoc", html || "<!doctype html><html><body></body></html>");
+  var doc = html || "";
+  // The crate's WASM preview renders with Assets::None (no stylesheet in the page), so the frame
+  // links the crate's own kinetic.css — the served public page inlines the same sheet.
+  if (doc.indexOf("<head>") >= 0) {
+    doc = doc.replace("<head>", '<head>\n<link rel="stylesheet" href="/api/kinetic/assets/kinetic.css">\n');
+  }
+  f.setAttribute("srcdoc", doc || "<!doctype html><html><body></body></html>");
 }
 
 function K2PaintWarn() {
