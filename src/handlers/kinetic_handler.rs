@@ -2180,6 +2180,19 @@ pub async fn preview_blocks(
         }
         _ => "#".to_string(),
     };
+    // A `calendar_link` block with no URL of its own links to the workspace's CoreSwift booking
+    // page (David, 2027-01-01) — resolved here so the preview shows the same link the live page
+    // will. No calendar_link block (or one that already has its own link) → no lookup at all.
+    let mut preview_calendar_url = String::new();
+    if let Some(hint) = crate::card_blocks::core_calendar_needed(&blocks) {
+        if let Ok(tenant_id) = auth.tenant_id.parse::<Uuid>() {
+            if let Some(u) =
+                crate::coreswift::booking_page_url(&state.pool, tenant_id, hint.as_deref()).await
+            {
+                preview_calendar_url = u;
+            }
+        }
+    }
     let rendered = crate::card_blocks::render(
         &blocks,
         &card_buttons,
@@ -2203,6 +2216,7 @@ pub async fn preview_blocks(
             card_avatar: "",
             company: "",
             turnstile_widget: "",
+            calendar_url: &preview_calendar_url,
         },
     );
     Ok(Json(json!({
@@ -4345,10 +4359,23 @@ async fn render_card_inner(
     } else {
         String::new()
     };
+    // A `calendar_link` block with no URL of its own links to the workspace's CoreSwift booking
+    // page (David, 2027-01-01: the block goes DIRECTLY to CoreSwift — one path, no third-party
+    // calendar to paste). Resolved only when such a block is on the card; `booking_page_url`
+    // caches the answer for five minutes so a public page view is not a CoreSwift call each time.
+    let mut calendar_url = String::new();
+    if let Some(hint) = crate::card_blocks::core_calendar_needed(&layout_blocks) {
+        if let Some(u) =
+            crate::coreswift::booking_page_url(&state.pool, served_tenant, hint.as_deref()).await
+        {
+            calendar_url = u;
+        }
+    }
     let blocks = crate::card_blocks::render(
         &layout_blocks,
         &card_buttons,
         &crate::card_blocks::BlockOptions {
+            calendar_url: &calendar_url,
             accent: &block_accent,
             bg: &bg,
             text: &text,

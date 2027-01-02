@@ -684,7 +684,7 @@ pub async fn list_templates(
                 ]},
                 {"type":"lead_form","fields":["name","email","company"],"button":"Save My Spot — It's Free","button_style":"pulse"},
                 {"type":"urgency_badge","text":"⚠️ Only 87 spots remaining · Live on Aug 15"},
-                {"type":"calendar_link","platform":"google","url":"https://"}
+                {"type":"calendar_link"}
             ]
         },
         {

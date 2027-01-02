@@ -588,7 +588,7 @@ function MFC(data){
     image:[["image_url","Image URL"],["caption","Caption"],["alt_text","Alt text"]],
     video:[["video_url","MP4 video URL"]],
     qr:[["url","QR image URL"]],
-    calendar_link:[["label","Label (shown as 'Add to …')"],["url","Calendar link (URL)"]]
+    calendar_link:[["label","Button text (default: Book a time)"],["url","Link (optional — leave blank to use your CoreSwift booking page)"]]
   };
   var MC_LISTS={
     features:["items",[["title","Title"],["description","Description"]]],
@@ -686,10 +686,14 @@ function MFC(data){
       if(one) return "This link will NOT appear on your page: "+one+".";
     }
     if(can==="calendar_link"){
+      /* No link is the MAIN path: the button opens the workspace's CoreSwift booking page
+         (resolved from the CoreSwift connection), so a blank link is not a warning. Only a link
+         the card would refuse is worth saying — it means the button will not appear. */
       var cu=String(b.url||b.href||b.link||"").trim();
-      if(!cu) return "This calendar button has no link yet, so it will not appear on your page.";
-      var ci=rowIssue({url:cu});
-      if(ci) return "This calendar button will NOT appear on your page: "+ci+".";
+      if(cu){
+        var ci=rowIssue({url:cu});
+        if(ci) return "This calendar button will NOT appear on your page: "+ci+".";
+      }
     }
     if(can==="link_list"||can==="buttons"||can==="socials"||can==="features"){
       var arrK=(MC_LISTS[can]||["items"])[0];

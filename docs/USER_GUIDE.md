@@ -78,6 +78,8 @@ Kinetic cards are your digital business cards, bio-links, landing pages and micr
 - **Card data (JSON)** — every field of the card as data (block content included) with Apply JSON.
 - Classic layout-block cards on **My Cards** keep their own editor; a Kinetic 2 card has no Blocks tab.
 
+**Calendar link block.** On a classic layout-block card the *Calendar link* block is one **Book a time** button that opens your workspace's CoreSwift booking page — there is no Google, Outlook, Calendly or Cal.com link to paste. It uses the CoreSwift connection saved in Integrations; the optional *Link* field overrides where the button points.
+
 **Custom code (header / footer / body).** On a paid plan, you can drop your own code into each card — a chatbot, an accessibility (ADA) widget, or any other HTML or JavaScript embed.
 
 - **Three slots per card** — open a card and choose the **Custom code** tab, then paste into **Header code**, **Body code** and **Footer code**. Header and footer sit at the top and bottom of the card; body code sits around your content. The card's own content stays exactly as it is — custom code is added around it, never in place of it.

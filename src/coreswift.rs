@@ -832,6 +832,95 @@ pub async fn hub_calendars(conn: &CoreSwiftConn) -> Result<Value, String> {
     serde_json::from_str::<Value>(&text).map_err(|e| format!("CoreSwift calendars: bad JSON: {e}"))
 }
 
+/// Cache for [`booking_page_url`]: `(tenant, hint) → (checked at, resolved page)`.
+/// A public card render must not make a CoreSwift HTTP call on every page view; a resolved page
+/// is held 5 minutes (30 seconds for "none", so connecting CoreSwift shows up quickly).
+type BookingCache = std::sync::Mutex<
+    std::collections::HashMap<(Uuid, String), (std::time::Instant, Option<String>)>,
+>;
+
+fn booking_cache() -> &'static BookingCache {
+    static CACHE: std::sync::OnceLock<BookingCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// The workspace's CoreSwift booking page — the ONE link a `calendar_link` block uses when the
+/// block carries no URL of its own (David, 2027-01-01: "the Calendar link block goes DIRECTLY to
+/// CoreSwift — everything in house, one path").
+///
+/// Resolves the tenant's CoreSwift connection (`provider_keys`, provider='coreswift'), asks
+/// CoreSwift for its calendars (`GET /api/external/calendars`) and returns the `booking_url` of
+/// the calendar `hint` names (id or slug), or the workspace's first active calendar when the
+/// block names none. `None` when the workspace has no CoreSwift connection, has no calendar, or
+/// CoreSwift is unreachable — the block then draws nothing, never a made-up link.
+pub async fn booking_page_url(db: &PgPool, tenant_id: Uuid, hint: Option<&str>) -> Option<String> {
+    let key = (tenant_id, hint.unwrap_or("").trim().to_ascii_lowercase());
+    if let Ok(g) = booking_cache().lock() {
+        if let Some((at, val)) = g.get(&key) {
+            let ttl = if val.is_some() { 300 } else { 30 };
+            if at.elapsed().as_secs() < ttl {
+                return val.clone();
+            }
+        }
+    }
+    let resolved = resolve_booking_page_url(db, tenant_id, hint).await;
+    if let Ok(mut g) = booking_cache().lock() {
+        if g.len() > 4096 {
+            g.clear();
+        }
+        g.insert(key, (std::time::Instant::now(), resolved.clone()));
+    }
+    resolved
+}
+
+async fn resolve_booking_page_url(
+    db: &PgPool,
+    tenant_id: Uuid,
+    hint: Option<&str>,
+) -> Option<String> {
+    let conn = resolve_conn(db, tenant_id).await.ok().flatten()?;
+    let cats = hub_calendars(&conn).await.ok()?;
+    let arr = cats.get("calendars")?.as_array()?;
+    let want = hint.map(str::trim).filter(|h| !h.is_empty());
+    let pick = match want {
+        Some(h) => arr.iter().find(|c| {
+            c.get("id").and_then(|v| v.as_str()) == Some(h)
+                || c.get("slug").and_then(|v| v.as_str()) == Some(h)
+        }),
+        None => arr
+            .iter()
+            .find(|c| c.get("is_active").and_then(|v| v.as_bool()) == Some(true))
+            .or_else(|| arr.first()),
+    }?;
+    let url = pick
+        .get("booking_url")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(str::to_string);
+    if let Some(u) = url {
+        return Some(u);
+    }
+    // No booking_url in the payload: build the one address CoreSwift hands customers
+    // (`https://booking.coreswiftcrm.com/book/<slug>?w=<workspace>`) from the two fields it does
+    // send — never invent a slug.
+    let slug = pick
+        .get("slug")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let workspace = cats
+        .get("workspace")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    Some(if workspace.is_empty() {
+        format!("https://booking.coreswiftcrm.com/book/{slug}")
+    } else {
+        format!("https://booking.coreswiftcrm.com/book/{slug}?w={workspace}")
+    })
+}
+
 /// `GET {hub}/api/public/booking/c/{slug}/availability?w={workspace}&from=&to=` — the next open
 /// times on a public booking calendar (no key needed; the endpoint is public). Used by the
 /// Kinetic 2 `booking` block so a card shows real openings instead of a hidden section.

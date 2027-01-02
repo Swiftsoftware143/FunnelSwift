@@ -107,6 +107,12 @@ pub struct BlockOptions<'a> {
     /// lead form so the widget's hidden `cf-turnstile-response` input is posted with it. EMPTY on
     /// a custom-domain card, a host that is not the sitekey's, or when no sitekey is configured.
     pub turnstile_widget: &'a str,
+    /// The workspace's CoreSwift booking page, resolved BEFORE render from the tenant's CoreSwift
+    /// connection (`coreswift::booking_page_url`): the `booking_url` of its calendar. EMPTY when
+    /// the workspace has no CoreSwift connection / calendar. A `calendar_link` block with no URL of
+    /// its own links here (David, 2027-01-01: the block goes straight to CoreSwift, one path, no
+    /// third-party calendar to paste).
+    pub calendar_url: &'a str,
 }
 
 /// The sentence a refused write gets, verbatim (David, 2026-12-11). The editor shows the API's own
@@ -1739,7 +1745,7 @@ pub const BLOCK_PALETTE: &[PaletteEntry] = &[
         ty: "calendar_link",
         label: "Calendar link",
         group: "Contact",
-        description: "A button that opens your booking calendar. Set the calendar link; with no link it is not shown.",
+        description: "A button that opens your CoreSwift booking page — one tap to book a time. Set a link only to send it somewhere else.",
     },
     PaletteEntry {
         ty: "qr",
@@ -2865,23 +2871,73 @@ fn progress_html(block: &Value) -> Option<String> {
     Some(out)
 }
 
-/// `calendar_link` — an "Add to <platform> calendar" button that OPENS the owner's calendar.
+/// Whether any `calendar_link` block on the card needs the workspace's CoreSwift booking page
+/// resolved before the page is rendered (David, 2027-01-01: "the Calendar link block goes DIRECTLY
+/// to CoreSwift — everything in house, one path").
+///
+/// `Some(hint)` = at least one block carries NO link of its own; `hint` is the CoreSwift calendar
+/// id/slug the block names when it names one (so a card can point at one calendar), `None` means
+/// the workspace's default calendar. `None` from the function itself means every block already has
+/// a usable link (or the card has no calendar_link block), so the resolver is not called at all —
+/// cards that do not use the block pay no DB/HTTP round-trip.
+pub fn core_calendar_needed(blocks: &Value) -> Option<Option<String>> {
+    let arr = blocks.as_array()?;
+    for block in arr {
+        if s(block, "type") != Some("calendar_link") {
+            continue;
+        }
+        let explicit_raw = first(block, &["url", "href", "link"])
+            .map(str::trim)
+            .filter(|u| !u.is_empty());
+        if explicit_raw.is_some() {
+            // The block has a link of its own — it wins (and a refused one draws nothing).
+            continue;
+        }
+        let hint = first(block, &["calendar_id", "calendar_slug", "calendar"])
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .map(str::to_string);
+        return Some(hint);
+    }
+    None
+}
+
+/// `calendar_link` — ONE calendar action that opens the owner's CoreSwift booking page.
 ///
 /// It used to emit a bare `<button type="button">` with no href and no handler (kanban t_f354491d):
-/// a palette element a visitor could tap forever. It now reads the block's `url` (or `href`/`link`)
-/// and draws a real `<a class="kbtn kbtn-block">`; with no usable link it draws NOTHING — the same
-/// rule `image` and `qr` follow when their source is missing.
-fn calendar_link_html(block: &Value) -> Option<String> {
-    let url = first(block, &["url", "href", "link"])?;
-    let href = safe_url(url)?;
-    let platform = first(block, &["platform", "label", "text", "button_text"])
+/// a palette element a visitor could tap forever. Now:
+///   * the block's own `url` (or `href`/`link`) wins when it has one — the optional override;
+///   * otherwise the workspace's CoreSwift booking page resolved from the tenant's CoreSwift
+///     connection (`BlockOptions::calendar_url`) is the link, so the owner never pastes a
+///     Google/Outlook/Calendly/Cal.com address on the main path;
+///   * with neither usable, it draws NOTHING (the same rule `image` and `qr` follow).
+///
+/// The "Add to <platform>" wording is gone (David, 2027-01-01): the button text is the owner's
+/// own `button_text`/`text`/`label` when typed, else "Book a time". A stored `platform` key is
+/// ignored — it was the third-party calendar name.
+fn calendar_link_html(block: &Value, opts: &BlockOptions<'_>) -> Option<String> {
+    let explicit_raw = first(block, &["url", "href", "link"])
         .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .unwrap_or("calendar");
+        .filter(|u| !u.is_empty());
+    let href = match explicit_raw {
+        // The block carries a link of its own: it wins, and a refused one draws nothing.
+        Some(u) => safe_url(u)?,
+        None => {
+            let u = opts.calendar_url.trim();
+            if u.is_empty() {
+                return None;
+            }
+            safe_url(u)?
+        }
+    };
+    let label = first(block, &["button_text", "text", "label"])
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .unwrap_or("Book a time");
     Some(format!(
-        "<section class=\"kblock\"><a class=\"kbtn kbtn-block\" href=\"{}\" rel=\"noopener\">📅 Add to {}</a></section>",
+        "<section class=\"kblock\"><a class=\"kbtn kbtn-block\" href=\"{}\" rel=\"noopener\">📅 {}</a></section>",
         html_escape(&href),
-        html_escape(platform)
+        html_escape(label)
     ))
 }
 
@@ -3102,7 +3158,7 @@ fn catalogue_block_html(
         }
         "pricing_table" | "pricing_card" => pricing_html(block),
         "progress_bar" => progress_html(block),
-        "calendar_link" => calendar_link_html(block),
+        "calendar_link" => calendar_link_html(block, opts),
         "promo_pill" | "urgency_badge" | "coming_soon_badge" | "hero_badge" | "scarcity_bar"
         | "referral_counter" => pill_html(block),
         "schedule_timeline" | "curriculum" => schedule_html(block),
@@ -3421,6 +3477,7 @@ mod tests {
             card_avatar: "",
             company: "",
             turnstile_widget: "",
+            calendar_url: "",
         }
     }
 
@@ -3966,6 +4023,7 @@ mod t_fc4d9e05_link_blocks_render {
             card_avatar: "",
             company: "",
             turnstile_widget: "",
+            calendar_url: "",
         }
     }
 
@@ -4295,25 +4353,53 @@ mod t_f354491d_calendar_link {
     use super::*;
     use serde_json::json;
 
+    fn opts_with<'a>(calendar_url: &'a str) -> BlockOptions<'a> {
+        BlockOptions {
+            accent: "#8b5cf6",
+            bg: "#0a0a0b",
+            text: "#ffffff",
+            lead_action: "/k/x/lead",
+            vcard_href: "",
+            business_card: false,
+            card_name: "",
+            card_avatar: "",
+            company: "",
+            turnstile_widget: "",
+            calendar_url,
+        }
+    }
+
+    const BOOKING: &str = "https://booking.coreswiftcrm.com/book/discovery-call?w=swiftsoftware";
+
     #[test]
-    fn a_calendar_link_with_a_url_is_a_real_link_not_a_dead_button() {
-        let b = json!({"type":"calendar_link","label":"Google","url":"https://cal.com/jane"});
-        let html = calendar_link_html(&b).expect("must render");
+    fn a_calendar_link_with_its_own_url_is_a_real_link_not_a_dead_button() {
+        let b = json!({"type":"calendar_link","url":"https://cal.com/jane"});
+        let html = calendar_link_html(&b, &opts_with("")).expect("must render");
         assert!(
             html.contains(
                 "<a class=\"kbtn kbtn-block\" href=\"https://cal.com/jane\" rel=\"noopener\">"
             ),
             "{html}"
         );
-        assert!(html.contains("📅 Add to Google"), "{html}");
+        // ONE calendar action — no "Add to <platform>" wording any more (David, 2027-01-01).
+        assert!(html.contains("📅 Book a time"), "{html}");
+        assert!(!html.contains("Add to"), "{html}");
         assert!(!html.contains("<button"), "{html}");
+    }
+
+    #[test]
+    fn the_blocks_own_url_wins_over_the_coreswift_booking_page() {
+        let b = json!({"type":"calendar_link","url":"https://cal.com/jane"});
+        let html = calendar_link_html(&b, &opts_with(BOOKING)).unwrap();
+        assert!(html.contains("href=\"https://cal.com/jane\""), "{html}");
+        assert!(!html.contains("booking.coreswiftcrm.com"), "{html}");
     }
 
     #[test]
     fn href_and_link_keys_work_and_a_bare_host_is_promoted() {
         for key in ["href", "link", "url"] {
             let b = json!({"type":"calendar_link","platform":"calendar", key: "cal.com/jane"});
-            let html = calendar_link_html(&b).expect("must render");
+            let html = calendar_link_html(&b, &opts_with("")).expect("must render");
             assert!(
                 html.contains("href=\"https://cal.com/jane\""),
                 "{key}: {html}"
@@ -4322,49 +4408,110 @@ mod t_f354491d_calendar_link {
     }
 
     #[test]
-    fn a_calendar_link_with_no_url_or_a_refused_url_draws_nothing() {
+    fn with_no_url_of_its_own_the_button_opens_the_coreswift_booking_page() {
+        for b in [
+            json!({"type":"calendar_link"}),
+            json!({"type":"calendar_link","label":""}),
+            json!({"type":"calendar_link","url":"   "}),
+            // A stored third-party platform name is ignored — no "Add to Google", one action.
+            json!({"type":"calendar_link","platform":"google"}),
+        ] {
+            let html = calendar_link_html(&b, &opts_with(BOOKING)).expect("must render");
+            assert!(
+                html.contains(&format!("href=\"{BOOKING}\" rel=\"noopener\"")),
+                "{html}"
+            );
+            assert!(html.contains("📅 Book a time"), "{html}");
+            assert!(!html.contains("Google"), "{html}");
+            assert!(!html.contains("Add to"), "{html}");
+        }
+    }
+
+    #[test]
+    fn a_calendar_link_with_no_url_and_no_coreswift_page_draws_nothing() {
         assert_eq!(
-            calendar_link_html(&json!({"type":"calendar_link","label":"Google"})),
+            calendar_link_html(&json!({"type":"calendar_link"}), &opts_with("")),
             None
         );
         assert_eq!(
-            calendar_link_html(&json!({"type":"calendar_link","url":"   "})),
+            calendar_link_html(&json!({"type":"calendar_link","url":"   "}), &opts_with("")),
             None
         );
         assert_eq!(
-            calendar_link_html(&json!({"type":"calendar_link","url":"javascript:alert(1)"})),
+            calendar_link_html(
+                &json!({"type":"calendar_link","url":"javascript:alert(1)"}),
+                &opts_with("")
+            ),
+            None
+        );
+        // A refused explicit URL draws nothing even when a CoreSwift page exists — never a swap.
+        assert_eq!(
+            calendar_link_html(
+                &json!({"type":"calendar_link","url":"javascript:alert(1)"}),
+                &opts_with(BOOKING)
+            ),
             None
         );
         // And through the whole renderer: the page carries no dead button.
         let r = render(
             &json!([{"type":"calendar_link","label":"Google"}]),
             &[],
-            &BlockOptions {
-                accent: "#8b5cf6",
-                bg: "#0a0a0b",
-                text: "#ffffff",
-                lead_action: "/k/x/lead",
-                vcard_href: "",
-                business_card: false,
-                card_name: "",
-                card_avatar: "",
-                company: "",
-                turnstile_widget: "",
-            },
+            &opts_with(""),
         );
         assert!(r.section.is_empty(), "{}", r.section);
         assert!(!r.rendered.contains(&"calendar_link".to_string()));
+
+        // With the workspace's CoreSwift booking page, the same block renders the real link.
+        let r2 = render(&json!([{"type":"calendar_link"}]), &[], &opts_with(BOOKING));
+        assert!(
+            r2.section.contains(&format!("href=\"{BOOKING}\"")),
+            "{}",
+            r2.section
+        );
+        assert!(r2.rendered.contains(&"calendar_link".to_string()));
     }
 
     #[test]
-    fn a_calendar_link_with_no_label_still_names_the_button_and_escapes_the_label() {
-        let html = calendar_link_html(&json!({"url":"https://cal.com/jane"})).unwrap();
-        assert!(html.contains("📅 Add to calendar"), "{html}");
+    fn the_owner_can_type_the_button_text_and_a_hostile_label_is_escaped() {
+        let html = calendar_link_html(
+            &json!({"type":"calendar_link","button_text":"Pick a slot"}),
+            &opts_with(BOOKING),
+        )
+        .unwrap();
+        assert!(html.contains("📅 Pick a slot"), "{html}");
         let esc = calendar_link_html(
             &json!({"url":"https://cal.com/jane","label":"<img src=x onerror=alert(1)>"}),
+            &opts_with(""),
         )
         .unwrap();
         assert!(!esc.contains("<img"), "{esc}");
         assert!(esc.contains("&lt;img"), "{esc}");
+    }
+
+    #[test]
+    fn only_a_block_without_its_own_link_asks_for_the_coreswift_page() {
+        // No calendar_link block at all → no resolver call.
+        assert!(core_calendar_needed(&json!([{"type":"hero","title":"Hi"}])).is_none());
+        // Every calendar_link block already has a link → no resolver call.
+        assert!(
+            core_calendar_needed(&json!([{"type":"calendar_link","url":"https://cal.com/x"}]))
+                .is_none()
+        );
+        // A block with no link → resolver needed, no calendar named.
+        assert_eq!(
+            core_calendar_needed(&json!([{"type":"hero"},{"type":"calendar_link"}])),
+            Some(None)
+        );
+        // Blank url counts as no link; the hint names the calendar when the block carries one.
+        assert_eq!(
+            core_calendar_needed(
+                &json!([{"type":"calendar_link","url":"  ","calendar_id":"discovery-call"}])
+            ),
+            Some(Some("discovery-call".to_string()))
+        );
+        assert_eq!(
+            core_calendar_needed(&json!([{"type":"calendar_link","calendar":"demo"}])),
+            Some(Some("demo".to_string()))
+        );
     }
 }
