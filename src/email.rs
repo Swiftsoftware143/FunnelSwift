@@ -179,16 +179,17 @@ async fn dispatch_for_tenant_outcome(
     // ConsentLayer send-point check (kanban t_d6c7cf6b): asked immediately before the message is
     // handed to the provider. Shadow stage: `must_block: true` (a suppression) stops the message,
     // and a check that could not be made stops it too (fail closed); a bare shadow denial is
-    // logged and the send continues.
-    if let Some(reason) = crate::consent_check::gate_email(
+    // logged and the send continues. The answer's decision id is kept: once the provider accepts
+    // the message it is the key a completed-send report is made on (kanban t_620febe1).
+    let send_gate = crate::consent_check::gate_email(
         pool,
         tenant_id,
         to,
         template_type,
         crate::consent_check::Point::Send,
     )
-    .await
-    {
+    .await;
+    if let Some(reason) = send_gate.block_reason.clone() {
         tracing::info!(
             to = %to,
             template = %template_type,
@@ -201,6 +202,7 @@ async fn dispatch_for_tenant_outcome(
             reason,
         });
     }
+    let send_decision_id = send_gate.decision_id;
 
     let outcome =
         crate::email_provider::deliver(&cfg, to, subject, body.unwrap_or(""), html, reply_to).await;
@@ -227,6 +229,14 @@ async fn dispatch_for_tenant_outcome(
         }
         (Ok(()), None) => {
             record_last_send(pool, to, subject, true, "").await;
+            // Report the completed send against the Send-point decision (kanban t_620febe1) —
+            // only on the provider-accepted arm: a withheld or failed send is never reported.
+            // One stable key per accepted send; the report is background and best-effort.
+            crate::consent_check::spawn_send_report(
+                send_decision_id,
+                None,
+                format!("funnelswift:email:{}", Uuid::new_v4()),
+            );
             Ok(SendOutcome::Queued)
         }
         (Err(e), _) => {
@@ -259,6 +269,7 @@ async fn dispatch_for_tenant(
         crate::consent_check::Point::Queue,
     )
     .await
+    .block_reason
     {
         tracing::info!(
             to = %to,
@@ -630,6 +641,7 @@ async fn send_template_email_for_tenant_inner(
             crate::consent_check::Point::Queue,
         )
         .await
+        .block_reason
         {
             tracing::info!(
                 to = %to,

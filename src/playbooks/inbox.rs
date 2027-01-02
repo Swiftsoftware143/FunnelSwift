@@ -517,7 +517,7 @@ async fn enrol(
             correlation_key: &key,
             point: crate::consent_check::Point::Queue,
         };
-        if crate::consent_check::gate(pool, &req).await.is_some() {
+        if crate::consent_check::gate(pool, &req).await.blocked() {
             blocked_steps.push(s.index);
         }
     }

@@ -444,6 +444,7 @@ pub async fn test_email_config(
             point,
         )
         .await
+        .block_reason
         {
             crate::email::record_withheld(
                 &state.pool,

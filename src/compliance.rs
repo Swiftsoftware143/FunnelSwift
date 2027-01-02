@@ -200,6 +200,12 @@ pub async fn gate(db: &PgPool, tenant_id: Uuid, address: &str, mail_class: &str)
 }
 
 /// Record an opt-out. Idempotent: a second click does not create a second row.
+///
+/// This is THE one writer of a local opt-out — the unsubscribe link, the one-click form, the
+/// console / MCP do-not-mail list and the consent-withdraw link all come through here — so the
+/// sender-side push to ConsentLayer is hooked HERE (kanban t_253f9168): every door pushes without
+/// each handler remembering to. The push happens after this write commits, in the background; a
+/// failed push is logged and never fails the person's opt-out.
 pub async fn suppress(
     db: &PgPool,
     tenant_id: Uuid,
@@ -208,19 +214,32 @@ pub async fn suppress(
     reason: &str,
     source: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    let normalised = normalise(address);
+    // RETURNING the row identity so the push keys its idempotency on the row itself — never on
+    // the clock. `created_at` is the moment the person first opted out for this class (the
+    // upsert keeps it), which is the captured_at the event carries.
+    let row: (Uuid, chrono::DateTime<chrono::Utc>) = sqlx::query_as(
         "INSERT INTO email_suppressions (tenant_id, address, mail_class, reason, source)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (tenant_id, address, mail_class) DO UPDATE
-            SET reason = EXCLUDED.reason, source = EXCLUDED.source, updated_at = now()",
+            SET reason = EXCLUDED.reason, source = EXCLUDED.source, updated_at = now()
+         RETURNING id, created_at",
     )
     .bind(tenant_id)
-    .bind(normalise(address))
+    .bind(&normalised)
     .bind(mail_class)
     .bind(reason)
     .bind(source)
-    .execute(db)
+    .fetch_one(db)
     .await?;
+    crate::consent_check::spawn_suppression_push(
+        tenant_id,
+        &normalised,
+        mail_class,
+        source,
+        row.0,
+        row.1,
+    );
     Ok(())
 }
 

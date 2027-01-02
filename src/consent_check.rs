@@ -294,6 +294,25 @@ pub async fn run_check(req: &CheckRequest<'_>) -> CheckDecision {
     }
 }
 
+/// What a gate call answered: a refusal sentence when the decision stops the send, plus the
+/// decision id the shared service returned. The SEND-point id is what a completed-send report is
+/// made on (`POST /v1/send-reports`, kanban t_620febe1) — the caller keeps it from the Send gate
+/// so the provider-success site can report the send without a second check.
+#[derive(Debug, Clone, Default)]
+pub struct GateOutcome {
+    /// `Some(sentence)` when the decision stops the send; `None` means the message may proceed.
+    pub block_reason: Option<String>,
+    /// The decision id the service answered (`None` when the check could not be made).
+    pub decision_id: Option<Uuid>,
+}
+
+impl GateOutcome {
+    /// Did this gate stop the send?
+    pub fn blocked(&self) -> bool {
+        self.block_reason.is_some()
+    }
+}
+
 /// The email helper every FunnelSwift email sender calls: builds the check for one address at
 /// `point` (Queue before the message is queued, Send just before the provider call). `tenant_id`
 /// is `None` only for system mail (operator alerts), which is logged under the system tenant.
@@ -303,7 +322,7 @@ pub async fn gate_email(
     to: &str,
     template_type: &str,
     point: Point,
-) -> Option<String> {
+) -> GateOutcome {
     let log_tenant = tenant_id.unwrap_or_else(crate::system_tenant::system_tenant_id);
     let key = correlation_key(log_tenant, template_type, to);
     let req = CheckRequest {
@@ -323,7 +342,7 @@ pub async fn gate_email(
 /// Run the check, record the answer in `consent_check_log`, and answer the refusal sentence ONLY
 /// when the decision stops the send (see [`blocks`]). A failed log insert is a `tracing::warn!`
 /// and never changes the send.
-pub async fn gate(pool: &PgPool, req: &CheckRequest<'_>) -> Option<String> {
+pub async fn gate(pool: &PgPool, req: &CheckRequest<'_>) -> GateOutcome {
     let decision = run_check(req).await;
     let blocked = blocks(&decision);
 
@@ -343,16 +362,268 @@ pub async fn gate(pool: &PgPool, req: &CheckRequest<'_>) -> Option<String> {
         "consent check"
     );
 
-    if blocked {
-        Some(
-            decision
-                .reason
-                .clone()
-                .or_else(|| decision.error.clone())
-                .unwrap_or_else(|| format!("consent check withheld this {} message", req.channel)),
-        )
-    } else {
-        None
+    GateOutcome {
+        block_reason: if blocked {
+            Some(
+                decision
+                    .reason
+                    .clone()
+                    .or_else(|| decision.error.clone())
+                    .unwrap_or_else(|| {
+                        format!("consent check withheld this {} message", req.channel)
+                    }),
+            )
+        } else {
+            None
+        },
+        decision_id: decision.decision_id,
+    }
+}
+
+// ── sender-side opt-out pushes (kanban t_253f9168) ───────────────────────────────────────────
+//
+// FunnelSwift's OWN opt-outs (the unsubscribe link, the console / MCP do-not-mail list, the
+// marketing-consent withdraw link) are pushed to ConsentLayer as suppression events as they
+// happen, so any sender's contact-check sees them. Contract: ConsentLayer
+// docs/08-host-integration.md → "Sender-side opt-out pushes".
+
+/// The local sources whose rows already arrive at ConsentLayer through its own mail-provider
+/// feed (`/webhooks/email/<token>`): Mailgun bounce / complaint / unsubscribed. Pushing them
+/// again would record a second event for the same fact, so `compliance::suppress` skips them.
+const PROVIDER_FEED_SOURCES: &[&str] = &["provider_event", "mailgun", "mailgun_event"];
+
+/// How long one push POST may take. The opt-out already succeeded locally; the push is a
+/// background task, so this is a bound on the spawned task, never on the person's request.
+const PUSH_TIMEOUT_MS: u64 = 2_500;
+
+/// How many times a push is retried after the first attempt (5xx / `retryable: true` only).
+const PUSH_MAX_RETRIES: u32 = 2;
+
+/// The purposes a local do-not-mail class covers — mirrored from `compliance::class_of` +
+/// `purpose_for_template`:
+///
+/// * `notification` (and the blanket `all` row, which blocks the same gated mail) covers BOTH
+///   notice purposes: `service` (new_lead / plan_request_update / plan_ceiling) and `marketing`
+///   (playbook_* templates) — pushed as ONE event PER PURPOSE (two events).
+/// * `transactional` is never gated locally (account mail is exempt by law) — pushed as NOTHING.
+///   A purpose-less suppression would block password resets in ConsentLayer, so one is never sent.
+pub fn purposes_for_mail_class(mail_class: &str) -> &'static [&'static str] {
+    match mail_class {
+        "notification" | "all" => &["service", "marketing"],
+        _ => &[],
+    }
+}
+
+/// Is this local write the provider feed (already recorded by ConsentLayer's own receiver)?
+pub fn is_provider_feed_source(source: &str) -> bool {
+    let s = source.trim().to_ascii_lowercase();
+    PROVIDER_FEED_SOURCES.contains(&s.as_str())
+}
+
+/// The `actor.reference` a pushed event carries: the door the person opted out through.
+fn actor_reference(source: &str) -> &'static str {
+    match source.trim() {
+        "unsubscribe-link" => "unsubscribe_link",
+        "one-click" => "one_click",
+        "consent-withdraw-link" => "consent_withdraw_link",
+        "operator" => "console_or_mcp",
+        _ => "opt_out",
+    }
+}
+
+/// Stable per local row, class and purpose — never derived from the clock.
+///
+/// The key names the `email_suppressions` row id, so a repeat click on the SAME row replays the
+/// same key (the service answers `replayed: true` and adds no event), while a person removed
+/// from the list and opting out again later is a NEW row and therefore a new event. Bounded to
+/// the service's 200-byte idempotency-key limit: a long address is hashed instead.
+pub fn suppression_idempotency_key(
+    tenant_id: Uuid,
+    address: &str,
+    mail_class: &str,
+    purpose: &str,
+    row_id: Uuid,
+) -> String {
+    let addr = address.trim().to_ascii_lowercase();
+    let full =
+        format!("funnelswift:suppression:{tenant_id}:{addr}:{mail_class}:{purpose}:{row_id}");
+    if full.len() <= 200 {
+        return full;
+    }
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(addr.as_bytes());
+    let digest = h.finalize();
+    format!(
+        "funnelswift:suppression:{tenant_id}:{}:{mail_class}:{purpose}:{row_id}",
+        hex::encode(&digest[..12])
+    )
+}
+
+/// After a local opt-out row is COMMITTED: push it to ConsentLayer in the background, one event
+/// per purpose the class covers. Never in the request path — the person's opt-out has already
+/// succeeded, and a failed push is logged (`tracing::warn!`) without failing it.
+pub fn spawn_suppression_push(
+    tenant_id: Uuid,
+    address: &str,
+    mail_class: &str,
+    source: &str,
+    row_id: Uuid,
+    captured_at: chrono::DateTime<chrono::Utc>,
+) {
+    // The provider feed is already recorded by ConsentLayer's own receiver.
+    if is_provider_feed_source(source) {
+        return;
+    }
+    let purposes = purposes_for_mail_class(mail_class);
+    if purposes.is_empty() {
+        return;
+    }
+    if service_url().is_none() || credential().is_none() {
+        tracing::warn!(
+            tenant = %tenant_id,
+            "consent layer suppression push skipped — {ENV_URL} / {ENV_TOKEN} not configured"
+        );
+        return;
+    }
+    let address = address.trim().to_ascii_lowercase();
+    for purpose in purposes {
+        let body = serde_json::json!({
+            "subject": {"identifier": {"kind": "email", "value": address}},
+            "event": {
+                "channel": "email",
+                "purpose": purpose,
+                "action": "revoked",
+                "reason": "opt_out",
+                "source": {"system": "funnelswift", "record_id": row_id.to_string()},
+                "captured_at": captured_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                "actor": {"kind": "person", "reference": actor_reference(source)},
+                "note": "FunnelSwift opt-out",
+                "idempotency_key": suppression_idempotency_key(
+                    tenant_id, &address, mail_class, purpose, row_id
+                ),
+            }
+        });
+        let key = suppression_idempotency_key(tenant_id, &address, mail_class, purpose, row_id);
+        tokio::spawn(async move {
+            post_consent_event("/v1/suppression-events", body, "suppression push", &key).await;
+        });
+    }
+}
+
+/// After the provider ACCEPTED a message (2xx): report the completed send against the decision
+/// the Send-point check answered (`POST /v1/send-reports`, kanban t_620febe1). Best-effort and
+/// off the send path — a failed report never fails, delays or retries the send.
+pub fn spawn_send_report(
+    decision_id: Option<Uuid>,
+    provider_ref: Option<String>,
+    idempotency_key: String,
+) {
+    let Some(decision_id) = decision_id else {
+        return;
+    };
+    if service_url().is_none() || credential().is_none() {
+        tracing::warn!(
+            decision_id = %decision_id,
+            "consent layer send report skipped — {ENV_URL} / {ENV_TOKEN} not configured"
+        );
+        return;
+    }
+    let mut body = serde_json::json!({
+        "decision_id": decision_id,
+        "idempotency_key": idempotency_key,
+    });
+    if let Some(reference) = provider_ref.filter(|r| !r.trim().is_empty()) {
+        body["provider_ref"] = serde_json::json!(reference.chars().take(200).collect::<String>());
+    }
+    tokio::spawn(async move {
+        post_consent_event("/v1/send-reports", body, "send report", &idempotency_key).await;
+    });
+}
+
+/// One bounded POST with at most [`PUSH_MAX_RETRIES`] retries (short backoff), and only on a 5xx
+/// / `retryable: true` / transport error. A 4xx is a bug (wrong body, wrong key, wrong source
+/// system) — logged, never retried. Every failure is a `tracing::warn!`, never an error out of
+/// the calling request: the local opt-out / send has already happened.
+async fn post_consent_event(
+    path: &str,
+    body: serde_json::Value,
+    label: &str,
+    idempotency_key: &str,
+) {
+    let Some(base) = service_url() else {
+        tracing::warn!(
+            kind = label,
+            "consent layer push skipped — {ENV_URL} not configured"
+        );
+        return;
+    };
+    let Some(token) = credential() else {
+        tracing::warn!(
+            kind = label,
+            "consent layer push skipped — {ENV_TOKEN} not configured"
+        );
+        return;
+    };
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(PUSH_TIMEOUT_MS))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(
+                kind = label,
+                "consent layer push skipped — http client: {e}"
+            );
+            return;
+        }
+    };
+    let url = format!("{base}{path}");
+    let mut attempt: u32 = 0;
+    loop {
+        let (retryable, detail) = match client
+            .post(&url)
+            .bearer_auth(&token)
+            .json(&body)
+            .send()
+            .await
+        {
+            Ok(resp) => {
+                let status = resp.status();
+                let text = resp.text().await.unwrap_or_default();
+                if status.is_success() {
+                    tracing::info!(kind = label, %status, "consent layer push accepted");
+                    return;
+                }
+                let flag = serde_json::from_str::<serde_json::Value>(&text)
+                    .ok()
+                    .and_then(|v| {
+                        v.pointer("/error/retryable")
+                            .and_then(serde_json::Value::as_bool)
+                    })
+                    .unwrap_or(false);
+                (
+                    status.is_server_error() || flag,
+                    format!(
+                        "HTTP {status}: {}",
+                        text.chars().take(200).collect::<String>()
+                    ),
+                )
+            }
+            Err(e) => (true, format!("request failed: {e}")),
+        };
+        if !retryable || attempt >= PUSH_MAX_RETRIES {
+            tracing::warn!(
+                kind = label,
+                attempts = attempt + 1,
+                idempotency_key = %idempotency_key,
+                detail = %detail,
+                "consent layer push failed — the local opt-out/send is unaffected"
+            );
+            return;
+        }
+        attempt += 1;
+        tokio::time::sleep(std::time::Duration::from_millis(200 * u64::from(attempt))).await;
     }
 }
 
@@ -517,5 +788,70 @@ mod tests {
         let now = chrono::Utc::now();
         assert!(decision_is_fresh(now - chrono::Duration::seconds(30)));
         assert!(!decision_is_fresh(now - chrono::Duration::seconds(61)));
+    }
+
+    #[test]
+    fn a_local_opt_out_is_pushed_per_purpose_and_never_purpose_less() {
+        // notification (and the blanket `all` row) → ONE event per purpose: service + marketing.
+        assert_eq!(
+            purposes_for_mail_class("notification"),
+            &["service", "marketing"]
+        );
+        assert_eq!(purposes_for_mail_class("all"), &["service", "marketing"]);
+        // transactional is never gated locally → nothing is pushed (would block password resets).
+        assert!(purposes_for_mail_class("transactional").is_empty());
+        assert!(purposes_for_mail_class("").is_empty());
+    }
+
+    #[test]
+    fn the_provider_feed_is_never_pushed_back() {
+        assert!(is_provider_feed_source("provider_event"));
+        assert!(is_provider_feed_source("mailgun"));
+        assert!(!is_provider_feed_source("unsubscribe-link"));
+        assert!(!is_provider_feed_source("one-click"));
+        assert!(!is_provider_feed_source("operator"));
+        assert!(!is_provider_feed_source("consent-withdraw-link"));
+    }
+
+    #[test]
+    fn the_push_idempotency_key_is_stable_per_row_and_bounded() {
+        let t = Uuid::from_u128(11);
+        let row = Uuid::from_u128(99);
+        let a =
+            suppression_idempotency_key(t, "Probe@Example.invalid", "notification", "service", row);
+        let b =
+            suppression_idempotency_key(t, "probe@example.invalid", "notification", "service", row);
+        assert_eq!(a, b, "address case never changes the key");
+        assert!(a.starts_with("funnelswift:suppression:"));
+        assert_ne!(
+            a,
+            suppression_idempotency_key(
+                t,
+                "probe@example.invalid",
+                "notification",
+                "marketing",
+                row
+            ),
+            "the two purposes carry different keys"
+        );
+        assert_ne!(
+            a,
+            suppression_idempotency_key(
+                t,
+                "probe@example.invalid",
+                "notification",
+                "service",
+                Uuid::from_u128(100)
+            ),
+            "a new local row (re-opt-out after a lift) is a new event"
+        );
+        // The service caps an idempotency key at 200 bytes; a long address is hashed, not truncated.
+        let long = format!("{}@example.invalid", "a".repeat(200));
+        let k = suppression_idempotency_key(t, &long, "notification", "service", row);
+        assert!(k.len() <= 200, "key is {} bytes", k.len());
+        assert_eq!(
+            k,
+            suppression_idempotency_key(t, &long.to_uppercase(), "notification", "service", row)
+        );
     }
 }

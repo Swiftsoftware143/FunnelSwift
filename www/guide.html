@@ -752,6 +752,12 @@
           <strong>Everything</strong> to stop all notice mail to that address.</li>
         <li><strong>Allow again</strong> — each row has that button. It lifts the block and notices to
           that address resume straight away, so a wrong address or a change of mind costs one click.</li>
+        <li><strong>Shared with the shared consent service</strong> — an opt-out recorded here, or
+          made through the unsubscribe link in a notice, is also reported to the shared
+          do-not-contact service the moment it happens, so every sender that asks it stops mailing
+          that address: one report for the notices about their workspace, one for playbook
+          marketing mail. <strong>Allow again</strong> lifts the block for this workspace only; the
+          shared service keeps its own record.</li>
         <li><strong>Download the list (CSV)</strong> — the whole list with the address, what is stopped,
           the reason, how it got there and when.</li>
       </ul>
@@ -773,6 +779,11 @@
         <li><strong>Stopped</strong> — a person who opted out, a hard bounce or a spam complaint
           always stops the message, even in shadow. If the check cannot be made at all, the message
           is not sent either: nothing leaves without a check.</li>
+        <li><strong>Opt-outs are reported as they happen</strong> — when a person clicks the
+          unsubscribe link, withdraws marketing consent, or you add an address under
+          <strong>Stop mailing an address</strong>, FunnelSwift tells the shared service straight
+          away (one report for the notices about their workspace, one for playbook marketing mail).
+          Bounced and complained addresses reach it directly from your mail provider.</li>
         <li><strong>Recording an opt-out or a correction</strong> — add the address under
           <strong>Stop mailing an address</strong> on the same screen (choose "Everything, including
           marketing" for a full stop, or "Notices about their workspace" for notices only). The very

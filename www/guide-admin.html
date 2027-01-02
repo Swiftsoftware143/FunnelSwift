@@ -472,6 +472,23 @@
           STOPS the message even in shadow; a check that cannot be made (service unreachable,
           timeout, unreadable answer) FAILS CLOSED — the message is withheld and nothing is
           retried.</li>
+        <li><strong>Opt-outs are pushed as they happen</strong> — every local do-not-mail write (the
+          unsubscribe link, the one-click form, the console or MCP list, and the marketing-consent
+          withdraw link) is reported to ConsentLayer as a suppression event right after it is saved
+          and in the background: one event per purpose the row covers (service and marketing for a
+          notices row, nothing for transactional mail — a purpose-less suppression is never sent
+          because it would block password resets). The event names <code>source.system =
+          funnelswift</code> and the row's own idempotency key, so a repeat click is the same event
+          and never a duplicate. A failed report is logged and never fails the person's opt-out.
+          Bounces, complaints and provider unsubscribes are NOT pushed from here — ConsentLayer's
+          own mail-provider feed records them. <strong>Allow again</strong> does not push a lift:
+          lifts are made by ConsentLayer administrators only.</li>
+        <li><strong>Completed sends are reported too</strong> — after the provider accepts a message
+          (any email, and the playbook SMS step), FunnelSwift reports that send against the decision
+          the send-point check answered (<code>POST /v1/send-reports</code>). The monitor then
+          compares reported sends with allowed decisions per sender and alarms when a sender reports
+          more sends than it had allowed decisions. A withheld or failed send is never reported, and
+          a failed report never delays or retries the send.</li>
         <li><strong>Where to see it</strong> — the workspace's own answers are on the
           <strong>Do not mail</strong> screen under "Shared consent checks (shadow)", at
           <code>GET /api/v1/settings/consent-checks</code>, and as the

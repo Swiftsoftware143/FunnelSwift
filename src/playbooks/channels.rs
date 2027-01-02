@@ -161,7 +161,8 @@ async fn sms(
         correlation_key: &key,
         point: crate::consent_check::Point::Send,
     };
-    if let Some(reason) = crate::consent_check::gate(pool, &check).await {
+    let send_gate = crate::consent_check::gate(pool, &check).await;
+    if let Some(reason) = send_gate.block_reason.clone() {
         tracing::info!(
             to = %to,
             template = %template,
@@ -200,9 +201,18 @@ async fn sms(
         req = req.bearer_auth(token);
     }
     match req.send().await {
-        Ok(r) if r.status().is_success() => SendResult::Sent {
-            provider_ref: Some(format!("sms:{}", r.status().as_u16())),
-        },
+        Ok(r) if r.status().is_success() => {
+            // The provider accepted the SMS: report the completed send against the Send-point
+            // decision (kanban t_620febe1). A withheld or failed send is never reported.
+            crate::consent_check::spawn_send_report(
+                send_gate.decision_id,
+                None,
+                format!("funnelswift:sms:{}", Uuid::new_v4()),
+            );
+            SendResult::Sent {
+                provider_ref: Some(format!("sms:{}", r.status().as_u16())),
+            }
+        }
         Ok(r) => {
             let status = r.status();
             let text = r.text().await.unwrap_or_default();

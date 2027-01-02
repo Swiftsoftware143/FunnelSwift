@@ -708,7 +708,9 @@ pub async fn test_email_config(
         crate::consent_check::Point::Send,
     ] {
         if let Some(reason) =
-            crate::consent_check::gate_email(&state.pool, None, &to, "email_test", point).await
+            crate::consent_check::gate_email(&state.pool, None, &to, "email_test", point)
+                .await
+                .block_reason
         {
             crate::email::record_withheld(
                 &state.pool,
