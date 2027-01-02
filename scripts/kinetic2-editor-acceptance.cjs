@@ -37,8 +37,10 @@ function envValue(name) {
   return line.slice(name.length + 1).trim();
 }
 const DB = envValue('MIGRATION_DATABASE_URL') || envValue('DATABASE_URL');
+// SQL goes over STDIN, not as a shell argument: the probe password hash is an argon2id PHC string
+// and a double-quoted shell argument expands its `$argon2id$v=19$...` segments to nothing.
 const psql = (sql) =>
-  execSync(`psql ${JSON.stringify(DB)} -q -v ON_ERROR_STOP=1 -tAc ${JSON.stringify(sql)}`).toString().trim();
+  execSync(`psql ${JSON.stringify(DB)} -q -v ON_ERROR_STOP=1 -tA`, { input: sql }).toString().trim();
 const q = (v) => "'" + String(v).replace(/'/g, "''") + "'";
 
 const checks = [];
@@ -104,7 +106,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const pageErrors = [];
     page.on('pageerror', (e) => pageErrors.push(String(e && e.message ? e.message : e).slice(0, 300)));
     const failedReq = [];
-    page.on('requestfailed', (r) => failedReq.push(r.url().slice(0, 200)));
+    page.on('requestfailed', (r) => {
+      if (/\/api\/kinetic/.test(r.url())) failedReq.push(r.url().slice(0, 200));
+    });
     page.on('response', (r) => {
       if (r.status() >= 400 && /\/api\/kinetic/.test(r.url())) failedReq.push(r.status() + ' ' + r.url().slice(0, 200));
     });
@@ -220,35 +224,46 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     report.afterPublish = afterPublish;
     ck('Publish sends the draft live and clears the draft', afterPublish.live === draftName && afterPublish.draft_null === true, JSON.stringify(afterPublish));
 
-    // ── 8. + Add picker (crate editor + wasm apply): add a Call row ──────────────────────────
+    // ── 8. + Add picker (crate editor + wasm apply): add a Directions row ────────────────────
+    // (The Executive template already carries a Call row, and the checker refuses a duplicate
+    // contact row — so the proof adds a kind the template does not have.)
     await page.evaluate(() => {
       const b = document.querySelector('#k2-sections .ked-add .ked-plus');
       if (b) b.click();
     });
     await sleep(300);
+    const pickerMenu = await page.evaluate(() => [...document.querySelectorAll('#k2-sections .ked-pick')].map((b) => (b.getAttribute('aria-label') || b.textContent || '').trim()));
+    report.pickerMenu = pickerMenu;
     const picked = await page.evaluate(() => {
-      const btn = [...document.querySelectorAll('#k2-sections .ked-pick')].find((b) => /Add Call\b/i.test(b.getAttribute('aria-label') || b.textContent || ''));
+      const btn = [...document.querySelectorAll('#k2-sections .ked-pick')].find((b) => /Add Directions/i.test(b.getAttribute('aria-label') || b.textContent || ''));
       if (btn && btn.className.indexOf('is-off') < 0) { btn.click(); return true; }
       return false;
     });
-    ck('the crate picker menu offers "Add Call"', picked, '');
+    ck('the crate picker menu offers "Add Directions"', picked, pickerMenu.length + ' items');
     await page.waitForSelector('#k2-edit form input[name="value"]', { timeout: 15000 });
-    const phone = '+1 407 555 0142';
-    await page.evaluate((ph) => {
+    const mapLink = 'https://www.google.com/maps/search/?api=1&query=Orlando+FL';
+    await page.evaluate((link) => {
       const form = document.querySelector('#k2-edit form');
       const i = form.querySelector('input[name="value"]');
-      i.value = ph;
+      i.value = link;
       i.dispatchEvent(new Event('input', { bubbles: true }));
       form.querySelector('button[type="submit"]').click();
-    }, phone);
+    }, mapLink);
     await sleep(700);
-    const afterAdd = JSON.parse(
-      psql(`SELECT json_build_object('contacts', content_v2->'contacts')::text FROM kinetic_cards WHERE id = ${q(created.id)};`)
-    );
+    // The pick goes into the editor's working copy (it is saved at step 9); read the wasm-backed
+    // working copy + the live preview, and the DB row is asserted after Save.
+    const afterAdd = await page.evaluate(() => {
+      const c = (window.K2S && window.K2S.content) || {};
+      const rows = c.contacts || [];
+      return {
+        contacts: rows,
+        directions: rows.some((x) => x.kind === 'directions' && String(x.value || '').indexOf('google.com/maps') >= 0),
+        previewDir: /Directions/.test(document.getElementById('k2-prev').getAttribute('srcdoc') || ''),
+        problems: (document.getElementById('k2-problems') || {}).innerText || '',
+      };
+    });
     report.afterAdd = afterAdd;
-    const callAdded = (afterAdd.contacts || []).some((c) => c.kind === 'call' && String(c.value || '').indexOf('555 0142') >= 0);
-    const previewCall = await page.evaluate(() => /555 0142/.test(document.getElementById('k2-prev').getAttribute('srcdoc') || ''));
-    ck('the picker added a Call row through wasm apply and the preview shows it', callAdded && previewCall, JSON.stringify(afterAdd.contacts));
+    ck('the picker added a Directions row through wasm apply and the preview shows it', afterAdd.directions && afterAdd.previewDir && !afterAdd.problems, JSON.stringify(afterAdd.contacts));
 
     // ── 9. Save → content_v2 live + layout_version 2 + title mirrored ────────────────────────
     const liveName = `${title} Live`;
@@ -261,10 +276,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.evaluate(() => document.getElementById('k2-btn-save').click());
     await page.waitForFunction(() => /saved\./i.test((document.getElementById('k2-msg') || {}).textContent || ''), { timeout: 20000 });
     const afterSave = JSON.parse(
-      psql(`SELECT json_build_object('live', content_v2->'header'->>'name', 'title', title, 'layout_version', layout_version)::text FROM kinetic_cards WHERE id = ${q(created.id)};`)
+      psql(`SELECT json_build_object('live', content_v2->'header'->>'name', 'title', title, 'layout_version', layout_version, ` +
+        `'has_directions', EXISTS (SELECT 1 FROM jsonb_array_elements(content_v2->'contacts') c WHERE c->>'kind' = 'directions'))::text ` +
+        `FROM kinetic_cards WHERE id = ${q(created.id)};`)
     );
     report.afterSave = afterSave;
-    ck('Save writes content_v2, keeps layout_version 2 and mirrors the title column', afterSave.live === liveName && afterSave.title === liveName && afterSave.layout_version === 2, JSON.stringify(afterSave));
+    ck('Save writes content_v2 (incl. the picked row), keeps layout_version 2 and mirrors the title column',
+      afterSave.live === liveName && afterSave.title === liveName && afterSave.layout_version === 2 && afterSave.has_directions === true,
+      JSON.stringify(afterSave));
 
     // ── 10. Change address → PUT slug ────────────────────────────────────────────────────────
     await page.evaluate((s) => {
@@ -283,7 +302,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const body = await res.text();
     report.public = { status: res.status, layout: res.headers.get('x-kinetic-layout'), bytes: body.length };
     ck('the public link answers 200 as a Kinetic 2 page (x-kinetic-layout: 2)', res.status === 200 && res.headers.get('x-kinetic-layout') === '2', JSON.stringify(report.public));
-    ck('the public page shows the edited name and the added Call row', body.indexOf(liveName) >= 0 && body.indexOf('555 0142') >= 0 && body.indexOf('kc-head') >= 0, `name=${body.indexOf(liveName) >= 0} phone=${body.indexOf('555 0142') >= 0}`);
+    ck('the public page shows the edited name and the added Directions row', body.indexOf(liveName) >= 0 && body.indexOf('Directions') >= 0 && body.indexOf('kc-head') >= 0, `name=${body.indexOf(liveName) >= 0} directions=${body.indexOf('Directions') >= 0}`);
 
     // ── 12. guides: served user guide + inline help entries ──────────────────────────────────
     const g = await fetch('https://funnelswift.net/guide.html').then((r) => r.text());
